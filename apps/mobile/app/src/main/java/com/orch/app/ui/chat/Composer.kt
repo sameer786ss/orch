@@ -295,14 +295,13 @@ fun Composer(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 6.dp,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (micActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 10.dp)
+                .padding(bottom = 10.dp)
                 .animateContentSize()
         ) {
             Column(

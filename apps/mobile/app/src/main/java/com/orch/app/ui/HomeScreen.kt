@@ -1,7 +1,6 @@
 package com.orch.app.ui
 
 import android.text.format.DateUtils
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +28,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -421,20 +421,22 @@ fun HomeScreen(
                                     }
                                 )
                             }
-                            val headerModifier = Modifier
-                                .animateItem()
-                                .padding(top = if (groupIndex == 0) 0.dp else 10.dp)
-                            if (group.deletable) {
-                                OrchSwipeToDeleteBox(
-                                    enabled = deletingWorkspaceUri == null,
-                                    onRequestDelete = { pendingDeleteWorkspaceUri = group.uri },
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = headerModifier
-                                ) {
-                                    headerContent()
+                            Column(modifier = Modifier.animateItem()) {
+                                if (groupIndex > 0) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                                    )
                                 }
-                            } else {
-                                Box(modifier = headerModifier) {
+                                if (group.deletable) {
+                                    OrchSwipeToDeleteBox(
+                                        enabled = deletingWorkspaceUri == null,
+                                        onRequestDelete = { pendingDeleteWorkspaceUri = group.uri },
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        headerContent()
+                                    }
+                                } else {
                                     headerContent()
                                 }
                             }
@@ -448,7 +450,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier
                                         .animateItem()
-                                        .padding(start = 14.dp, top = 2.dp, bottom = 6.dp)
+                                        .padding(start = 24.dp, top = 2.dp, bottom = 6.dp)
                                 )
                             }
                         } else {
@@ -546,15 +548,15 @@ private fun WorkspaceSectionHeader(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rowBg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background
+    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = MaterialTheme.shapes.small,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = rowBg,
+        contentColor = contentColor,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -562,13 +564,13 @@ private fun WorkspaceSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Codicon(
                 glyph = Codicons.Folder,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp
             )
             Column(
@@ -578,7 +580,7 @@ private fun WorkspaceSectionHeader(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -639,8 +641,8 @@ private fun SessionItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .heightIn(min = 48.dp)
+                .padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
         ) {
             if (running) {
                 CircularProgressIndicator(

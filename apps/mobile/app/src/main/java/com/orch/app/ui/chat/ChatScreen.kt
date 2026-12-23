@@ -37,7 +37,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -150,36 +149,34 @@ fun ChatScreen(
 
     Scaffold(
         topBar = {
-            Surface(shadowElevation = 6.dp) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("topbar_back_button")
-                        ) {
-                            Codicon(
-                                glyph = Codicons.ArrowLeft,
-                                contentDescription = "Back to home",
-                                autoMirror = true
-                            )
-                        }
-                    },
-                    title = {
-                        AnimatedContent(
-                            targetState = title,
-                            label = "topBarTitle"
-                        ) { activeTitle ->
-                            Text(
-                                text = activeTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("topbar_back_button")
+                    ) {
+                        Codicon(
+                            glyph = Codicons.ArrowLeft,
+                            contentDescription = "Back to home",
+                            autoMirror = true
+                        )
                     }
-                )
-            }
+                },
+                title = {
+                    AnimatedContent(
+                        targetState = title,
+                        label = "topBarTitle"
+                    ) { activeTitle ->
+                        Text(
+                            text = activeTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            )
         },
         bottomBar = {
             Box(
@@ -276,28 +273,14 @@ fun ChatScreen(
                 onRespondQuestion = onRespondQuestion,
             )
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
-                        )
-                    )
+            EdgeShadow(
+                atTop = true,
+                modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                        )
-                    )
+            EdgeShadow(
+                atTop = false,
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
     }
@@ -311,6 +294,30 @@ fun ChatScreen(
             onDismiss = { showUsageDialog = false }
         )
     }
+}
+
+/**
+ * Soft vertical shadow along the top or bottom edge of the message list so scrolling content
+ * transitions cleanly against the adjacent bar without lifting the bar above the layout.
+ */
+@Composable
+private fun EdgeShadow(
+    atTop: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val edgeColor = Color.Black.copy(alpha = 0.42f)
+    val midColor = Color.Black.copy(alpha = 0.14f)
+    val colors = if (atTop) {
+        listOf(edgeColor, midColor, Color.Transparent)
+    } else {
+        listOf(Color.Transparent, midColor, edgeColor)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(14.dp)
+            .background(Brush.verticalGradient(colors = colors))
+    )
 }
 
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
