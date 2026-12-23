@@ -151,7 +151,6 @@ fun OrchApp(
                         vm = vm,
                         snackbarHostState = snackbar.takeIf { screen == AppScreen.Chat },
                         onBack = { screen = AppScreen.Home },
-                        onPickWorkspace = { sheet = Sheet.Workspaces },
                         onAttach = { sheet = Sheet.Attach },
                         onPickModel = { sheet = Sheet.Models }
                     )

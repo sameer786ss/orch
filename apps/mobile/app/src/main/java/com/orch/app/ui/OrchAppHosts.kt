@@ -35,13 +35,12 @@ import com.orch.app.ui.sheets.ModelSheet
 import com.orch.app.ui.sheets.NewWorkspaceSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
-import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-internal enum class Sheet { None, Attach, Workspaces, NewWorkspace, Files, Terminal, Models, Account }
+internal enum class Sheet { None, Attach, NewWorkspace, Files, Terminal, Models, Account }
 
 @Composable
 internal fun HomeHost(
@@ -92,7 +91,6 @@ internal fun ChatPaneHost(
     vm: OrchViewModel,
     snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
-    onPickWorkspace: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit
 ) {
@@ -140,7 +138,6 @@ internal fun ChatPaneHost(
         connectorIcons = connectorIcons,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
-        onPickWorkspace = onPickWorkspace,
         onSend = vm.chatController::send,
         onStop = vm.chatController::stop,
         onAttach = onAttach,
@@ -262,32 +259,6 @@ internal fun SheetsHost(
 ) {
     when (sheet) {
         Sheet.None -> Unit
-        Sheet.Workspaces -> {
-            val wsSlice by remember(vm) {
-                vm.workspace.map { it.workspaces to it.deletingWorkspaceUri }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.workspaces to vm.workspace.value.deletingWorkspaceUri)
-            val chatWs by remember(vm) {
-                vm.chat.map { it.workspaceUri to (it.threadId != null) }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to (vm.chat.value.threadId != null))
-            WorkspacePickerSheet(
-                workspaces = wsSlice.first,
-                activeWorkspaceUri = chatWs.first,
-                deletingWorkspaceUri = wsSlice.second,
-                startsNewChat = chatWs.second,
-                onSelectWorkspace = { workspaceUri ->
-                    vm.workspaceController.selectWorkspace(workspaceUri)
-                    onSheetChange(Sheet.None)
-                },
-                onDeleteWorkspace = { workspaceUri ->
-                    vm.workspaceController.deleteWorkspace(workspaceUri)
-                },
-                onNewWorkspace = {
-                    vm.workspaceController.clearWorkspaceError()
-                    onSheetChange(Sheet.NewWorkspace)
-                },
-                onDismiss = { onSheetChange(Sheet.None) }
-            )
-        }
         Sheet.NewWorkspace -> {
             val workspace by vm.workspace.collectAsStateWithLifecycle()
             NewWorkspaceSheet(

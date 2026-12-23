@@ -9,19 +9,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -31,7 +29,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -117,9 +114,18 @@ fun HomeScreen(
 ) {
     var pendingDeleteThreadId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteWorkspaceUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedWorkspaceUri by rememberSaveable { mutableStateOf<String?>(null) }
     val searchState = rememberTextFieldState()
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(workspaces) {
+        val current = selectedWorkspaceUri ?: return@LaunchedEffect
+        val normCurrent = normalizeWorkspacePath(current)
+        if (!isScratchWorkspace(current) && workspaces.none { !isScratchWorkspace(it.workspaceUri) && normalizeWorkspacePath(it.workspaceUri) == normCurrent }) {
+            selectedWorkspaceUri = null
+        }
+    }
 
     val hasSessions = sessions.isNotEmpty()
     LaunchedEffect(hasSessions, lifecycleOwner) {
@@ -205,15 +211,25 @@ fun HomeScreen(
     val normalizedDeletingUri = remember(deletingWorkspaceUri) {
         deletingWorkspaceUri?.let { normalizeWorkspacePath(it) }
     }
+    val selectedWorkspaceKey = remember(selectedWorkspaceUri) {
+        selectedWorkspaceUri?.let { normalizeWorkspacePath(it) }
+    }
+    val selectedWorkspaceLabel = remember(selectedWorkspaceKey, workspaces) {
+        if (selectedWorkspaceKey == null) {
+            null
+        } else if (selectedWorkspaceKey == normalizeWorkspacePath(OrchConstants.CLOUD_DEFAULT_WORKSPACE)) {
+            OrchConstants.DEFAULT_WORKSPACE_LABEL
+        } else {
+            workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == selectedWorkspaceKey }?.label
+        }
+    }
+    val effectiveWorkspaceUri = selectedWorkspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
     val pendingDeleteWorkspace = remember(workspaces, pendingDeleteWorkspaceUri) {
         pendingDeleteWorkspaceUri?.let { target ->
             val norm = normalizeWorkspacePath(target)
             workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == norm }
         }
     }
-    val bottomInset = WindowInsets.ime.union(WindowInsets.navigationBars)
-        .asPaddingValues()
-        .calculateBottomPadding()
 
     Scaffold(
         topBar = {
@@ -296,6 +312,26 @@ fun HomeScreen(
                 }
             }
         },
+        bottomBar = {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+            ) {
+                OrchPrimaryButton(
+                    text = selectedWorkspaceLabel?.let { "New conversation · $it" } ?: "New conversation",
+                    onClick = { onNewChatInWorkspace(effectiveWorkspaceUri) },
+                    enabled = deletingWorkspaceUri == null,
+                    icon = Codicons.Add,
+                    modifier = Modifier
+                        .widthIn(max = OrchDimens.ContentMaxWidth)
+                        .fillMaxWidth()
+                        .testTag("home_new_conversation_button")
+                )
+            }
+        },
         snackbarHost = {
             if (snackbarHostState != null) {
                 SnackbarHost(
@@ -319,12 +355,13 @@ fun HomeScreen(
                     start = OrchDimens.ScreenPadding,
                     end = OrchDimens.ScreenPadding,
                     top = 12.dp,
-                    bottom = bottomInset + 24.dp
+                    bottom = 16.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth)
                     .fillMaxSize()
+                    .imePadding()
             ) {
                 if (workspacesFailed || loadFailed) {
                     item(key = "load-failed") {
@@ -370,14 +407,18 @@ fun HomeScreen(
                 } else {
                     workspaceGroups.forEachIndexed { groupIndex, group ->
                         val isDeletingGroup = normalizedDeletingUri != null && group.key == normalizedDeletingUri
+                        val isSelectedGroup = selectedWorkspaceKey != null && group.key == selectedWorkspaceKey
                         item(key = "ws:${group.key}") {
                             val headerContent: @Composable () -> Unit = {
                                 WorkspaceSectionHeader(
                                     label = group.label,
                                     subtitle = group.subtitle,
+                                    selected = isSelectedGroup,
                                     deleting = isDeletingGroup,
                                     enabled = deletingWorkspaceUri == null,
-                                    onNewChat = { onNewChatInWorkspace(group.uri) }
+                                    onClick = {
+                                        selectedWorkspaceUri = if (isSelectedGroup) null else group.uri
+                                    }
                                 )
                             }
                             val headerModifier = Modifier
@@ -427,19 +468,6 @@ fun HomeScreen(
                             }
                         }
                     }
-
-                    if (!isSearching) {
-                        item(key = "new-workspace-footer") {
-                            Spacer(Modifier.height(6.dp))
-                            OrchPrimaryButton(
-                                text = "New workspace",
-                                onClick = onNewWorkspace,
-                                enabled = deletingWorkspaceUri == null,
-                                icon = Codicons.NewFolder,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
                 }
             }
 
@@ -451,6 +479,18 @@ fun HomeScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                        )
+                    )
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
                         )
                     )
             )
@@ -500,15 +540,21 @@ fun HomeScreen(
 private fun WorkspaceSectionHeader(
     label: String,
     subtitle: String?,
+    selected: Boolean,
     deleting: Boolean,
     enabled: Boolean,
-    onNewChat: () -> Unit,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
+        onClick = onClick,
+        enabled = enabled,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -517,7 +563,7 @@ private fun WorkspaceSectionHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Codicon(
                 glyph = Codicons.Folder,
@@ -547,28 +593,18 @@ private fun WorkspaceSectionHeader(
                 }
             }
             if (deleting) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            } else {
-                FilledTonalIconButton(
-                    onClick = onNewChat,
-                    enabled = enabled,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Codicon(
-                        glyph = Codicons.Add,
-                        contentDescription = "New chat in $label",
-                        size = 17.dp
-                    )
-                }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (selected) {
+                Codicon(
+                    glyph = Codicons.Check,
+                    contentDescription = "Selected workspace",
+                    tint = MaterialTheme.colorScheme.primary,
+                    size = 18.dp
+                )
             }
         }
     }

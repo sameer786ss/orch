@@ -69,7 +69,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.orch.app.R
 import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
@@ -109,7 +108,6 @@ fun ChatScreen(
     connectorIcons: Map<String, String> = emptyMap(),
     snackbarHostState: SnackbarHostState? = null,
     onBack: () -> Unit,
-    onPickWorkspace: () -> Unit,
     onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
@@ -167,51 +165,17 @@ fun ChatScreen(
                         }
                     },
                     title = {
-                        Surface(
-                            onClick = onPickWorkspace,
-                            shape = MaterialTheme.shapes.small,
-                            color = Color.Transparent,
-                            modifier = Modifier.testTag("topbar_workspace_picker")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = chat.workspaceName,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Codicon(
-                                        glyph = Codicons.ChevronDown,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        size = 13.dp
-                                    )
-                                }
-                                AnimatedContent(
-                                    targetState = title,
-                                    label = "topBarTitle"
-                                ) { activeTitle ->
-                                    Text(
-                                        text = activeTitle,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            lineHeight = 20.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                        AnimatedContent(
+                            targetState = title,
+                            label = "topBarTitle"
+                        ) { activeTitle ->
+                            Text(
+                                text = activeTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 )

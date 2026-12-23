@@ -51,10 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
 import com.orch.app.data.normalizeWorkspacePath
-import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
-import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.components.OrchAlertDialog
@@ -66,12 +64,10 @@ import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchSwipeToDeleteBox
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
-import com.orch.app.ui.isScratchWorkspace
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
@@ -332,134 +328,6 @@ fun FilesPanelContent(
 }
 
 @Composable
-fun WorkspacePickerSheet(
-    workspaces: List<WorkspaceRef>,
-    activeWorkspaceUri: String?,
-    deletingWorkspaceUri: String? = null,
-    startsNewChat: Boolean = false,
-    onSelectWorkspace: (String?) -> Unit,
-    onDeleteWorkspace: (String) -> Unit,
-    onNewWorkspace: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val isDefaultSelected = isScratchWorkspace(activeWorkspaceUri)
-    val normalizedActive = remember(activeWorkspaceUri) {
-        activeWorkspaceUri?.let { normalizeWorkspacePath(it) }
-    }
-    val normalizedDeleting = remember(deletingWorkspaceUri) {
-        deletingWorkspaceUri?.let { normalizeWorkspacePath(it) }
-    }
-    val nonDefaultWorkspaces = remember(workspaces) {
-        workspaces.filterNot { isScratchWorkspace(it.workspaceUri) }
-    }
-    var pendingDeleteWorkspace by remember { mutableStateOf<WorkspaceRef?>(null) }
-
-    OrchBottomSheet(onDismiss = onDismiss) {
-        OrchSheetHeader(
-            title = "Workspace",
-            subtitle = if (nonDefaultWorkspaces.isNotEmpty()) {
-                "Switch workspace or swipe left to delete"
-            } else {
-                "Switch workspace or start a new one"
-            },
-            onClose = onDismiss
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(OrchDimens.ScreenPadding)
-        ) {
-            if (startsNewChat) {
-                OrchBanner(text = "Choosing another workspace starts a new chat.")
-            }
-            OrchSelectableRow(
-                title = OrchConstants.DEFAULT_WORKSPACE_LABEL,
-                subtitle = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
-                selected = isDefaultSelected,
-                enabled = deletingWorkspaceUri == null,
-                onClick = {
-                    if (isDefaultSelected) onDismiss() else onSelectWorkspace(null)
-                },
-                leading = {
-                    Codicon(
-                        glyph = Codicons.Folder,
-                        contentDescription = null,
-                        tint = if (isDefaultSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 18.dp
-                    )
-                }
-            )
-            nonDefaultWorkspaces.forEach { ws ->
-                val normUri = normalizeWorkspacePath(ws.workspaceUri)
-                val selected = normUri == normalizedActive
-                val deleting = normUri == normalizedDeleting
-                OrchSwipeToDeleteBox(
-                    enabled = deletingWorkspaceUri == null,
-                    onRequestDelete = { pendingDeleteWorkspace = ws },
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    OrchSelectableRow(
-                        title = ws.label,
-                        subtitle = ws.repoUrl?.takeIf { it.isNotBlank() } ?: ws.workspaceUri,
-                        selected = selected,
-                        enabled = deletingWorkspaceUri == null,
-                        onClick = {
-                            if (selected) onDismiss() else onSelectWorkspace(ws.workspaceUri)
-                        },
-                        leading = {
-                            Codicon(
-                                glyph = Codicons.Folder,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 18.dp
-                            )
-                        },
-                        trailing = if (deleting) {
-                            {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        } else {
-                            null
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            OrchPrimaryButton(
-                text = "New workspace",
-                onClick = onNewWorkspace,
-                enabled = deletingWorkspaceUri == null,
-                icon = Codicons.NewFolder,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    pendingDeleteWorkspace?.let { ws ->
-        OrchAlertDialog(
-            title = "Delete workspace?",
-            onDismiss = { pendingDeleteWorkspace = null },
-            confirmLabel = "Delete",
-            destructive = true,
-            onConfirm = {
-                onDeleteWorkspace(ws.workspaceUri)
-                pendingDeleteWorkspace = null
-            }
-        ) {
-            Text(
-                text = "This permanently deletes ${ws.label}, all its conversations, workspace policies, and its cloud sandbox. This can't be undone.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelSheet(
