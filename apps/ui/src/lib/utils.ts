@@ -120,13 +120,6 @@ export function splitPathParts(pathStr: string): string[] {
   return normalizePath(pathStr).split("/").filter(Boolean);
 }
 
-export function getBasename(pathStr: string): string {
-  if (!pathStr) return "";
-  const clean = pathStr.replace(/\\/g, "/").replace(/\/+$/, "");
-  const idx = clean.lastIndexOf("/");
-  return idx === -1 ? clean : clean.slice(idx + 1);
-}
-
 export function getDirname(pathStr: string): string {
   if (!pathStr) return "";
   const clean = pathStr.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -134,14 +127,6 @@ export function getDirname(pathStr: string): string {
   if (idx === -1) return ".";
   if (idx === 0) return "/";
   return clean.slice(0, idx);
-}
-
-export function getExt(pathStr: string): string {
-  if (!pathStr) return "";
-  const base = getBasename(pathStr);
-  const idx = base.lastIndexOf(".");
-  if (idx <= 0) return "";
-  return base.slice(idx + 1).toLowerCase();
 }
 
 export function looksLikePath(value: string): boolean {

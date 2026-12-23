@@ -50,7 +50,6 @@ object OrchDimens {
     val TouchTarget = 48.dp
     val TopBarHeight = 64.dp
     val BrandLogoSize = 72.dp
-    val AvatarSmall = 34.dp
     val AvatarLarge = 44.dp
     val ContentMaxWidth = 720.dp
     val SupportingPaneWidth = 380.dp

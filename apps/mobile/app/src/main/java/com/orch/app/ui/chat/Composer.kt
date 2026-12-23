@@ -127,7 +127,7 @@ fun Composer(
     modelLabel: String,
     contextRatio: Float,
     compacting: Boolean = false,
-    onOpenUsage: (() -> Unit)? = null,
+    onOpenUsage: () -> Unit,
     onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
@@ -422,25 +422,13 @@ fun Composer(
                                 )
                             }
                         }
-                        if (onOpenUsage != null) {
-                            IconButton(
-                                onClick = onOpenUsage,
-                                modifier = Modifier
-                                    .semantics { contentDescription = usageDescription }
-                                    .testTag("composer_context_ring"),
-                                content = ringContent
-                            )
-                        } else {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                                    .semantics { contentDescription = usageDescription }
-                                    .testTag("composer_context_ring")
-                            ) {
-                                ringContent()
-                            }
-                        }
+                        IconButton(
+                            onClick = onOpenUsage,
+                            modifier = Modifier
+                                .semantics { contentDescription = usageDescription }
+                                .testTag("composer_context_ring"),
+                            content = ringContent
+                        )
                     }
                     val showMic = (canSend || micActive) && !sending && (micActive || !hasContent)
                     Row(

@@ -25,7 +25,6 @@ import { randomUUID } from "node:crypto";
 import type OpenAI from "openai";
 import type {
   ChatCompletionContentPart,
-  ChatCompletionCreateParamsNonStreaming,
   ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
   ChatCompletionTool,
@@ -34,11 +33,9 @@ import type { UserEventHub } from "./events.ts";
 import {
   AskUserParamsSchema,
   RunCommandParamsSchema,
-  SubagentParamsSchema,
   WebSearchToolParamsSchema,
   appendMultimodalFollowup,
   buildCoreToolDefinitions,
-  buildSubagentTools,
   executeDirectExecutionTool,
   normalizeComposioToolsForOpenAi,
   parseToolCallArguments,
@@ -53,16 +50,11 @@ import {
 
 const CHECKPOINT_FLUSH_MS = 750;
 const MAX_MAIN_STEPS = 40;
-const MAX_SUBAGENT_STEPS = 16;
 
 const BASE_SYSTEM_PROMPT = `You are Orch, an expert AI software engineering assistant.
 Work carefully inside the active workspace, inspect relevant files before editing, verify changes with relevant commands when appropriate, and communicate concisely.`;
 
 type StreamingParamsWithReasoning = ChatCompletionCreateParamsStreaming & {
-  reasoning_effort?: ThinkingLevel;
-};
-
-type NonStreamingParamsWithReasoning = ChatCompletionCreateParamsNonStreaming & {
   reasoning_effort?: ThinkingLevel;
 };
 
@@ -686,7 +678,7 @@ export class OrchHarness {
       } catch {
       }
 
-      const allTools = [...buildCoreToolDefinitions(true), ...composioTools];
+      const allTools = [...buildCoreToolDefinitions(), ...composioTools];
       const composioToolNames = new Set(
         composioTools.map((t) => (t.type === "function" ? t.function.name : "")).filter(Boolean),
       );
@@ -1047,16 +1039,6 @@ export class OrchHarness {
                 WebSearchToolParamsSchema.parse(parsedArgs),
                 signal,
               );
-            } else if (toolName === "subagent") {
-              const subArgs = SubagentParamsSchema.parse(parsedArgs);
-              toolResultPayload = await this.runSubagent(
-                userId,
-                currentThread,
-                exec,
-                subArgs.role,
-                subArgs.task,
-                signal,
-              );
             } else if (composioToolNames.has(toolName) && composioMetaSessionId) {
               toolResultPayload = await this.deps.gateway.executeComposioMetaTool(
                 userId,
@@ -1338,117 +1320,5 @@ export class OrchHarness {
       this.deps.onError?.(err, `compaction:${thread.id}`);
       return false;
     }
-  }
-
-  private async runSubagent(
-    userId: string,
-    thread: StoredThreadRecord,
-    exec: ExecutionDriver,
-    role: "explore" | "architect" | "execute",
-    task: string,
-    signal: AbortSignal,
-  ): Promise<{ role: string; output: string }> {
-    const endpoint = await this.deps.resolveMainLlmEndpoint();
-    const openai = getOpenAiClient(endpoint);
-    const tools = buildSubagentTools(role);
-    const modelDef = findModelDefinition(thread.modelId);
-    const messages: ChatCompletionMessageParam[] = [
-      {
-        role: "system",
-        content: `You are the Orch ${role} subagent. Workspace: ${exec.cwd}. Be concise and report exact file paths and findings.`,
-      },
-      { role: "user", content: task },
-    ];
-
-    for (let step = 0; step < MAX_SUBAGENT_STEPS; step++) {
-      if (signal.aborted) break;
-      await this.deps.checkBudgetBeforeRun?.(userId);
-      const reqParams: NonStreamingParamsWithReasoning = {
-        model: thread.modelId,
-        messages,
-        tools,
-        max_tokens: modelDef.maxTokens,
-        stream: false,
-        ...(modelDef.reasoning ? { reasoning_effort: thread.thinkingLevel } : {}),
-      };
-      const res = await openai.chat.completions.create(reqParams, { signal });
-
-      if (res.usage) {
-        await this.deps.onTurnUsage
-          ?.(
-            userId,
-            thread.id,
-            {
-              promptTokens: res.usage.prompt_tokens ?? 0,
-              completionTokens: res.usage.completion_tokens ?? 0,
-            },
-            thread.modelId,
-          )
-          .catch(() => undefined);
-      }
-
-      const msg = res.choices[0]?.message;
-      if (!msg) break;
-      messages.push({
-        role: "assistant",
-        content: msg.content ?? null,
-        ...(msg.tool_calls && msg.tool_calls.length > 0 ? { tool_calls: msg.tool_calls } : {}),
-      });
-
-      const toolCalls = msg.tool_calls ?? [];
-      if (toolCalls.length === 0) {
-        return { role, output: msg.content ?? "" };
-      }
-
-      const multimodalFollowups: ChatCompletionContentPart[] = [];
-      for (const tc of toolCalls) {
-        if (tc.type !== "function") continue;
-        const { args, error: argsJsonError } = parseToolCallArguments(tc.function.arguments);
-
-        let result: unknown;
-        try {
-          if (argsJsonError) {
-            throw new Error(argsJsonError);
-          }
-          if (tc.function.name === "run_command") {
-            const cmdArgs = RunCommandParamsSchema.parse(args);
-            const allowed = await this.deps.storage.hasMatchingCommandPolicy(
-              userId,
-              thread.workspaceUri,
-              cmdArgs.command,
-            );
-            result = allowed
-              ? await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd })
-              : { error: "run_command in subagent requires pre-approved workspace policy" };
-          } else if (tc.function.name === "web_search") {
-            result = await this.deps.gateway.webSearch(WebSearchToolParamsSchema.parse(args), signal);
-          } else {
-            const execRes = await executeDirectExecutionTool(
-              exec,
-              tc.function.name,
-              args,
-              modelDef.vision,
-            );
-            result = execRes.output;
-            appendMultimodalFollowup(multimodalFollowups, execRes.imageAttachment);
-          }
-        } catch (err) {
-          if (signal.aborted) throw err;
-          result = { error: err instanceof Error ? err.message : "Subagent tool error" };
-        }
-
-        messages.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          content: typeof result === "string" ? result : JSON.stringify(result),
-        });
-      }
-
-      if (multimodalFollowups.length > 0) {
-        messages.push({ role: "user", content: multimodalFollowups });
-      }
-    }
-
-    return { role, output: "Subagent reached max steps without final response." };
   }
 }

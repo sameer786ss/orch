@@ -920,33 +920,6 @@
           "imageExtensions"
         ]
       },
-      "BudgetStatus": {
-        "type": "object",
-        "properties": {
-          "monthStart": {
-            "type": "string"
-          },
-          "spentUsd": {
-            "type": "number"
-          },
-          "limitUsd": {
-            "type": "number"
-          },
-          "remainingUsd": {
-            "type": "number"
-          },
-          "exceeded": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "monthStart",
-          "spentUsd",
-          "limitUsd",
-          "remainingUsd",
-          "exceeded"
-        ]
-      },
       "ThreadSummary": {
         "type": "object",
         "properties": {
@@ -1025,6 +998,33 @@
           "workspaceUri",
           "label",
           "lastUsedAt"
+        ]
+      },
+      "BudgetStatus": {
+        "type": "object",
+        "properties": {
+          "monthStart": {
+            "type": "string"
+          },
+          "spentUsd": {
+            "type": "number"
+          },
+          "limitUsd": {
+            "type": "number"
+          },
+          "remainingUsd": {
+            "type": "number"
+          },
+          "exceeded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "monthStart",
+          "spentUsd",
+          "limitUsd",
+          "remainingUsd",
+          "exceeded"
         ]
       },
       "RegisterWorkspaceRequest": {

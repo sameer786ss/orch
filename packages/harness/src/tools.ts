@@ -109,11 +109,6 @@ export const AskUserParamsSchema = z.object({
     .describe("Whether the user can type a custom reply (default true)."),
 });
 
-export const SubagentParamsSchema = z.object({
-  role: z.enum(["explore", "architect", "execute"]).describe("Focused subagent role."),
-  task: z.string().min(1).describe("Self-contained subtask description."),
-});
-
 /** Builds a standard Draft-7 JSON Schema function tool compatible with OpenAI and OpenAI-compatible gateways. */
 function functionTool(options: {
   name: string;
@@ -135,8 +130,8 @@ function functionTool(options: {
   };
 }
 
-export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompletionTool[] {
-  const base: ChatCompletionTool[] = [
+export function buildCoreToolDefinitions(): ChatCompletionTool[] {
+  return [
     functionTool({
       name: "view_file",
       description:
@@ -165,7 +160,7 @@ export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompleti
     }),
     functionTool({
       name: "search",
-      description: "Search file contents using ripgrep across the workspace.",
+      description: "Search file contents using grep across the workspace.",
       parameters: SearchParamsSchema,
     }),
     functionTool({
@@ -201,28 +196,6 @@ export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompleti
       parameters: AskUserParamsSchema,
     }),
   ];
-
-  if (includeSubagent) {
-    base.push(
-      functionTool({
-        name: "subagent",
-        description:
-          "Delegate a focused subtask to a subagent (explore: read-only search, architect: read-only design, execute: scoped implementation).",
-        parameters: SubagentParamsSchema,
-      }),
-    );
-  }
-
-  return base;
-}
-
-export function buildSubagentTools(role: "explore" | "architect" | "execute"): ChatCompletionTool[] {
-  const all = buildCoreToolDefinitions(false);
-  if (role === "execute") {
-    return all.filter((t) => t.type === "function" && t.function.name !== "ask_user");
-  }
-  const readOnlyNames = new Set(["view_file", "list_dir", "search", "web_search"]);
-  return all.filter((t) => t.type === "function" && readOnlyNames.has(t.function.name));
 }
 
 export function normalizeComposioToolsForOpenAi(rawTools: Record<string, unknown>[]): ChatCompletionTool[] {

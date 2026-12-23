@@ -1,5 +1,5 @@
-import { memo, type KeyboardEvent, type SyntheticEvent } from "react";
-import { getBasename } from "../../lib/utils";
+import { memo, type SyntheticEvent } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { FileIcon } from "./FileIcon";
 
@@ -20,7 +20,7 @@ export const FileChip = memo(function FileChip({
   removed,
   interactive = true,
 }: FileChipProps) {
-  const filename = name || getBasename(path) || path;
+  const filename = name || basenameOfPath(path) || path;
   const clickable = interactive && Boolean(path);
 
   const activate = (event: SyntheticEvent) => {
@@ -28,28 +28,27 @@ export const FileChip = memo(function FileChip({
     useArtifactsStore.getState().openFile(path);
   };
 
-  return (
-    <span
-      className="chip"
-      title={path || filename}
-      role={clickable ? "button" : undefined}
-      tabIndex={clickable ? 0 : undefined}
-      onClick={clickable ? activate : undefined}
-      onKeyDown={
-        clickable
-          ? (event: KeyboardEvent) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              activate(event);
-            }
-          : undefined
-      }
-    >
+  const inner = (
+    <>
       <FileIcon name={filename} />
       <span className="chip-name">{filename}</span>
       {lineRange && <span className="chip-meta">{lineRange}</span>}
       {Boolean(added) && <span className="chip-add">+{added}</span>}
       {Boolean(removed) && <span className="chip-del">-{removed}</span>}
-    </span>
+    </>
+  );
+
+  if (!clickable) {
+    return (
+      <span className="chip" title={path || filename}>
+        {inner}
+      </span>
+    );
+  }
+
+  return (
+    <button type="button" className="chip" title={path} onClick={activate}>
+      {inner}
+    </button>
   );
 });

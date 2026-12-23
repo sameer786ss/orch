@@ -59,12 +59,12 @@ import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchUserAvatar
+import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
@@ -363,7 +363,7 @@ fun ModelSheet(
                         OrchSelectableRow(
                             title = model.name,
                             subtitle = if (model.contextWindow > 0L) {
-                                "${formatContext(model.contextWindow)} context"
+                                "${formatTokenCount(model.contextWindow, compactWhole = true)} context"
                             } else {
                                 null
                             },
@@ -599,15 +599,4 @@ fun AccountSheet(
             )
         }
     }
-}
-
-private fun formatContext(tokens: Long): String = when {
-    tokens >= 1_000_000L -> {
-        val m = tokens / 1_000_000.0
-        val rounded = kotlin.math.round(m)
-        if (kotlin.math.abs(m - rounded) < 0.05) "${rounded.toLong()}M"
-        else String.format(Locale.US, "%.1fM", m)
-    }
-    tokens >= 1_000L -> "${tokens / 1_000L}K"
-    else -> tokens.toString()
 }

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type WheelEvent } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
@@ -9,10 +10,8 @@ import { useConnectorsQuery } from "../../lib/connectors";
 import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
 import { MOTION_FAST } from "../../lib/motion";
 import { isRunActive, useChatStore, useSelectedModel } from "../../lib/store";
-import { getBasename } from "../../lib/utils";
 import {
   useCurrentWorkspace,
-  useThreadsQuery,
   warmWorkspace,
 } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
@@ -44,7 +43,6 @@ export function Composer({ home }: { home: boolean }) {
   const { selectedModel } = useSelectedModel();
 
   const { workspacePath } = useCurrentWorkspace();
-  const { data: threads = [] } = useThreadsQuery();
   const { data: connectors = [] } = useConnectorsQuery();
   const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
   const imagesSupported = selectedModel?.vision ?? false;
@@ -121,7 +119,7 @@ export function Composer({ home }: { home: boolean }) {
       if (range) chain.deleteRange(range);
       chain
         .insertContent([
-          { type: "mention", attrs: { id: path, label: getBasename(path) || path } },
+          { type: "mention", attrs: { id: path, label: basenameOfPath(path) || path } },
           { type: "text", text: " " },
         ])
         .run();
@@ -163,7 +161,6 @@ export function Composer({ home }: { home: boolean }) {
   const contextWindow = eventContextWindow || selectedModel?.contextWindow;
   const workspaceMeta = [
     __ORCH_IS_WEB__ ? "Cloud sandbox" : "Local workspace",
-    threads.length > 0 ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"}` : null,
     connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? "integration" : "integrations"}` : null,
   ]
     .filter(Boolean)
@@ -260,9 +257,9 @@ export function Composer({ home }: { home: boolean }) {
         <ThinkingMenu />
         <span className="grow" />
 
-        {(home || promptTokens > 0 || compacting) && (
+        {(promptTokens > 0 || compacting) && Boolean(contextWindow) && (
           <ContextRing
-            contextWindow={contextWindow}
+            contextWindow={contextWindow!}
             promptTokens={promptTokens}
             compacting={compacting}
           />
@@ -276,7 +273,7 @@ export function Composer({ home }: { home: boolean }) {
           active={dictation.recording}
           onClick={() => void dictation.toggleDictation()}
         >
-          {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
+          <Codicon name="mic" />
         </IconButton>
 
         <AnimatePresence initial={false}>
@@ -338,11 +335,7 @@ export function Composer({ home }: { home: boolean }) {
       {home && (
         <div className="composer-subbar">
           <WorkspacePicker />
-          {workspaceMeta && (
-            <Tooltip content={workspaceMeta} side="top">
-              <span className="composer-meta truncate">{workspaceMeta}</span>
-            </Tooltip>
-          )}
+          {workspaceMeta && <span className="composer-meta truncate">{workspaceMeta}</span>}
         </div>
       )}
     </div>

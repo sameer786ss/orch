@@ -128,45 +128,28 @@ const COMPONENTS: Components = {
       const { path, lineRange } = parseWorkspaceHref(link);
       const label = nodeText(children).trim();
       if (label && looksLikePath(path)) return <FileChip path={path} name={label} lineRange={lineRange} />;
-      const openWorkspaceFile = () => useArtifactsStore.getState().openFile(path);
       return (
-        <a
-          {...props}
-          role="button"
-          tabIndex={0}
-          onClick={(e) => {
-            e.preventDefault();
-            openWorkspaceFile();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              openWorkspaceFile();
-            }
-          }}
+        <button
+          type="button"
+          className="prose-link"
+          onClick={() => useArtifactsStore.getState().openFile(path)}
         >
           {children}
-        </a>
+        </button>
       );
     }
     if (!isSafeExternalHref(link)) {
       return <span>{children}</span>;
     }
-    const openExternalLink = () => void runtime.openExternal(link);
     return (
       <a
         {...props}
-        role="button"
-        tabIndex={0}
+        href={link}
+        target="_blank"
+        rel="noopener noreferrer"
         onClick={(e) => {
           e.preventDefault();
-          openExternalLink();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            openExternalLink();
-          }
+          void runtime.openExternal(link);
         }}
       >
         {children}

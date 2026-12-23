@@ -109,8 +109,11 @@ fun highlightCodeBlock(code: String, language: String?): AnnotatedString {
 
 fun highlightCodeLines(code: String, fileName: String): List<AnnotatedString> {
     val normalized = code.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
-    val lang = resolveLanguageFromFileName(fileName)
     val rawLines = normalized.split('\n')
+    if (normalized.length > MAX_HIGHLIGHT_CHARS || rawLines.size > MAX_HIGHLIGHT_LINES) {
+        return rawLines.map { AnnotatedString(it) }.ifEmpty { listOf(AnnotatedString("")) }
+    }
+    val lang = resolveLanguageFromFileName(fileName)
     return highlightNormalizedLines(rawLines, lang).ifEmpty { listOf(AnnotatedString("")) }
 }
 

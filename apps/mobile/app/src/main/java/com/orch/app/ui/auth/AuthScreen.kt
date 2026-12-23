@@ -1,6 +1,6 @@
 package com.orch.app.ui.auth
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,10 +62,6 @@ fun AuthScreen(
     val webBase = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
     val termsUrl = "$webBase/terms"
     val privacyUrl = "$webBase/privacy"
-    var lastError by remember { mutableStateOf("") }
-    if (!errorMessage.isNullOrBlank()) {
-        lastError = errorMessage
-    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(
@@ -126,10 +119,13 @@ fun AuthScreen(
                         .widthIn(max = 420.dp)
                         .fillMaxWidth()
                 ) {
-                    AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if (lastError.isNotBlank()) {
-                                OrchBanner(text = lastError, isError = true)
+                    AnimatedContent(
+                        targetState = errorMessage?.takeIf { it.isNotBlank() },
+                        label = "authError"
+                    ) { activeError ->
+                        if (activeError != null) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                OrchBanner(text = activeError, isError = true)
                                 Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
                             }
                         }
@@ -163,7 +159,7 @@ fun AuthScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(text = stringResource(R.string.sign_in_with_google))
+                            Text(text = "Continue with Google")
                         }
                     }
 

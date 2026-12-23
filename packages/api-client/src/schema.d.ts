@@ -741,13 +741,6 @@ export interface components {
             maxAttachmentFileBytes: number;
             imageExtensions: string[];
         };
-        BudgetStatus: {
-            monthStart: string;
-            spentUsd: number;
-            limitUsd: number;
-            remainingUsd: number;
-            exceeded: boolean;
-        };
         ThreadSummary: {
             id: string;
             title: string;
@@ -766,6 +759,13 @@ export interface components {
             label: string;
             repoUrl?: string | null;
             lastUsedAt: string;
+        };
+        BudgetStatus: {
+            monthStart: string;
+            spentUsd: number;
+            limitUsd: number;
+            remainingUsd: number;
+            exceeded: boolean;
         };
         RegisterWorkspaceRequest: {
             label: string;
@@ -1355,7 +1355,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Models, limits, monthly budget, threads, workspaces, and Web Push key */
+            /** @description Models, limits, threads, workspaces, and Web Push key */
             200: {
                 headers: {
                     [name: string]: unknown;

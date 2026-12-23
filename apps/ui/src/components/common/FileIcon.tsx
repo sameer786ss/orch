@@ -1,6 +1,6 @@
 import { memo } from "react";
+import { fileExt } from "@orch/protocol";
 import { FileIcon as SymbolFileIcon, FolderIcon } from "@react-symbols/icons/utils";
-import { getExt } from "../../lib/utils";
 
 type DocKind = "word" | "sheet" | "slide";
 
@@ -66,7 +66,7 @@ function OfficeDocIcon({ kind }: { kind: DocKind }) {
 
 export const FileIcon = memo(function FileIcon({ name, folder = false }: { name: string; folder?: boolean }) {
   if (folder) return <FolderIcon folderName={name} className="file-icon" aria-hidden="true" />;
-  const doc = DOC_KINDS[getExt(name)];
+  const doc = DOC_KINDS[fileExt(name)];
   if (doc) return <OfficeDocIcon kind={doc} />;
   return <SymbolFileIcon fileName={name} autoAssign className="file-icon" aria-hidden="true" />;
 });

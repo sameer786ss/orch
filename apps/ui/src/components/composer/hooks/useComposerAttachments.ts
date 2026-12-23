@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { basenameOfPath, fileExt } from "@orch/protocol";
 import {
   pickAttachmentFiles,
   revokeAttachmentPreviews,
@@ -6,7 +7,6 @@ import {
   type PlatformAttachmentInput,
 } from "../../../lib/files";
 import { useBootstrapQuery } from "../../../lib/workspaces";
-import * as utils from "../../../lib/utils";
 
 export function useComposerAttachments({
   modelSupportsImages,
@@ -43,7 +43,7 @@ export function useComposerAttachments({
       }
 
       const isImg = (item: PlatformAttachmentInput) =>
-        item.isImage || imageExts.has(utils.getExt(item.name));
+        item.isImage || imageExts.has(fileExt(item.name));
       const unsupportedImage: PlatformAttachmentInput[] = [];
       const oversized: PlatformAttachmentInput[] = [];
       const validSized: PlatformAttachmentInput[] = [];
@@ -82,7 +82,7 @@ export function useComposerAttachments({
         totalBytes += item.sizeBytes;
         accepted.push({
           ...item,
-          name: item.name || utils.getBasename(item.path),
+          name: item.name || basenameOfPath(item.path),
           isImage: isImg(item),
         });
       }

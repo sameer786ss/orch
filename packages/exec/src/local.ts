@@ -11,7 +11,6 @@ import {
   type FileContentResponseDto,
   type FileSearchMatchDto,
 } from "@orch/protocol";
-import { rgPath as bundledRgPath } from "@vscode/ripgrep";
 import ignore from "ignore";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -25,11 +24,12 @@ import {
   appendBoundedOutput,
   applyExactReplacement,
   applyMultiReplacements,
+  buildGrepArgs,
   detectMimeType,
   isBinaryFile,
   isVisionMime,
   mergeFileAndContentSearch,
-  parseRipgrepJson,
+  parseGrepOutput,
   resolveCommandStatus,
   sliceTextLines,
   sortDirEntries,
@@ -46,10 +46,6 @@ import type {
 
 const execFileAsync = promisify(execFile);
 const LOCAL_OWNER_KEY = "local";
-
-function resolvedRipgrepPath(): string {
-  return bundledRgPath.replace(/\bapp\.asar([/\\])/, "app.asar.unpacked$1");
-}
 
 function normalizeRel(p: string): string {
   return p.split(path.sep).join("/").replace(/^\.\//, "");
@@ -368,23 +364,9 @@ export class LocalExecDriver implements ExecutionDriver {
     await assertNoSymlinkEscape(rootReal, fullPath);
 
     const ig = await createIgnoreFilter(rootReal);
-    const rgArgs = [
-      "--json",
-      "--ignore-case",
-      ...(opts?.isRegex ? [] : ["--fixed-strings"]),
-      "--no-follow",
-      "--max-count",
-      "10",
-      "--max-filesize",
-      "512K",
-      ...Array.from(SKIP_DIRS).flatMap((d) => ["--glob", `!${d}`]),
-      ...(opts?.glob ? ["--glob", opts.glob] : []),
-      "--",
-      needle,
-      subRel,
-    ];
+    const grepArgs = buildGrepArgs(needle, subRel, opts);
 
-    const rgOut = await execFileAsync(resolvedRipgrepPath(), rgArgs, {
+    const grepOut = await execFileAsync("grep", grepArgs, {
       cwd: rootReal,
       maxBuffer: 8 * 1024 * 1024,
     })
@@ -397,12 +379,8 @@ export class LocalExecDriver implements ExecutionDriver {
         throw err;
       });
 
-    if (!rgOut) return { matches: [], truncated: false };
-    const parsed = parseRipgrepJson(rgOut, MAX_SEARCH_RESULTS);
-    return {
-      matches: parsed.matches.filter((m) => !ig.ignores(m.path)),
-      truncated: parsed.truncated,
-    };
+    if (!grepOut) return { matches: [], truncated: false };
+    return parseGrepOutput(grepOut, MAX_SEARCH_RESULTS, (p) => ig.ignores(p));
   }
 
   async runCommand(

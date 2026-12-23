@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
-import { getBasename } from "../../lib/utils";
 
 const LINE_HEIGHT = 20;
 const PAD = 12;
@@ -41,7 +41,7 @@ export const SourceView = memo(function SourceView({ path, content }: { path: st
 
   return (
     <div ref={scrollRef} className="source selectable" style={{ ["--gutter" as string]: String(count).length }}>
-      <pre aria-label={`Source of ${getBasename(path)}`} style={{ height: virtualizer.getTotalSize() }}>
+      <pre aria-label={`Source of ${basenameOfPath(path)}`} style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((row) => {
           const spans = tokenLines?.[row.index];
           return (

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposioToolkitDto } from "@orch/api-client";
-import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import {
   connectorCategories,
@@ -11,7 +10,6 @@ import {
   useConnectorsQuery,
   useDisconnectToolkitMutation,
 } from "../../lib/connectors";
-import { MOTION_FAST } from "../../lib/motion";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
@@ -408,13 +406,7 @@ export function Integrations() {
 
           {error && <Alert message={error} onDismiss={clearErrors} />}
 
-          <m.div
-            key={filter}
-            className="int-sections"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={MOTION_FAST}
-          >
+          <div className="int-sections">
             {splitView && connectedList.length > 0 && (
               <section className="int-section">
                 <div className="int-section-head">
@@ -491,7 +483,7 @@ export function Integrations() {
                 )}
               </div>
             )}
-          </m.div>
+          </div>
 
           <footer className="int-note">
             Connected accounts authenticate via OAuth and become available across every workspace conversation.

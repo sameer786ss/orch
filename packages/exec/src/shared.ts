@@ -7,6 +7,7 @@ import {
   MAX_SEARCH_RESULTS,
   OrchError,
   PDF_EXTENSIONS,
+  SKIP_DIRS,
   TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
   VISION_MIME_TYPES,
@@ -379,37 +380,44 @@ export function applyMultiReplacements(
   return out;
 }
 
-interface RipgrepJsonMatch {
-  type?: string;
-  data?: {
-    path?: { text?: string };
-    line_number?: number;
-    lines?: { text?: string };
-  };
+export function buildGrepArgs(
+  query: string,
+  target: string,
+  opts?: { isRegex?: boolean; glob?: string },
+): string[] {
+  return [
+    "-rnHIi",
+    opts?.isRegex ? "-E" : "-F",
+    "-m",
+    "10",
+    ...Array.from(SKIP_DIRS, (d) => `--exclude-dir=${d}`),
+    ...(opts?.glob ? [`--include=${opts.glob}`] : []),
+    "--",
+    query,
+    target,
+  ];
 }
 
-export function parseRipgrepJson(
-  ndjson: string,
+export function parseGrepOutput(
+  stdout: string,
   maxResults = MAX_SEARCH_RESULTS,
+  shouldIgnore?: (relPath: string) => boolean,
 ): { matches: FileSearchMatchDto[]; truncated: boolean } {
   const matches: FileSearchMatchDto[] = [];
-  for (const rawLine of ndjson.split("\n")) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) continue;
-    let parsed: RipgrepJsonMatch;
-    try {
-      parsed = JSON.parse(trimmed) as RipgrepJsonMatch;
-    } catch {
-      continue;
-    }
-    if (parsed.type !== "match" || !parsed.data?.path?.text) continue;
-    const relPath = parsed.data.path.text.replace(/^\.\//, "");
-    const lineNum =
-      typeof parsed.data.line_number === "number" ? parsed.data.line_number : null;
-    const text = parsed.data.lines?.text
-      ? parsed.data.lines.text.replace(/\r?\n$/, "").slice(0, 300)
-      : null;
-    matches.push({ path: relPath, line: lineNum, text });
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    if (!line) continue;
+    const match = /^(.+?):(\d+):(.*)$/.exec(line);
+    if (!match) continue;
+    const relPath = match[1]!.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!relPath || shouldIgnore?.(relPath)) continue;
+    const lineNum = Number.parseInt(match[2]!, 10);
+    const text = match[3]!.slice(0, 300);
+    matches.push({
+      path: relPath,
+      line: Number.isFinite(lineNum) ? lineNum : null,
+      text,
+    });
     if (matches.length >= maxResults) {
       return { matches, truncated: true };
     }

@@ -186,7 +186,6 @@ dependencies {
   implementation(libs.sentry.okhttp)
   implementation(libs.sentry.compose.android)
   implementation(libs.androidx.activity.compose)
-  implementation(libs.androidx.fragment)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.compose.ui)

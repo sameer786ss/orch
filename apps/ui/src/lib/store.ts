@@ -302,21 +302,13 @@ export const useChatStore = create(
     },
 
     deleteThread: async (threadId: string) => {
-      try {
-        const { error } = await api.DELETE("/v1/threads/{id}", {
-          params: { path: { id: threadId } },
-        });
-        if (error) throw new Error(errorMessage(error));
-        removeThreadFromCache(threadId);
-        if (get().currentThreadId === threadId) {
-          get().newChat();
-        }
-      } catch (e) {
-        const msg = errorMessage(e);
-        set((s) => {
-          s.error = msg;
-        });
-        throw e;
+      const { error } = await api.DELETE("/v1/threads/{id}", {
+        params: { path: { id: threadId } },
+      });
+      if (error) throw new Error(errorMessage(error));
+      removeThreadFromCache(threadId);
+      if (get().currentThreadId === threadId) {
+        get().newChat();
       }
     },
 

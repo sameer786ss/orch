@@ -24,9 +24,7 @@ function Title() {
       <div className="titlebar-crumbs">
         <span className="titlebar-ws">
           <Codicon name="extensions" />
-          <span className="truncate">Workspace</span>
         </span>
-        <span className="titlebar-sep" aria-hidden="true">/</span>
         <span className="titlebar-title">Integrations</span>
       </div>
     );
@@ -34,7 +32,7 @@ function Title() {
 
   if (!hasConversation) {
     return (
-      <div className="titlebar-crumbs" title={workspaceLabel}>
+      <div className="titlebar-crumbs">
         <span className="titlebar-ws">
           <Codicon name={isDefault ? "folder" : "folder-opened"} />
           <span className="truncate">{workspaceLabel}</span>
@@ -49,7 +47,7 @@ function Title() {
   const threadIsDefault = isDefaultWorkspace(thread?.workspaceUri);
 
   return (
-    <div className="titlebar-crumbs" title={`${wsTitle} / ${title}`}>
+    <div className="titlebar-crumbs">
       <span className="titlebar-ws">
         <Codicon name={threadIsDefault ? "folder" : "folder-opened"} />
         <span className="truncate">{wsTitle}</span>

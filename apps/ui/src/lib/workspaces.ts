@@ -34,7 +34,6 @@ export function workspaceDisplayName(
 interface WorkspaceSelectionState {
   selectedWorkspaceUri: string | null;
   selectedWorkspaceLabel: string | null;
-  warmedUris: Record<string, boolean>;
 }
 
 interface WorkspaceSelectionActions {
@@ -46,7 +45,6 @@ export const useWorkspaceSelection = create(
   immer<WorkspaceSelectionState & WorkspaceSelectionActions>((set) => ({
     selectedWorkspaceUri: null,
     selectedWorkspaceLabel: null,
-    warmedUris: {},
 
     setSelectedWorkspace: (ws) => {
       set((s) => {
@@ -64,7 +62,6 @@ export const useWorkspaceSelection = create(
       set((s) => {
         s.selectedWorkspaceUri = null;
         s.selectedWorkspaceLabel = null;
-        s.warmedUris = {};
       });
     },
   })),
@@ -185,9 +182,6 @@ export async function warmWorkspace(workspaceUri: string): Promise<void> {
   try {
     addSentryBreadcrumb("workspace", "warm workspace", { workspaceUri });
     await api.POST("/v1/workspaces/warm", { body: { workspaceUri } });
-    useWorkspaceSelection.setState((s) => {
-      s.warmedUris[workspaceUri] = true;
-    });
   } catch (e) {
     captureSentryError(e, { area: "workspace", action: "warm", level: "warning" });
   }
@@ -250,7 +244,6 @@ export function applyWorkspaceDeleted(workspaceUri: string): void {
     (prev ?? []).filter((t) => t.workspaceUri !== workspaceUri),
   );
   useWorkspaceSelection.setState((s) => {
-    delete s.warmedUris[workspaceUri];
     if (s.selectedWorkspaceUri === workspaceUri) {
       s.selectedWorkspaceUri = null;
       s.selectedWorkspaceLabel = null;

@@ -4,6 +4,7 @@ import { IconButton } from "../../ui/Button";
 import { Codicon } from "../../ui/Codicon";
 import { useOverlayStore } from "../../ui/overlay";
 import { LoadingSpinner } from "../../ui/Shimmer";
+import { Tooltip } from "../../ui/Tooltip";
 import { Crumbs } from "../Crumbs";
 
 export function useZoom(min: number, max: number, step: number) {
@@ -49,9 +50,11 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
           <Codicon name="remove" />
         </IconButton>
       </ToolbarPrimitive.Button>
-      <ToolbarPrimitive.Button type="button" className="toolbar-value" title="Reset zoom" onClick={reset}>
-        {Math.round(zoom * 100)}%
-      </ToolbarPrimitive.Button>
+      <Tooltip content="Reset zoom" side="bottom">
+        <ToolbarPrimitive.Button type="button" className="toolbar-value" onClick={reset}>
+          {Math.round(zoom * 100)}%
+        </ToolbarPrimitive.Button>
+      </Tooltip>
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Zoom in" size="xs" disabled={!canZoomIn} onClick={zoomIn}>
           <Codicon name="add" />
@@ -85,14 +88,15 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
         </IconButton>
       </ToolbarPrimitive.Button>
       {draft === null ? (
-        <ToolbarPrimitive.Button
-          type="button"
-          className="toolbar-value"
-          title="Go to page"
-          onClick={() => setDraft(String(page))}
-        >
-          {page} / {total}
-        </ToolbarPrimitive.Button>
+        <Tooltip content="Go to page" side="bottom">
+          <ToolbarPrimitive.Button
+            type="button"
+            className="toolbar-value"
+            onClick={() => setDraft(String(page))}
+          >
+            {page} / {total}
+          </ToolbarPrimitive.Button>
+        </Tooltip>
       ) : (
         <input
           className="toolbar-value"
@@ -124,15 +128,17 @@ interface ViewerToolbarProps {
   meta?: ReactNode;
   zoom?: Zoom;
   pages?: Pages;
+  actions?: ReactNode;
 }
 
-export function ViewerToolbar({ path, meta, zoom, pages }: ViewerToolbarProps) {
+export function ViewerToolbar({ path, meta, zoom, pages, actions }: ViewerToolbarProps) {
   return (
     <ToolbarPrimitive.Root className="toolbar" aria-label="Viewer controls">
       <Crumbs path={path} />
       {meta && <span className="toolbar-meta">{meta}</span>}
       {pages && pages.total > 1 && <PageControls {...pages} />}
       {zoom && <ZoomControls {...zoom} />}
+      {actions}
     </ToolbarPrimitive.Root>
   );
 }

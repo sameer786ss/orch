@@ -1,10 +1,11 @@
 import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import type { DirEntryDto } from "@orch/api-client";
 import { MOTION_FAST } from "../../lib/motion";
-import { getBasename, getDirname } from "../../lib/utils";
+import { getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 
 interface SuggestionsProps {
@@ -92,7 +93,7 @@ export function Suggestions({
                     <div className="empty">{empty}</div>
                   ) : (
                     fileHits.map((file, index) => {
-                      const name = getBasename(file.path) || file.name;
+                      const name = basenameOfPath(file.path) || file.name;
                       const dir = getDirname(file.path);
                       return (
                         <div key={file.path} {...item(index, () => onSelectFile(file.path))}>

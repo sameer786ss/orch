@@ -28,8 +28,6 @@ import com.orch.app.ui.theme.OrchDimens
 fun AttachmentSheet(
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
-    onOpenExplorer: () -> Unit,
-    onOpenTerminal: () -> Unit,
     onDismiss: () -> Unit
 ) {
     OrchBottomSheet(onDismiss = onDismiss) {
@@ -37,54 +35,28 @@ fun AttachmentSheet(
             title = "Add to chat",
             onClose = onDismiss
         )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
             modifier = Modifier
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(OrchDimens.ScreenPadding)
+                .height(IntrinsicSize.Max)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max)
-            ) {
-                AttachmentSourceTile(
-                    title = "Photos",
-                    subtitle = "Images & screenshots",
-                    icon = Codicons.FileMedia,
-                    onClick = onPickImages,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-                AttachmentSourceTile(
-                    title = "Documents",
-                    subtitle = "Attach docs & code",
-                    icon = Codicons.FileText,
-                    onClick = onPickFiles,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max)
-            ) {
-                AttachmentSourceTile(
-                    title = "Browse files",
-                    subtitle = "Workspace explorer",
-                    icon = Codicons.FolderOpened,
-                    onClick = onOpenExplorer,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-                AttachmentSourceTile(
-                    title = "Terminal",
-                    subtitle = "Sandbox shell",
-                    icon = Codicons.Terminal,
-                    onClick = onOpenTerminal,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            }
+            AttachmentSourceTile(
+                title = "Photos",
+                subtitle = "Images & screenshots",
+                icon = Codicons.FileMedia,
+                onClick = onPickImages,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            AttachmentSourceTile(
+                title = "Documents",
+                subtitle = "Attach docs & code",
+                icon = Codicons.FileText,
+                onClick = onPickFiles,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
         }
     }
 }

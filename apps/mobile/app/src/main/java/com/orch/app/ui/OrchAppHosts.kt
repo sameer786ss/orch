@@ -18,12 +18,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.orch.app.chat.WorkRow
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatScreen
+import com.orch.app.ui.chat.WorkPanelContent
+import com.orch.app.ui.chat.WorkSheet
 import com.orch.app.ui.components.ArtifactModalBottomSheet
 import com.orch.app.ui.components.ArtifactPanelContent
 import com.orch.app.ui.connectors.ConnectorsScreen
@@ -40,7 +44,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-internal enum class Sheet { None, Attach, NewWorkspace, Files, Terminal, Models, Account }
+internal enum class Sheet { None, Attach, NewWorkspace, Work, Files, Terminal, Models, Account }
 
 @Composable
 internal fun HomeHost(
@@ -87,12 +91,36 @@ internal fun HomeHost(
 }
 
 @Composable
+private fun rememberConnectorIcons(vm: OrchViewModel): Map<String, String> {
+    val initialIcons = remember(vm) {
+        vm.connectors.value.items.mapNotNull { item ->
+            item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                item.definition.slug.lowercase() to it
+            }
+        }.toMap()
+    }
+    val connectorIcons by remember(vm) {
+        vm.connectors.map { state ->
+            state.items.mapNotNull { item ->
+                item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    item.definition.slug.lowercase() to it
+                }
+            }.toMap()
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialIcons)
+    return connectorIcons
+}
+
+@Composable
 internal fun ChatPaneHost(
     vm: OrchViewModel,
     snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
     onAttach: () -> Unit,
-    onPickModel: () -> Unit
+    onPickModel: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onOpenWork: (WorkRow) -> Unit
 ) {
     val chat by vm.chat.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
@@ -111,23 +139,6 @@ internal fun ChatPaneHost(
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = initialTitle)
 
-    val initialIcons = remember(vm) {
-        vm.connectors.value.items.mapNotNull { item ->
-            item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                item.definition.slug.lowercase() to it
-            }
-        }.toMap()
-    }
-    val connectorIcons by remember(vm) {
-        vm.connectors.map { state ->
-            state.items.mapNotNull { item ->
-                item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    item.definition.slug.lowercase() to it
-                }
-            }.toMap()
-        }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = initialIcons)
-
     ChatScreen(
         title = title,
         chat = chat,
@@ -135,17 +146,18 @@ internal fun ChatPaneHost(
         submittingInteractions = submittingInteractions,
         models = modelUi.models,
         selectedModelId = modelUi.selectedModelId,
-        connectorIcons = connectorIcons,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onSend = vm.chatController::send,
         onStop = vm.chatController::stop,
         onAttach = onAttach,
         onPickModel = onPickModel,
+        onOpenFiles = onOpenFiles,
+        onOpenTerminal = onOpenTerminal,
+        onOpenWork = onOpenWork,
         onApproveTool = vm.chatController::respondApproval,
         onRespondQuestion = vm.chatController::respondQuestion,
         onRemoveAttachment = vm.chatController::removeAttachment,
-        onOpenFile = vm.workspaceController::openFile,
         onRetryLoad = { chat.threadId?.let { vm.chatController.openThread(it, force = true) } },
         onStartDictation = vm.chatController::startDictation,
         onPushDictationPcm = vm.chatController::pushDictationPcm,
@@ -160,12 +172,23 @@ internal fun ChatPaneHost(
 internal fun DockedInspectorHost(
     vm: OrchViewModel,
     sheet: Sheet,
+    selectedWorkKey: String?,
     onDismissSheet: () -> Unit
 ) {
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
+    val activeWorkRow by remember(vm, selectedWorkKey) {
+        vm.chat.map { state ->
+            selectedWorkKey?.let { key -> state.rows.firstOrNull { it.key == key } as? WorkRow }
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = selectedWorkKey?.let { key ->
+            vm.chat.value.rows.firstOrNull { it.key == key } as? WorkRow
+        }
+    )
     val hasDockedInspector = artifactUi.state !is ArtifactState.Hidden ||
         sheet == Sheet.Files ||
-        sheet == Sheet.Terminal
+        sheet == Sheet.Terminal ||
+        (sheet == Sheet.Work && activeWorkRow != null)
 
     BackHandler(enabled = hasDockedInspector) {
         if (artifactUi.state !is ArtifactState.Hidden) {
@@ -185,7 +208,8 @@ internal fun DockedInspectorHost(
     val panelKey = when {
         artifactUi.state !is ArtifactState.Hidden -> "artifact"
         sheet == Sheet.Files -> "files"
-        else -> "terminal"
+        sheet == Sheet.Terminal -> "terminal"
+        else -> "work"
     }
 
     Box(
@@ -222,7 +246,7 @@ internal fun DockedInspectorHost(
                         onDismiss = onDismissSheet
                     )
                 }
-                else -> {
+                "terminal" -> {
                     val terminal by vm.terminalState.collectAsStateWithLifecycle()
                     TerminalPanelContent(
                         repoName = workspaceMeta.first,
@@ -236,6 +260,16 @@ internal fun DockedInspectorHost(
                         onDismiss = onDismissSheet
                     )
                 }
+                else -> {
+                    val workRow = activeWorkRow ?: return@AnimatedContent
+                    WorkPanelContent(
+                        row = workRow,
+                        connectorIcons = rememberConnectorIcons(vm),
+                        docked = true,
+                        onOpenFile = vm.workspaceController::openFile,
+                        onDismiss = onDismissSheet
+                    )
+                }
             }
         }
     }
@@ -246,14 +280,13 @@ internal fun SheetsHost(
     vm: OrchViewModel,
     isExpanded: Boolean,
     sheet: Sheet,
+    selectedWorkKey: String?,
     userName: String?,
     userEmail: String?,
     userPhotoUrl: String?,
     onSheetChange: (Sheet) -> Unit,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
-    onOpenExplorer: () -> Unit,
-    onOpenTerminal: () -> Unit,
     onWorkspaceCreated: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -280,10 +313,34 @@ internal fun SheetsHost(
         Sheet.Attach -> AttachmentSheet(
             onPickImages = onPickImages,
             onPickFiles = onPickFiles,
-            onOpenExplorer = onOpenExplorer,
-            onOpenTerminal = onOpenTerminal,
             onDismiss = { onSheetChange(Sheet.None) }
         )
+        Sheet.Work -> {
+            if (!isExpanded) {
+                val activeWorkRow by remember(vm, selectedWorkKey) {
+                    vm.chat.map { state ->
+                        selectedWorkKey?.let { key -> state.rows.firstOrNull { it.key == key } as? WorkRow }
+                    }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(
+                    initialValue = selectedWorkKey?.let { key ->
+                        vm.chat.value.rows.firstOrNull { it.key == key } as? WorkRow
+                    }
+                )
+                val workRow = activeWorkRow
+                if (workRow != null) {
+                    WorkSheet(
+                        row = workRow,
+                        connectorIcons = rememberConnectorIcons(vm),
+                        onOpenFile = vm.workspaceController::openFile,
+                        onDismiss = { onSheetChange(Sheet.None) }
+                    )
+                } else {
+                    LaunchedEffect(Unit) {
+                        onSheetChange(Sheet.None)
+                    }
+                }
+            }
+        }
         Sheet.Files -> {
             if (!isExpanded) {
                 val workspaceMeta by remember(vm) {

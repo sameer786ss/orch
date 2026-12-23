@@ -5,10 +5,10 @@ import {
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
+import { basenameOfPath } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
-import { getBasename } from "./utils";
 import { getActiveWorkspacePath, useCurrentWorkspace } from "./workspaces";
 
 async function fetchWorkspaceFileIndex(
@@ -56,7 +56,7 @@ export async function listWorkspaceFiles(
   for (const match of data.matches) {
     if (seen.has(match.path)) continue;
     seen.add(match.path);
-    merged.push({ name: getBasename(match.path) || match.path, path: match.path, isDir: false });
+    merged.push({ name: basenameOfPath(match.path) || match.path, path: match.path, isDir: false });
     if (merged.length >= limit) break;
   }
   return merged;
@@ -92,15 +92,6 @@ async function fetchTextFile(
     throw new Error(errorMessage(error ?? "Failed to read file"));
   }
   return data;
-}
-
-export async function readTextFile(path: string): Promise<FileContentResponseDto> {
-  const workspaceUri = getActiveWorkspacePath();
-  return queryClient.fetchQuery({
-    queryKey: queryKeys.fileContent(workspaceUri, path),
-    queryFn: () => fetchTextFile(workspaceUri, path),
-    staleTime: 30_000,
-  });
 }
 
 export function useFileContentQuery(path: string, enabled = true) {

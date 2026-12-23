@@ -7,7 +7,7 @@ const RADIUS = 6.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 interface ContextRingProps {
-  contextWindow?: number;
+  contextWindow: number;
   promptTokens: number;
   compacting: boolean;
 }
@@ -17,7 +17,7 @@ export const ContextRing = memo(function ContextRing({
   promptTokens,
   compacting,
 }: ContextRingProps) {
-  const max = contextWindow || 262_144;
+  const max = contextWindow;
   const pct = Math.min(100, Math.max(0, Math.round((promptTokens / max) * 100)));
   const level = pct >= COMPACTION_THRESHOLD_PCT ? "danger" : pct >= 65 ? "warn" : undefined;
 

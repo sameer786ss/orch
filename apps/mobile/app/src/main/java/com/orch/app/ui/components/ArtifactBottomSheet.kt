@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -542,7 +541,7 @@ private fun PdfPageCard(
                         .fillMaxWidth()
                         .height(360.dp)
                 ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    CircularProgressIndicator()
                 }
             }
         }
@@ -593,15 +592,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String) {
     val lines by produceState<List<AnnotatedString>?>(null, artifactKey, text, fileName) {
         value = null
         value = withContext(Dispatchers.Default) {
-            val lineCount = countLines(text)
-            if (text.length > MAX_HIGHLIGHT_CHARS || lineCount > MAX_HIGHLIGHT_LINES) {
-                text.lineSequence()
-                    .map { AnnotatedString(it.trimEnd('\r').replace("\t", "    ")) }
-                    .toList()
-                    .ifEmpty { listOf(AnnotatedString("")) }
-            } else {
-                highlightCodeLines(text, fileName)
-            }
+            highlightCodeLines(text, fileName)
         }
     }
     val ready = lines
@@ -688,24 +679,5 @@ private fun CodeLineRow(
     }
 }
 
-private fun countLines(text: String): Int {
-    if (text.isEmpty()) return 0
-    var count = 1
-    var i = 0
-    while (i < text.length) {
-        val c = text[i]
-        if (c == '\r') {
-            count++
-            if (i + 1 < text.length && text[i + 1] == '\n') i++
-        } else if (c == '\n') {
-            count++
-        }
-        i++
-    }
-    return count
-}
-
 private const val DEFAULT_MIME = "application/octet-stream"
-private const val MAX_HIGHLIGHT_LINES = 5000
-private const val MAX_HIGHLIGHT_CHARS = 250_000
 private const val MAX_SELECTABLE_LINES = 400

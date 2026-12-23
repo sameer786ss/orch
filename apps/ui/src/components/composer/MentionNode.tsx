@@ -1,15 +1,15 @@
 import type { KeyboardEvent, MouseEvent } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type ReactNodeViewProps } from "@tiptap/react";
 import Mention from "@tiptap/extension-mention";
 
 type ProseNode = Editor["state"]["doc"];
-import { getBasename } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { useArtifactsStore } from "../../lib/artifacts";
 
 function MentionView({ node }: ReactNodeViewProps) {
   const path = (node.attrs.id as string) || "";
-  const name = (node.attrs.label as string) || getBasename(path) || path;
+  const name = (node.attrs.label as string) || basenameOfPath(path) || path;
   const open = () => path && useArtifactsStore.getState().openFile(path);
 
   return (

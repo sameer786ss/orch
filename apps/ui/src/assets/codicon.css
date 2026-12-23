@@ -37,16 +37,10 @@
 .codicon-chevron-left:before { content: "\eab5"; }
 .codicon-chevron-right:before { content: "\eab6"; }
 .codicon-chip:before { content: "\ec19"; }
-.codicon-chrome-close:before { content: "\eab8"; }
-.codicon-chrome-maximize:before { content: "\eab9"; }
-.codicon-chrome-minimize:before { content: "\eaba"; }
-.codicon-chrome-restore:before { content: "\eabb"; }
 .codicon-close:before { content: "\ea76"; }
-.codicon-cloud:before { content: "\ebaa"; }
 .codicon-code:before { content: "\eac4"; }
 .codicon-comment:before { content: "\ea6b"; }
 .codicon-copy:before { content: "\ebcc"; }
-.codicon-diff:before { content: "\eae1"; }
 .codicon-download:before { content: "\ec74"; }
 .codicon-ellipsis:before { content: "\ea7c"; }
 .codicon-extensions:before { content: "\eae6"; }
@@ -57,8 +51,6 @@
 .codicon-folder:before { content: "\ea83"; }
 .codicon-folder-opened:before { content: "\eaf7"; }
 .codicon-globe:before { content: "\eb01"; }
-.codicon-go-to-file:before { content: "\ea94"; }
-.codicon-graph:before { content: "\eb03"; }
 .codicon-layout-sidebar-left:before { content: "\ebf3"; }
 .codicon-layout-sidebar-left-off:before { content: "\ec02"; }
 .codicon-layout-sidebar-right:before { content: "\ebf4"; }
@@ -66,7 +58,6 @@
 .codicon-link-external:before { content: "\eb14"; }
 .codicon-list-tree:before { content: "\eb86"; }
 .codicon-mic:before { content: "\ec12"; }
-.codicon-new-folder:before { content: "\ea80"; }
 .codicon-primitive-square:before { content: "\ea72"; }
 .codicon-refresh:before { content: "\eb37"; }
 .codicon-remove:before { content: "\eb3b"; }
@@ -74,7 +65,6 @@
 .codicon-screen-normal:before { content: "\eb4d"; }
 .codicon-search:before { content: "\ea6d"; }
 .codicon-sign-out:before { content: "\ea6e"; }
-.codicon-table:before { content: "\ebb7"; }
 .codicon-terminal:before { content: "\ea85"; }
 .codicon-trash:before { content: "\ea81"; }
 .codicon-warning:before { content: "\ea6c"; }

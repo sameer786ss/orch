@@ -71,6 +71,7 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.UserRow
+import com.orch.app.chat.WorkRow
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ApprovalDecision
@@ -81,12 +82,12 @@ import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchEdgeFade
 import com.orch.app.ui.components.OrchEmptyMessage
+import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private val MessageGap = 18.dp
@@ -102,17 +103,18 @@ fun ChatScreen(
     models: List<ModelOption>,
     selectedModelId: String,
     submittingInteractions: Set<String> = emptySet(),
-    connectorIcons: Map<String, String> = emptyMap(),
     snackbarHostState: SnackbarHostState? = null,
     onBack: () -> Unit,
     onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onOpenWork: (WorkRow) -> Unit,
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
     onRespondQuestion: ((String, String) -> Unit)? = null,
     onRemoveAttachment: (Uri) -> Unit,
-    onOpenFile: (String) -> Unit,
     onRetryLoad: () -> Unit,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
@@ -171,6 +173,29 @@ fun ChatScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    val workspaceToolsEnabled = chat.workspaceUri.isNotBlank() && !chat.loading && !chat.loadFailed
+                    IconButton(
+                        onClick = onOpenFiles,
+                        enabled = workspaceToolsEnabled,
+                        modifier = Modifier.testTag("topbar_files_button")
+                    ) {
+                        Codicon(
+                            glyph = Codicons.FolderOpened,
+                            contentDescription = "Workspace files"
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenTerminal,
+                        enabled = workspaceToolsEnabled,
+                        modifier = Modifier.testTag("topbar_terminal_button")
+                    ) {
+                        Codicon(
+                            glyph = Codicons.Terminal,
+                            contentDescription = "Terminal"
                         )
                     }
                 }
@@ -261,11 +286,10 @@ fun ChatScreen(
                 autoFollow = autoFollow,
                 onAutoFollowChange = { autoFollow = it },
                 submittingInteractions = submittingInteractions,
-                connectorIcons = connectorIcons,
                 topContentPadding = 8.dp,
                 bottomContentPadding = 16.dp,
                 emptyStateBottomPadding = 16.dp,
-                onOpenFile = onOpenFile,
+                onOpenWork = onOpenWork,
                 onRetryLoad = onRetryLoad,
                 onApproveTool = onApproveTool,
                 onRespondQuestion = onRespondQuestion,
@@ -337,11 +361,10 @@ private fun MessageList(
     autoFollow: Boolean,
     onAutoFollowChange: (Boolean) -> Unit,
     submittingInteractions: Set<String>,
-    connectorIcons: Map<String, String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     emptyStateBottomPadding: Dp,
-    onOpenFile: (String) -> Unit,
+    onOpenWork: (WorkRow) -> Unit,
     onRetryLoad: () -> Unit,
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
     onRespondQuestion: ((String, String) -> Unit)? = null,
@@ -457,8 +480,7 @@ private fun MessageList(
                                 ChatRowView(
                                     row = row,
                                     submittingInteractions = submittingInteractions,
-                                    connectorIcons = connectorIcons,
-                                    onOpenFile = onOpenFile,
+                                    onOpenWork = onOpenWork,
                                     onApproveTool = onApproveTool,
                                     onRespondQuestion = onRespondQuestion,
                                 )
@@ -600,10 +622,4 @@ private fun UsageMetricRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurface
         )
     }
-}
-
-internal fun formatTokenCount(tokens: Long): String = when {
-    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
-    tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
-    else -> tokens.toString()
 }

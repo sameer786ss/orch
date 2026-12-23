@@ -156,7 +156,7 @@ function ThreadList() {
       <div className="side-search">
         <Codicon name="search" />
         <input
-          type="search"
+          type="text"
           className="side-search-input"
           placeholder="Search threads…"
           value={query}

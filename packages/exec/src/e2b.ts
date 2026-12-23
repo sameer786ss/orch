@@ -23,11 +23,12 @@ import {
   appendBoundedOutput,
   applyExactReplacement,
   applyMultiReplacements,
+  buildGrepArgs,
   detectMimeType,
   isBinaryFile,
   isVisionMime,
   mergeFileAndContentSearch,
-  parseRipgrepJson,
+  parseGrepOutput,
   resolveCommandStatus,
   sliceTextLines,
   sortDirEntries,
@@ -697,13 +698,9 @@ export class E2bExecDriver implements ExecutionDriver {
     await this.assertNoSymlinkEscape(sandbox, target);
     const subTarget = toRelRemotePath(target);
     const ig = await this.createIgnoreFilter(sandbox);
-    const excludes = Array.from(SKIP_DIRS)
-      .map((d) => `--glob ${shellQuote(`!${d}`)}`)
-      .join(" ");
-    const extraGlob = opts?.glob ? `--glob ${shellQuote(opts.glob)}` : "";
-    const fixedFlag = opts?.isRegex ? "" : "--fixed-strings";
-    const rgCmd = `cd ${shellQuote(E2B_WORKSPACE_ROOT)} && rg --json --ignore-case ${fixedFlag} --no-follow --max-count 10 --max-filesize 512K ${excludes} ${extraGlob} -- ${shellQuote(q)} ${shellQuote(subTarget)}`;
-    const cmd = `bash -o pipefail -c ${shellQuote(rgCmd)}`;
+    const grepArgs = buildGrepArgs(q, subTarget, opts).map(shellQuote).join(" ");
+    const grepCmd = `cd ${shellQuote(E2B_WORKSPACE_ROOT)} && grep ${grepArgs}`;
+    const cmd = `bash -o pipefail -c ${shellQuote(grepCmd)}`;
 
     let stdout = "";
     try {
@@ -711,16 +708,12 @@ export class E2bExecDriver implements ExecutionDriver {
       stdout = res.stdout;
     } catch (err) {
       const exitResult = extractCommandExitResult(err);
-      if (!exitResult || exitResult.exitCode !== 1) {
+      if (!exitResult || (exitResult.exitCode !== 1 && !exitResult.stdout)) {
         throw err;
       }
       stdout = exitResult.stdout;
     }
-    const parsed = parseRipgrepJson(stdout, MAX_SEARCH_RESULTS);
-    return {
-      matches: parsed.matches.filter((m) => !ig.ignores(m.path)),
-      truncated: parsed.truncated,
-    };
+    return parseGrepOutput(stdout, MAX_SEARCH_RESULTS, (p) => ig.ignores(p));
   }
 
   async runCommand(

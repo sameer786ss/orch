@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { basenameOfPath } from "@orch/protocol";
 import { Command } from "cmdk";
 import { create } from "zustand";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
-import { getBasename, getDirname } from "../../lib/utils";
+import { getDirname } from "../../lib/utils";
 import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { useShell } from "../shell/shellStore";
@@ -57,7 +58,7 @@ function FinderBody({ onDone }: { onDone: () => void }) {
     if (search.active) {
       return search.hits.map((hit) => ({
         path: hit.path,
-        name: getBasename(hit.path) || hit.name,
+        name: basenameOfPath(hit.path) || hit.name,
         isDir: false,
         depth: 0,
         parent: ROOT,

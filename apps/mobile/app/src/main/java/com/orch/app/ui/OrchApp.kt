@@ -60,6 +60,7 @@ fun OrchApp(
     val focusManager = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
+    var selectedWorkKey by rememberSaveable { mutableStateOf<String?>(null) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Home) }
 
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
@@ -93,6 +94,7 @@ fun OrchApp(
     LaunchedEffect(openThreadRequests, vm) {
         openThreadRequests.collect { threadId ->
             sheet = Sheet.None
+            selectedWorkKey = null
             vm.workspaceController.closeArtifact()
             vm.chatController.openThread(threadId, force = true)
             screen = AppScreen.Chat
@@ -118,6 +120,7 @@ fun OrchApp(
             userPhotoUrl = userPhotoUrl,
             snackbarHostState = snackbar.takeIf { screen == AppScreen.Home },
             onNewChatInWorkspace = { workspaceUri ->
+                selectedWorkKey = null
                 vm.workspaceController.openNewChatInWorkspace(workspaceUri)
                 screen = AppScreen.Chat
             },
@@ -127,6 +130,7 @@ fun OrchApp(
             },
             onConnectors = { screen = AppScreen.Connectors },
             onOpen = { threadId ->
+                selectedWorkKey = null
                 vm.chatController.openThread(threadId)
                 screen = AppScreen.Chat
             },
@@ -138,6 +142,10 @@ fun OrchApp(
             modifier = Modifier.fillMaxSize()
         ) {
             BackHandler(enabled = screen == AppScreen.Chat) {
+                selectedWorkKey = null
+                if (sheet == Sheet.Work || sheet == Sheet.Files || sheet == Sheet.Terminal) {
+                    sheet = Sheet.None
+                }
                 screen = AppScreen.Home
             }
 
@@ -150,9 +158,51 @@ fun OrchApp(
                     ChatPaneHost(
                         vm = vm,
                         snackbarHostState = snackbar.takeIf { screen == AppScreen.Chat },
-                        onBack = { screen = AppScreen.Home },
+                        onBack = {
+                            selectedWorkKey = null
+                            if (sheet == Sheet.Work || sheet == Sheet.Files || sheet == Sheet.Terminal) {
+                                sheet = Sheet.None
+                            }
+                            screen = AppScreen.Home
+                        },
                         onAttach = { sheet = Sheet.Attach },
-                        onPickModel = { sheet = Sheet.Models }
+                        onPickModel = { sheet = Sheet.Models },
+                        onOpenFiles = {
+                            if (isExpanded) {
+                                val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files
+                                vm.workspaceController.closeArtifact()
+                                sheet = if (wasFiles) Sheet.None else Sheet.Files
+                            } else {
+                                sheet = Sheet.Files
+                            }
+                        },
+                        onOpenTerminal = {
+                            if (isExpanded) {
+                                val wasTerminal = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Terminal
+                                vm.workspaceController.closeArtifact()
+                                sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
+                            } else {
+                                sheet = Sheet.Terminal
+                            }
+                        },
+                        onOpenWork = { row ->
+                            if (isExpanded) {
+                                val wasSameWork = vm.artifactUi.value.state is ArtifactState.Hidden &&
+                                    sheet == Sheet.Work &&
+                                    selectedWorkKey == row.key
+                                vm.workspaceController.closeArtifact()
+                                if (wasSameWork) {
+                                    sheet = Sheet.None
+                                    selectedWorkKey = null
+                                } else {
+                                    selectedWorkKey = row.key
+                                    sheet = Sheet.Work
+                                }
+                            } else {
+                                selectedWorkKey = row.key
+                                sheet = Sheet.Work
+                            }
+                        }
                     )
                 }
 
@@ -160,7 +210,11 @@ fun OrchApp(
                     DockedInspectorHost(
                         vm = vm,
                         sheet = sheet,
-                        onDismissSheet = { sheet = Sheet.None }
+                        selectedWorkKey = selectedWorkKey,
+                        onDismissSheet = {
+                            sheet = Sheet.None
+                            selectedWorkKey = null
+                        }
                     )
                 }
             }
@@ -179,10 +233,14 @@ fun OrchApp(
         vm = vm,
         isExpanded = isExpanded,
         sheet = sheet,
+        selectedWorkKey = selectedWorkKey,
         userName = userName,
         userEmail = userEmail,
         userPhotoUrl = userPhotoUrl,
-        onSheetChange = { sheet = it },
+        onSheetChange = { next ->
+            sheet = next
+            if (next != Sheet.Work) selectedWorkKey = null
+        },
         onPickImages = {
             sheet = Sheet.None
             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -191,27 +249,13 @@ fun OrchApp(
             sheet = Sheet.None
             filePicker.launch(arrayOf("*/*"))
         },
-        onOpenExplorer = {
-            if (isExpanded) {
-                val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files
-                vm.workspaceController.closeArtifact()
-                sheet = if (wasFiles) Sheet.None else Sheet.Files
-            } else {
-                sheet = Sheet.Files
-            }
+        onWorkspaceCreated = {
+            selectedWorkKey = null
+            screen = AppScreen.Chat
         },
-        onOpenTerminal = {
-            if (isExpanded) {
-                val wasTerminal = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Terminal
-                vm.workspaceController.closeArtifact()
-                sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
-            } else {
-                sheet = Sheet.Terminal
-            }
-        },
-        onWorkspaceCreated = { screen = AppScreen.Chat },
         onSignOut = {
             sheet = Sheet.None
+            selectedWorkKey = null
             authManager.signOut()
         }
     )

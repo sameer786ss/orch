@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@orch/protocol": "workspace:*",
-    "@vscode/ripgrep": "^1.15.9",
     "e2b": "^2.67.1",
     "ignore": "^7.0.17",
     "mime-types": "^3.0.2"

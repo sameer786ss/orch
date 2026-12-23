@@ -135,17 +135,6 @@ export function inferToolDisplay(
         targetText: typeof args?.question === "string" ? args.question.slice(0, 80) : null,
         opensArtifact: false,
       };
-    case "subagent":
-      return {
-        label: "Subagent",
-        activeLabel: "Running subagent",
-        icon: "cpu",
-        targetText:
-          typeof args?.role === "string"
-            ? `${args.role}: ${typeof args?.task === "string" ? args.task.slice(0, 60) : ""}`
-            : null,
-        opensArtifact: false,
-      };
     default: {
       if (toolName.startsWith("COMPOSIO_")) {
         return {

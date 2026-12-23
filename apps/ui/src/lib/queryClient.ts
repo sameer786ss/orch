@@ -18,7 +18,6 @@ export const queryKeys = {
   bootstrap: ["bootstrap"] as const,
   budget: ["budget"] as const,
   threads: ["threads"] as const,
-  thread: (id: string) => ["thread", id] as const,
   workspaces: ["workspaces"] as const,
   policies: ["policies"] as const,
   connectors: ["connectors"] as const,

@@ -101,6 +101,8 @@ import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.round
 
 private val SAFE_EXTERNAL_SCHEMES = setOf("http", "https", "mailto", "tel")
 
@@ -772,4 +774,18 @@ fun OrchEdgeFade(
             .height(height)
             .background(Brush.verticalGradient(colors = colors))
     )
+}
+
+fun formatTokenCount(tokens: Long, compactWhole: Boolean = false): String = when {
+    tokens >= 1_000_000L -> {
+        val m = tokens / 1_000_000.0
+        val rounded = round(m)
+        if (compactWhole && abs(m - rounded) < 0.05) "${rounded.toLong()}M"
+        else String.format(Locale.US, "%.1fM", m)
+    }
+    tokens >= 1_000L -> {
+        if (compactWhole) "${tokens / 1_000L}K"
+        else String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+    }
+    else -> tokens.toString()
 }

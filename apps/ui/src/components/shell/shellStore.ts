@@ -3,14 +3,11 @@ import { create } from "zustand";
 import { runtime, type RuntimeAppView } from "../../lib/runtime";
 
 type AppView = RuntimeAppView;
-type ViewportClass = "compact" | "medium" | "expanded";
+type ViewportClass = "compact" | "expanded";
 
 function computeViewportClass(): ViewportClass {
   if (typeof window === "undefined") return "expanded";
-  const w = window.innerWidth;
-  if (w <= 640) return "compact";
-  if (w <= 1024) return "medium";
-  return "expanded";
+  return window.innerWidth <= 640 ? "compact" : "expanded";
 }
 
 interface ShellStore {
@@ -38,13 +35,10 @@ export const useShell = create<ShellStore>((set) => ({
   setViewportClass: (viewportClass) =>
     set((prev) => {
       if (prev.viewportClass === viewportClass) return prev;
-      const nextSidebarOpen =
-        viewportClass === "compact"
-          ? false
-          : prev.viewportClass === "compact"
-            ? true
-            : prev.sidebarOpen;
-      return { viewportClass, sidebarOpen: nextSidebarOpen };
+      return {
+        viewportClass,
+        sidebarOpen: viewportClass === "compact" ? false : true,
+      };
     }),
 }));
 
@@ -54,21 +48,9 @@ export function useViewportObserver(): void {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const compactMq = window.matchMedia("(max-width: 640px)");
-    const mediumMq = window.matchMedia("(max-width: 1024px)");
-    const sync = () => {
-      const next: ViewportClass = compactMq.matches
-        ? "compact"
-        : mediumMq.matches
-          ? "medium"
-          : "expanded";
-      setViewportClass(next);
-    };
+    const sync = () => setViewportClass(compactMq.matches ? "compact" : "expanded");
     sync();
     compactMq.addEventListener("change", sync);
-    mediumMq.addEventListener("change", sync);
-    return () => {
-      compactMq.removeEventListener("change", sync);
-      mediumMq.removeEventListener("change", sync);
-    };
+    return () => compactMq.removeEventListener("change", sync);
   }, [setViewportClass]);
 }

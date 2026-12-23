@@ -1,10 +1,11 @@
+import { basenameOfPath, fileExt } from "@orch/protocol";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler } from "./authReset";
 import { clearMediaUrlCache } from "./images";
 import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
-import { getBasename, getExt, toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
+import { toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
 import { getActiveWorkspace } from "./workspaces";
 
 function normalizeWorkspacePath(filePath: string): string {
@@ -15,7 +16,7 @@ function normalizeWorkspacePath(filePath: string): string {
 export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
 
 function resolveArtifactKind(filePath: string): ArtifactKind {
-  const ext = getExt(filePath);
+  const ext = fileExt(filePath);
   if (ext === "pdf") return "pdf";
   if (ext === "docx") return "docx";
   if (ext === "xlsx") return "xlsx";
@@ -28,7 +29,6 @@ export interface ArtifactTab {
   kind: ArtifactKind;
   path?: string;
   label?: string;
-  inlineContent?: string;
 }
 
 interface ArtifactsState {
@@ -41,9 +41,7 @@ interface ArtifactsState {
 
 interface ArtifactsActions {
   openFile: (path: string) => void;
-  openInlineDocument: (opts: { id: string; label: string; content: string; path?: string | null }) => void;
   openTerminal: () => void;
-  fileWritten: (path: string) => void;
   filesWritten: (paths: readonly string[]) => void;
   dropWorkspaceTabs: () => void;
   closeTab: (id: string) => void;
@@ -76,7 +74,7 @@ export const useArtifactsStore = create(
       const cleanPath = normalizeWorkspacePath(rawPath).trim();
       if (!cleanPath || cleanPath === ".") return;
       const kind = resolveArtifactKind(cleanPath);
-      const ext = getExt(cleanPath) || "none";
+      const ext = fileExt(cleanPath) || "none";
       addSentryBreadcrumb("ui", `open artifact ${kind}`, { ext });
       set((s) => {
         const existing = s.tabs.find(
@@ -90,32 +88,7 @@ export const useArtifactsStore = create(
             id,
             kind,
             path: cleanPath,
-            label: getBasename(cleanPath) || cleanPath,
-          });
-          s.activeId = id;
-        }
-        s.panelOpen = true;
-      });
-    },
-
-    openInlineDocument: ({ id, label, content, path }) => {
-      const normalizedPath = path ? normalizeWorkspacePath(path).trim() : "";
-      const validPath = normalizedPath && normalizedPath !== "." ? normalizedPath : undefined;
-      addSentryBreadcrumb("ui", "open inline document", { id });
-      set((s) => {
-        const existing = s.tabs.find((t) => t.id === id);
-        if (existing) {
-          existing.label = label;
-          existing.inlineContent = content;
-          existing.path = validPath ?? existing.path;
-          s.activeId = existing.id;
-        } else {
-          s.tabs.push({
-            id,
-            kind: "file",
-            path: validPath,
-            label,
-            inlineContent: content,
+            label: basenameOfPath(cleanPath) || cleanPath,
           });
           s.activeId = id;
         }
@@ -130,14 +103,6 @@ export const useArtifactsStore = create(
         s.tabs.push({ id, kind: "terminal", label: "Terminal" });
         s.activeId = id;
         s.panelOpen = true;
-      });
-    },
-
-    fileWritten: (rawPath: string) => {
-      const cleanPath = normalizeWorkspacePath(rawPath);
-      if (!cleanPath) return;
-      set((s) => {
-        s.fileVersions[cleanPath] = (s.fileVersions[cleanPath] ?? 0) + 1;
       });
     },
 

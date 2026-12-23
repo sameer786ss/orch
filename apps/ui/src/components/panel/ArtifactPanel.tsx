@@ -1,9 +1,9 @@
 import { Suspense, useEffect, useState } from "react";
+import { basenameOfPath, fileExt } from "@orch/protocol";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { lazyWithReload } from "../../lib/lazy";
 import { Sentry } from "../../lib/sentry";
-import { getBasename, getExt } from "../../lib/utils";
 import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
@@ -29,12 +29,12 @@ const LOADING = (
 
 function tabName(tab: ArtifactTab): string {
   if (tab.kind === "terminal") return tab.label ?? "Terminal";
-  return tab.label ?? (tab.path ? getBasename(tab.path) : tab.kind.toUpperCase());
+  return tab.label ?? (tab.path ? basenameOfPath(tab.path) : tab.kind.toUpperCase());
 }
 
 function TabIcon({ tab }: { tab: ArtifactTab }) {
   if (tab.kind === "terminal") return <Codicon name="terminal" />;
-  return <FileIcon name={tab.path ? getBasename(tab.path) : `file.${tab.kind}`} />;
+  return <FileIcon name={tab.path ? basenameOfPath(tab.path) : `file.${tab.kind}`} />;
 }
 
 function Tabs() {
@@ -111,7 +111,7 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
   if (tab.kind === "docx") return <DocxViewer key={key} path={path} />;
   if (tab.kind === "xlsx") return <XlsxViewer key={key} path={path} />;
   if (tab.kind === "pptx") return <PptxViewer key={key} path={path} active={active} />;
-  return <FileViewer path={path} inlineContent={tab.inlineContent} label={tab.label} />;
+  return <FileViewer path={path} />;
 }
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
@@ -123,7 +123,7 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   }, [active, rendered]);
   if (!rendered && !active) return null;
 
-  const ext = tab.path ? getExt(tab.path) || "none" : tab.inlineContent ? "md" : "terminal";
+  const ext = tab.path ? fileExt(tab.path) || "none" : "terminal";
 
   return (
     <div className="panel-tab" hidden={!active}>
@@ -149,7 +149,7 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
             <TerminalView id={tab.id} />
           </Suspense>
         ) : (
-          (tab.path || tab.inlineContent) && (
+          tab.path && (
             <Suspense fallback={LOADING}>
               <DocumentViewer tab={tab} active={active} />
             </Suspense>
@@ -184,7 +184,6 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
   const tabs = useArtifactsStore((s) => s.tabs);
   const active = useArtifactsStore(activeTabId);
   const maximized = useArtifactsStore((s) => s.maximized);
-  const setFinderOpen = useFileFinder((s) => s.setOpen);
   const toggleMaximized = useArtifactsStore((s) => s.toggleMaximized);
   const setPanelOpen = useArtifactsStore((s) => s.setPanelOpen);
 
@@ -192,9 +191,6 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
     <>
       <div className="bar">
         <Tabs />
-        <IconButton size="sm" label="Workspace files" onClick={() => setFinderOpen(true)}>
-          <FinderLogo />
-        </IconButton>
         <IconButton size="sm" label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
           {maximized ? <Codicon name="screen-normal" /> : <Codicon name="screen-full" />}
         </IconButton>
