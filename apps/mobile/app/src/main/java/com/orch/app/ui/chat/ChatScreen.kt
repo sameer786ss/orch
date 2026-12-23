@@ -259,27 +259,18 @@ fun ChatScreen(
                     onOpenFile = onOpenFile,
                     onRetryLoad = onRetryLoad
                 )
-                AnimatedVisibility(
+                JumpToLatestButton(
                     visible = showJumpToLatest,
-                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
-                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
+                    onClick = {
+                        scope.launch {
+                            listState.scrollToBottomExact()
+                            autoFollow = true
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 10.dp)
-                ) {
-                    OrchIconButton(
-                        glyph = Symbols.ArrowDownward,
-                        contentDescription = "Scroll to latest",
-                        onClick = {
-                            scope.launch {
-                                listState.scrollToBottomExact()
-                                autoFollow = true
-                            }
-                        },
-                        size = 42.dp,
-                        containerColor = colors.containerHigh
-                    )
-                }
+                )
                 if (snackbarHostState != null) {
                     OrchSnackbarHost(
                         hostState = snackbarHostState,
@@ -597,5 +588,28 @@ private fun RunEmptyState(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun JumpToLatestButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = OrchTheme.colors
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
+        modifier = modifier
+    ) {
+        OrchIconButton(
+            glyph = Symbols.ArrowDownward,
+            contentDescription = "Scroll to latest",
+            onClick = onClick,
+            size = 42.dp,
+            containerColor = colors.containerHigh
+        )
     }
 }
