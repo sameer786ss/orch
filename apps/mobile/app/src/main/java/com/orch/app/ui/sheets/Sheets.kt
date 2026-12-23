@@ -66,6 +66,7 @@ import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.components.OrchSwipeToDeleteBox
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -357,7 +358,7 @@ fun WorkspacePickerSheet(
         OrchSheetHeader(
             title = "Workspace",
             subtitle = if (nonDefaultWorkspaces.isNotEmpty()) {
-                "Switch workspace or hold to delete"
+                "Switch workspace or swipe left to delete"
             } else {
                 "Switch workspace or start a new one"
             },
@@ -393,36 +394,40 @@ fun WorkspacePickerSheet(
                 val normUri = normalizeWorkspacePath(ws.workspaceUri)
                 val selected = normUri == normalizedActive
                 val deleting = normUri == normalizedDeleting
-                OrchSelectableRow(
-                    title = ws.label,
-                    subtitle = ws.repoUrl?.takeIf { it.isNotBlank() } ?: ws.workspaceUri,
-                    selected = selected,
+                OrchSwipeToDeleteBox(
                     enabled = deletingWorkspaceUri == null,
-                    onClick = {
-                        if (selected) onDismiss() else onSelectWorkspace(ws.workspaceUri)
-                    },
-                    onLongClick = { pendingDeleteWorkspace = ws },
-                    onLongClickLabel = "Delete ${ws.label}",
-                    leading = {
-                        Codicon(
-                            glyph = Codicons.Folder,
-                            contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 18.dp
-                        )
-                    },
-                    trailing = if (deleting) {
-                        {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.error
+                    onRequestDelete = { pendingDeleteWorkspace = ws },
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    OrchSelectableRow(
+                        title = ws.label,
+                        subtitle = ws.repoUrl?.takeIf { it.isNotBlank() } ?: ws.workspaceUri,
+                        selected = selected,
+                        enabled = deletingWorkspaceUri == null,
+                        onClick = {
+                            if (selected) onDismiss() else onSelectWorkspace(ws.workspaceUri)
+                        },
+                        leading = {
+                            Codicon(
+                                glyph = Codicons.Folder,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 18.dp
                             )
+                        },
+                        trailing = if (deleting) {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        } else {
+                            null
                         }
-                    } else {
-                        null
-                    }
-                )
+                    )
+                }
             }
             Spacer(Modifier.height(4.dp))
             OrchPrimaryButton(

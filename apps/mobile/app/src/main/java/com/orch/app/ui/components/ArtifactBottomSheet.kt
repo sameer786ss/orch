@@ -12,7 +12,6 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -227,7 +226,6 @@ private fun ArtifactViewerContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
         ) {
             when (state) {
                 is ArtifactState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -268,7 +266,6 @@ private fun PreviewModeToolbar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
         ) {
             FilterChip(
@@ -625,7 +622,6 @@ private fun CodeView(text: String, fileName: String, artifactKey: String) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
                         .verticalScroll(scrollState)
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
@@ -639,8 +635,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
             ) {
                 itemsIndexed(ready, key = { index, _ -> index }) { index, line ->

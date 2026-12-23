@@ -295,7 +295,7 @@ fun Composer(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 2.dp,
+            shadowElevation = 6.dp,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (micActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant

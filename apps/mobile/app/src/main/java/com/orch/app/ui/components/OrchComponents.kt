@@ -2,8 +2,9 @@ package com.orch.app.ui.components
 
 import android.content.ClipData
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,9 +51,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,8 +67,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
@@ -164,6 +171,79 @@ fun OrchCopyButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrchSwipeToDeleteBox(
+    onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = MaterialTheme.shapes.small,
+    content: @Composable RowScope.() -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val dismissState = rememberSwipeToDismissBoxState()
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = enabled,
+        gesturesEnabled = enabled,
+        onDismiss = { direction ->
+            if (direction == SwipeToDismissBoxValue.EndToStart) {
+                onRequestDelete()
+                scope.launch { dismissState.reset() }
+            }
+        },
+        backgroundContent = {
+            val swiping = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            val active = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+            val containerColor by animateColorAsState(
+                targetValue = when {
+                    !swiping -> Color.Transparent
+                    active -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.errorContainer
+                },
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "swipeDeleteContainer"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (active) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "swipeDeleteContent"
+            )
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(containerColor)
+                    .padding(horizontal = 18.dp)
+            ) {
+                if (swiping) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Codicon(
+                            glyph = Codicons.Close,
+                            contentDescription = null,
+                            tint = contentColor,
+                            size = 16.dp
+                        )
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = contentColor
+                        )
+                    }
+                }
+            }
+        },
+        modifier = modifier,
+        content = content
+    )
+}
+
 @Composable
 fun OrchSelectableRow(
     title: String,
@@ -173,8 +253,6 @@ fun OrchSelectableRow(
     subtitle: String? = null,
     leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    onLongClick: (() -> Unit)? = null,
-    onLongClickLabel: String? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val rowColor = when {
@@ -188,7 +266,19 @@ fun OrchSelectableRow(
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
-    val rowContent: @Composable () -> Unit = {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = rowColor,
+        border = rowBorder,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                this.selected = selected
+                this.role = Role.RadioButton
+            }
+    ) {
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = leading,
@@ -208,17 +298,6 @@ fun OrchSelectableRow(
                     onClick = null,
                     enabled = enabled
                 )
-            },
-            modifier = if (onLongClick != null) {
-                Modifier.combinedClickable(
-                    enabled = enabled,
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                    onLongClickLabel = onLongClickLabel
-                )
-            } else {
-                Modifier
             }
         ) {
             Text(
@@ -230,36 +309,6 @@ fun OrchSelectableRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-
-    if (onLongClick == null) {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            shape = MaterialTheme.shapes.medium,
-            color = rowColor,
-            border = rowBorder,
-            modifier = modifier
-                .fillMaxWidth()
-                .semantics {
-                    this.selected = selected
-                    this.role = Role.RadioButton
-                },
-            content = rowContent
-        )
-    } else {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = rowColor,
-            border = rowBorder,
-            modifier = modifier
-                .fillMaxWidth()
-                .semantics {
-                    this.selected = selected
-                    this.role = Role.RadioButton
-                },
-            content = rowContent
-        )
     }
 }
 
@@ -315,7 +364,7 @@ fun OrchSheetHeader(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = 2.dp,
+        shadowElevation = 4.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -421,7 +470,8 @@ fun OrchSearchBar(
     OutlinedTextField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
-        shape = CircleShape,
+        shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         placeholder = {
             Text(
                 text = placeholder,
@@ -439,7 +489,10 @@ fun OrchSearchBar(
         },
         trailingIcon = if (state.text.isNotEmpty()) {
             {
-                IconButton(onClick = { state.clearText() }) {
+                IconButton(
+                    onClick = { state.clearText() },
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Codicon(
                         glyph = Codicons.Close,
                         contentDescription = "Clear search",
@@ -455,6 +508,7 @@ fun OrchSearchBar(
         onKeyboardAction = onKeyboardAction,
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp)
             .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
     )
 }

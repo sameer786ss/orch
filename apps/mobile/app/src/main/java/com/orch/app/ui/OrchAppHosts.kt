@@ -44,29 +44,19 @@ import kotlinx.coroutines.flow.map
 internal enum class Sheet { None, Attach, Workspaces, NewWorkspace, Files, Terminal, Models, Account }
 
 @Composable
-internal fun DrawerHost(
+internal fun HomeHost(
     vm: OrchViewModel,
     userName: String?,
     userEmail: String?,
     userPhotoUrl: String?,
-    onConnectorsScreen: Boolean,
-    onNewChat: () -> Unit,
+    snackbarHostState: SnackbarHostState?,
+    onNewChatInWorkspace: (workspaceUri: String) -> Unit,
+    onNewWorkspace: () -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
     onAccount: () -> Unit
 ) {
-    val drawerSlice by remember(vm) {
-        vm.workspace.map { Triple(it.workspacesFailed, it.sessions, it.sessionsFailed) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = Triple(
-            vm.workspace.value.workspacesFailed,
-            vm.workspace.value.sessions,
-            vm.workspace.value.sessionsFailed
-        )
-    )
-    val budget by remember(vm) {
-        vm.budget.map { it.budget }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.budget.value.budget)
+    val workspaceUi by vm.workspace.collectAsStateWithLifecycle()
     val activeThreadId by remember(vm) {
         vm.chat.map { it.threadId }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.chat.value.threadId)
@@ -74,22 +64,25 @@ internal fun DrawerHost(
         vm.connectors.map { state -> state.items.count { it.connected } }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.connectors.value.items.count { it.connected })
 
-    SessionsDrawer(
-        workspacesFailed = drawerSlice.first,
-        sessions = drawerSlice.second,
-        loadFailed = drawerSlice.third,
+    HomeScreen(
+        workspaces = workspaceUi.workspaces,
+        workspacesFailed = workspaceUi.workspacesFailed,
+        deletingWorkspaceUri = workspaceUi.deletingWorkspaceUri,
+        sessions = workspaceUi.sessions,
+        loadFailed = workspaceUi.sessionsFailed,
         onRetry = vm::retryBootstrapIfNeeded,
         activeId = activeThreadId,
         userName = userName,
         userEmail = userEmail,
         userPhotoUrl = userPhotoUrl,
-        budget = budget,
-        onConnectorsScreen = onConnectorsScreen,
         connectedConnectorCount = connectedCount,
-        onNewChat = onNewChat,
+        snackbarHostState = snackbarHostState,
+        onNewChatInWorkspace = onNewChatInWorkspace,
+        onNewWorkspace = onNewWorkspace,
+        onDeleteWorkspace = vm.workspaceController::deleteWorkspace,
         onConnectors = onConnectors,
         onOpen = onOpen,
-        onDelete = vm.chatController::deleteThread,
+        onDeleteThread = vm.chatController::deleteThread,
         onAccount = onAccount
     )
 }
@@ -97,12 +90,9 @@ internal fun DrawerHost(
 @Composable
 internal fun ChatPaneHost(
     vm: OrchViewModel,
-    isExpanded: Boolean,
     snackbarHostState: SnackbarHostState?,
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     onPickWorkspace: () -> Unit,
-    onOpenExplorer: () -> Unit,
-    onOpenTerminal: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit
 ) {
@@ -149,11 +139,8 @@ internal fun ChatPaneHost(
         selectedModelId = modelUi.selectedModelId,
         connectorIcons = connectorIcons,
         snackbarHostState = snackbarHostState,
-        showMenuButton = !isExpanded,
-        onMenu = onMenu,
+        onBack = onBack,
         onPickWorkspace = onPickWorkspace,
-        onOpenExplorer = onOpenExplorer,
-        onOpenTerminal = onOpenTerminal,
         onSend = vm.chatController::send,
         onStop = vm.chatController::stop,
         onAttach = onAttach,
@@ -268,6 +255,9 @@ internal fun SheetsHost(
     onSheetChange: (Sheet) -> Unit,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
+    onOpenExplorer: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onWorkspaceCreated: () -> Unit,
     onSignOut: () -> Unit
 ) {
     when (sheet) {
@@ -306,6 +296,7 @@ internal fun SheetsHost(
                 onCreateWorkspace = { label, repoUrl, initGit ->
                     vm.workspaceController.createWorkspace(label, repoUrl, initGit) {
                         onSheetChange(Sheet.None)
+                        onWorkspaceCreated()
                     }
                 },
                 onClearError = vm.workspaceController::clearWorkspaceError,
@@ -318,6 +309,8 @@ internal fun SheetsHost(
         Sheet.Attach -> AttachmentSheet(
             onPickImages = onPickImages,
             onPickFiles = onPickFiles,
+            onOpenExplorer = onOpenExplorer,
+            onOpenTerminal = onOpenTerminal,
             onDismiss = { onSheetChange(Sheet.None) }
         )
         Sheet.Files -> {

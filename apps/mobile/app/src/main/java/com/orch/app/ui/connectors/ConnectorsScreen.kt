@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -207,7 +208,7 @@ fun ConnectorsScreen(
 
     Scaffold(
         topBar = {
-            Surface(shadowElevation = 2.dp) {
+            Surface(shadowElevation = 6.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
                         navigationIcon = {
@@ -335,20 +336,23 @@ fun ConnectorsScreen(
         },
         contentWindowInsets = WindowInsets(0)
     ) { innerPadding ->
-        LazyVerticalGrid(
-            columns = gridCells,
-            contentPadding = PaddingValues(
-                start = adaptive.horizontalMargin,
-                end = adaptive.horizontalMargin,
-                top = 14.dp,
-                bottom = bottomInset + 24.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            LazyVerticalGrid(
+                columns = gridCells,
+                contentPadding = PaddingValues(
+                    start = adaptive.horizontalMargin,
+                    end = adaptive.horizontalMargin,
+                    top = 14.dp,
+                    bottom = bottomInset + 24.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 val activeError = disconnectError ?: connectors.error
                 activeError?.let { err ->
                     item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
@@ -450,7 +454,20 @@ fun ConnectorsScreen(
                     }
                 }
             }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                        )
+                    )
+            )
         }
+    }
 
     pendingDisconnect?.let { item ->
         val def = item.definition

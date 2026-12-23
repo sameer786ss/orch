@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -106,11 +108,8 @@ fun ChatScreen(
     submittingInteractions: Set<String> = emptySet(),
     connectorIcons: Map<String, String> = emptyMap(),
     snackbarHostState: SnackbarHostState? = null,
-    showMenuButton: Boolean = true,
-    onMenu: () -> Unit,
+    onBack: () -> Unit,
     onPickWorkspace: () -> Unit,
-    onOpenExplorer: () -> Unit,
-    onOpenTerminal: () -> Unit,
     onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
@@ -153,19 +152,18 @@ fun ChatScreen(
 
     Scaffold(
         topBar = {
-            Surface(shadowElevation = 2.dp) {
+            Surface(shadowElevation = 6.dp) {
                 TopAppBar(
                     navigationIcon = {
-                        if (showMenuButton) {
-                            IconButton(
-                                onClick = onMenu,
-                                modifier = Modifier.testTag("topbar_menu_button")
-                            ) {
-                                Codicon(
-                                    glyph = Codicons.Menu,
-                                    contentDescription = "Chats and workspaces"
-                                )
-                            }
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("topbar_back_button")
+                        ) {
+                            Codicon(
+                                glyph = Codicons.ArrowLeft,
+                                contentDescription = "Back to home",
+                                autoMirror = true
+                            )
                         }
                     },
                     title = {
@@ -214,26 +212,6 @@ fun ChatScreen(
                                     )
                                 }
                             }
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = onOpenExplorer,
-                            modifier = Modifier.testTag("topbar_explorer_button")
-                        ) {
-                            Codicon(
-                                glyph = Codicons.FolderOpened,
-                                contentDescription = "File explorer"
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenTerminal,
-                            modifier = Modifier.testTag("topbar_terminal_button")
-                        ) {
-                            Codicon(
-                                glyph = Codicons.Terminal,
-                                contentDescription = "Terminal"
-                            )
                         }
                     }
                 )
@@ -332,6 +310,30 @@ fun ChatScreen(
                 onRetryLoad = onRetryLoad,
                 onApproveTool = onApproveTool,
                 onRespondQuestion = onRespondQuestion,
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                        )
+                    )
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                        )
+                    )
             )
         }
     }

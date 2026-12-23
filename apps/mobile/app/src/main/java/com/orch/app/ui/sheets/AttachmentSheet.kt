@@ -28,6 +28,8 @@ import com.orch.app.ui.theme.OrchDimens
 fun AttachmentSheet(
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
+    onOpenExplorer: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onDismiss: () -> Unit
 ) {
     OrchBottomSheet(onDismiss = onDismiss) {
@@ -36,6 +38,7 @@ fun AttachmentSheet(
             onClose = onDismiss
         )
         Column(
+            verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(OrchDimens.ScreenPadding)
@@ -54,10 +57,31 @@ fun AttachmentSheet(
                     modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 AttachmentSourceTile(
-                    title = "Files",
-                    subtitle = "Docs & code",
+                    title = "Documents",
+                    subtitle = "Attach docs & code",
                     icon = Codicons.FileText,
                     onClick = onPickFiles,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max)
+            ) {
+                AttachmentSourceTile(
+                    title = "Browse files",
+                    subtitle = "Workspace explorer",
+                    icon = Codicons.FolderOpened,
+                    onClick = onOpenExplorer,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                AttachmentSourceTile(
+                    title = "Terminal",
+                    subtitle = "Sandbox shell",
+                    icon = Codicons.Terminal,
+                    onClick = onOpenTerminal,
                     modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }

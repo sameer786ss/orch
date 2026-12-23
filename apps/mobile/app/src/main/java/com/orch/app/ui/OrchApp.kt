@@ -6,31 +6,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.PermanentDrawerSheet
-import androidx.compose.material3.PermanentNavigationDrawer
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusTarget
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.Lifecycle
@@ -41,11 +32,9 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
-import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
 
-private enum class AppScreen { Chat, Connectors }
+private enum class AppScreen { Home, Chat, Connectors }
 
 @Composable
 fun OrchApp(
@@ -68,13 +57,10 @@ fun OrchApp(
     )
     val adaptive = LocalOrchAdaptiveInfo.current
     val isExpanded = adaptive.isExpandedLayout
-    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    var drawerHasFocus by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
-    var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
+    var screen by rememberSaveable { mutableStateOf(AppScreen.Home) }
 
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
         { url ->
@@ -88,6 +74,9 @@ fun OrchApp(
     }
 
     LaunchedEffect(screen, sheet) {
+        if (screen != AppScreen.Chat) {
+            focusManager.clearFocus()
+        }
         OrchSentry.addBreadcrumb(
             category = "navigation",
             message = "View changed",
@@ -105,9 +94,6 @@ fun OrchApp(
         openThreadRequests.collect { threadId ->
             sheet = Sheet.None
             vm.workspaceController.closeArtifact()
-            if (!isExpanded && drawerState.isOpen) {
-                drawerState.close()
-            }
             vm.chatController.openThread(threadId, force = true)
             screen = AppScreen.Chat
         }
@@ -120,148 +106,74 @@ fun OrchApp(
         vm.chatController.addAttachments(it)
     }
 
-    BackHandler(enabled = !isExpanded && drawerState.isOpen) {
-        scope.launch { drawerState.close() }
-    }
-
-    LaunchedEffect(isExpanded, drawerState.isOpen) {
-        if (!isExpanded && !drawerState.isOpen && drawerHasFocus) {
-            focusManager.clearFocus()
-        }
-    }
-
-    val closeDrawerIfCompact = {
-        if (!isExpanded) {
-            scope.launch { drawerState.close() }
-        }
-    }
-
-    val drawerContent: @Composable () -> Unit = {
-        DrawerHost(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        HomeHost(
             vm = vm,
             userName = userName,
             userEmail = userEmail,
             userPhotoUrl = userPhotoUrl,
-            onConnectorsScreen = screen == AppScreen.Connectors,
-            onNewChat = {
-                val targetUri = vm.workspace.value.activeWorkspaceUri
-                val targetLabel = vm.workspace.value.activeWorkspaceLabel
-                vm.workspaceController.onChatWorkspaceChanged(targetUri)
-                vm.chatController.newChat(
-                    workspaceUri = targetUri,
-                    workspaceLabel = targetLabel,
-                )
+            snackbarHostState = snackbar.takeIf { screen == AppScreen.Home },
+            onNewChatInWorkspace = { workspaceUri ->
+                vm.workspaceController.openNewChatInWorkspace(workspaceUri)
                 screen = AppScreen.Chat
-                closeDrawerIfCompact()
             },
-            onConnectors = {
-                screen = AppScreen.Connectors
-                closeDrawerIfCompact()
+            onNewWorkspace = {
+                vm.workspaceController.clearWorkspaceError()
+                sheet = Sheet.NewWorkspace
             },
+            onConnectors = { screen = AppScreen.Connectors },
             onOpen = { threadId ->
                 vm.chatController.openThread(threadId)
                 screen = AppScreen.Chat
-                closeDrawerIfCompact()
             },
-            onAccount = {
-                closeDrawerIfCompact()
-                sheet = Sheet.Account
-            }
+            onAccount = { sheet = Sheet.Account }
         )
-    }
 
-    val mainBody: @Composable () -> Unit = {
-        Row(
+        AnimatedVisibility(
+            visible = screen == AppScreen.Chat,
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                ChatPaneHost(
-                    vm = vm,
-                    isExpanded = isExpanded,
-                    snackbarHostState = snackbar.takeIf { screen == AppScreen.Chat },
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onPickWorkspace = { sheet = Sheet.Workspaces },
-                    onOpenExplorer = {
-                        if (isExpanded) {
-                            val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files
-                            vm.workspaceController.closeArtifact()
-                            sheet = if (wasFiles) Sheet.None else Sheet.Files
-                        } else {
-                            sheet = Sheet.Files
-                        }
-                    },
-                    onOpenTerminal = {
-                        if (isExpanded) {
-                            val wasTerminal = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Terminal
-                            vm.workspaceController.closeArtifact()
-                            sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
-                        } else {
-                            sheet = Sheet.Terminal
-                        }
-                    },
-                    onAttach = { sheet = Sheet.Attach },
-                    onPickModel = { sheet = Sheet.Models }
-                )
-
-                ConnectorsOverlayHost(
-                    visible = screen == AppScreen.Connectors,
-                    vm = vm,
-                    snackbarHostState = snackbar.takeIf { screen == AppScreen.Connectors },
-                    onBack = { screen = AppScreen.Chat },
-                    launchOAuth = launchOAuth
-                )
+            BackHandler(enabled = screen == AppScreen.Chat) {
+                screen = AppScreen.Home
             }
 
-            if (isExpanded && screen != AppScreen.Connectors) {
-                DockedInspectorHost(
-                    vm = vm,
-                    sheet = sheet,
-                    onDismissSheet = { sheet = Sheet.None }
-                )
-            }
-        }
-    }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    ChatPaneHost(
+                        vm = vm,
+                        snackbarHostState = snackbar.takeIf { screen == AppScreen.Chat },
+                        onBack = { screen = AppScreen.Home },
+                        onPickWorkspace = { sheet = Sheet.Workspaces },
+                        onAttach = { sheet = Sheet.Attach },
+                        onPickModel = { sheet = Sheet.Models }
+                    )
+                }
 
-    if (isExpanded) {
-        PermanentNavigationDrawer(
-            drawerContent = {
-                PermanentDrawerSheet(
-                    windowInsets = WindowInsets(0),
-                    modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
-                ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            drawerContent()
-                        }
-                        VerticalDivider()
-                    }
+                if (isExpanded) {
+                    DockedInspectorHost(
+                        vm = vm,
+                        sheet = sheet,
+                        onDismissSheet = { sheet = Sheet.None }
+                    )
                 }
             }
-        ) {
-            mainBody()
         }
-    } else {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = screen == AppScreen.Chat,
-            drawerContent = {
-                ModalDrawerSheet(
-                    windowInsets = WindowInsets(0),
-                    modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onFocusChanged { drawerHasFocus = it.hasFocus }
-                            .focusTarget()
-                    ) {
-                        drawerContent()
-                    }
-                }
-            }
-        ) {
-            mainBody()
-        }
+
+        ConnectorsOverlayHost(
+            visible = screen == AppScreen.Connectors,
+            vm = vm,
+            snackbarHostState = snackbar.takeIf { screen == AppScreen.Connectors },
+            onBack = { screen = AppScreen.Home },
+            launchOAuth = launchOAuth
+        )
     }
 
     SheetsHost(
@@ -280,6 +192,25 @@ fun OrchApp(
             sheet = Sheet.None
             filePicker.launch(arrayOf("*/*"))
         },
+        onOpenExplorer = {
+            if (isExpanded) {
+                val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files
+                vm.workspaceController.closeArtifact()
+                sheet = if (wasFiles) Sheet.None else Sheet.Files
+            } else {
+                sheet = Sheet.Files
+            }
+        },
+        onOpenTerminal = {
+            if (isExpanded) {
+                val wasTerminal = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Terminal
+                vm.workspaceController.closeArtifact()
+                sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
+            } else {
+                sheet = Sheet.Terminal
+            }
+        },
+        onWorkspaceCreated = { screen = AppScreen.Chat },
         onSignOut = {
             sheet = Sheet.None
             authManager.signOut()

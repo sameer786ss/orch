@@ -232,6 +232,20 @@ class WorkspaceController(
         }
     }
 
+    fun openNewChatInWorkspace(workspaceUri: String?) {
+        selectionEpoch += 1
+        val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
+            workspaceState.value.workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
+        }
+        val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
+        val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
+        workspaceState.update { it.copy(activeWorkspaceUri = nextUri, activeWorkspaceLabel = nextLabel) }
+        onChatWorkspaceChanged(nextUri)
+        scope.launch { preferences.setActiveWorkspaceUri(if (target == null) null else nextUri) }
+        scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
+        onStartNewChat(nextUri, nextLabel)
+    }
+
     fun deleteWorkspace(workspaceUri: String) {
         val targetUri = workspaceUri.trim()
         if (targetUri.isEmpty() || isScratchWorkspace(targetUri) || workspaceState.value.deletingWorkspaceUri != null) {

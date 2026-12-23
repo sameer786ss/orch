@@ -54,8 +54,6 @@ object OrchDimens {
     val AvatarLarge = 44.dp
     val ContentMaxWidth = 720.dp
     val SupportingPaneWidth = 380.dp
-    val PermanentDrawerWidth = 292.dp
-    val ModalDrawerMaxWidth = 324.dp
 }
 
 private val OrchColorScheme = darkColorScheme(
@@ -80,7 +78,7 @@ private val OrchColorScheme = darkColorScheme(
     inverseOnSurface = OrchBackground,
     inversePrimary = OrchAccent,
     surfaceContainerLowest = OrchSurfaceLowest,
-    surfaceContainerLow = OrchSurfaceLowest,
+    surfaceContainerLow = OrchSurface,
     surfaceContainer = OrchSurface,
     surfaceContainerHigh = OrchSurfaceElevated,
     surfaceContainerHighest = OrchSurfaceRaised,
