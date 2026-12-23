@@ -67,7 +67,7 @@ class OrchViewModel(
         workspaceState = workspaceState,
     )
 
-    val chatController = ChatStreamController(
+    val chatController: ChatStreamController = ChatStreamController(
         scope = viewModelScope,
         core = core,
         preferences = preferences,
@@ -79,7 +79,7 @@ class OrchViewModel(
         reportError = ::report
     )
 
-    val workspaceController = WorkspaceController(
+    val workspaceController: WorkspaceController = WorkspaceController(
         scope = viewModelScope,
         core = core,
         preferences = preferences,

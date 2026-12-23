@@ -405,7 +405,7 @@ private fun ModifierKey(label: String, checked: Boolean, enabled: Boolean, onTog
             pressedShape = MaterialTheme.shapes.small,
             checkedShape = MaterialTheme.shapes.medium
         ),
-        colors = ToggleButtonDefaults.toggleButtonColors(
+        colors = ToggleButtonDefaults.colors(
             containerColor = scheme.surfaceContainerHighest,
             contentColor = scheme.onSurface,
             disabledContainerColor = scheme.surfaceContainerHigh,

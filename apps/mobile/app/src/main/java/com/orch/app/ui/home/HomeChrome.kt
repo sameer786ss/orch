@@ -261,7 +261,8 @@ fun OrchTabBar(
                 colors = ShortNavigationBarItemDefaults.colors(
                     selectedIconColor = scheme.onSurface,
                     unselectedIconColor = scheme.onSurfaceVariant,
-                    selectedTextColor = scheme.onSurface,
+                    selectedTextColorTopIconPosition = scheme.onSurface,
+                    selectedTextColorStartIconPosition = scheme.onSurface,
                     unselectedTextColor = scheme.onSurfaceVariant,
                     selectedIndicatorColor = scheme.surfaceContainerHigh
                 )

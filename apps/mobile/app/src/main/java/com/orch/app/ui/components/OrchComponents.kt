@@ -507,7 +507,7 @@ fun <T> OrchSegmentedControl(
                 checked = isSelected,
                 onCheckedChange = { if (it) onSelect(option) },
                 shapes = shapes,
-                colors = ToggleButtonDefaults.toggleButtonColors(
+                colors = ToggleButtonDefaults.colors(
                     containerColor = containerColor,
                     contentColor = scheme.onSurface,
                     checkedContainerColor = scheme.inverseSurface,
