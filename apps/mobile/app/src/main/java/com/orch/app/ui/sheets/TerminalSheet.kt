@@ -26,6 +26,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.orch.app.R
+import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalModifierController
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
@@ -61,6 +64,8 @@ import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.DarkOrchColors
+import com.orch.app.ui.theme.LocalOrchColors
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.TerminalBackground
@@ -100,7 +105,7 @@ fun TerminalSheet(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    OrchTheme(darkTheme = true) {
+    CompositionLocalProvider(LocalOrchColors provides DarkOrchColors) {
         OrchSheet(onDismiss = onDismiss, fullScreen = true, containerColor = TerminalBackground) {
             TerminalContent(
                 workspaceLabel = workspaceLabel,
@@ -129,7 +134,7 @@ fun TerminalPanelContent(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    OrchTheme(darkTheme = true) {
+    CompositionLocalProvider(LocalOrchColors provides DarkOrchColors) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -172,20 +177,24 @@ private fun TerminalContent(
     var measuredCols by remember { mutableIntStateOf(0) }
     var measuredRows by remember { mutableIntStateOf(0) }
     var userDisconnected by rememberSaveable(workspaceUri) { mutableStateOf(false) }
-    val connected = terminal.status == TerminalStatus.Connected
-    val live = connected || terminal.status == TerminalStatus.Connecting
+    val sameWorkspace = normalizeWorkspacePath(terminal.workspace) == normalizeWorkspacePath(workspaceUri)
+    val activeTerminal = if (sameWorkspace) terminal else remember(terminal.modifiers) {
+        TerminalUi(modifiers = terminal.modifiers)
+    }
+    val connected = activeTerminal.status == TerminalStatus.Connected
+    val live = connected || activeTerminal.status == TerminalStatus.Connecting
 
-    LaunchedEffect(workspaceUri, measuredCols, measuredRows, userDisconnected) {
+    LaunchedEffect(workspaceUri, measuredCols, measuredRows, userDisconnected, sameWorkspace) {
         if (measuredCols <= 0 || measuredRows <= 0) return@LaunchedEffect
         if (connected) {
             onResize(measuredCols, measuredRows)
-        } else if (!userDisconnected && terminal.status == TerminalStatus.Disconnected && terminal.error == null) {
+        } else if (!userDisconnected && activeTerminal.status == TerminalStatus.Disconnected && activeTerminal.error == null) {
             onConnect(workspaceUri, measuredCols, measuredRows)
         }
     }
 
-    LaunchedEffect(terminal.emulator, terminal.status) {
-        if (terminal.emulator != null && connected) {
+    LaunchedEffect(activeTerminal.emulator, activeTerminal.status) {
+        if (activeTerminal.emulator != null && connected) {
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -224,13 +233,13 @@ private fun TerminalContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    when (terminal.status) {
+                    when (activeTerminal.status) {
                         TerminalStatus.Connecting -> OrchLoader(size = 12.dp, color = colors.textSecondary)
                         TerminalStatus.Connected -> OrchStatusDot(color = colors.success, size = 7.dp)
                         else -> OrchStatusDot(color = colors.textTertiary, size = 7.dp)
                     }
                     Text(
-                        text = "$workspaceLabel · ${statusLabel(terminal.status)}",
+                        text = "$workspaceLabel · ${statusLabel(activeTerminal.status)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textTertiary,
                         maxLines = 1,
@@ -242,7 +251,7 @@ private fun TerminalContent(
                 OrchIconGroupItem(
                     contentDescription = "Clear output",
                     onClick = onClear,
-                    enabled = terminal.emulator != null
+                    enabled = activeTerminal.emulator != null
                 ) {
                     Symbol(Symbols.InkEraser, contentDescription = null, size = 20.dp)
                 }
@@ -258,7 +267,7 @@ private fun TerminalContent(
                     }
                 } else {
                     OrchIconGroupItem(
-                        contentDescription = if (terminal.emulator == null) "Connect" else "Reconnect",
+                        contentDescription = if (activeTerminal.emulator == null) "Connect" else "Reconnect",
                         onClick = reconnect
                     ) {
                         Symbol(Symbols.Refresh, contentDescription = null, size = 20.dp)
@@ -267,7 +276,7 @@ private fun TerminalContent(
             }
         }
 
-        terminal.error?.let { message ->
+        activeTerminal.error?.let { message ->
             OrchNotice(
                 text = message,
                 isError = true,
@@ -283,13 +292,15 @@ private fun TerminalContent(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            val estCols = (maxWidth.value / (InitialFontSp * CellWidthRatio)).toInt().coerceIn(20, 240)
-            val estRows = (maxHeight.value / (InitialFontSp * CellHeightRatio)).toInt().coerceIn(8, 100)
+            val estCols = (maxWidth.value / (InitialFontSp * CellWidthRatio)).toInt()
+                .coerceIn(SandboxTerminal.MIN_COLS, SandboxTerminal.MAX_COLS)
+            val estRows = (maxHeight.value / (InitialFontSp * CellHeightRatio)).toInt()
+                .coerceIn(SandboxTerminal.MIN_ROWS, SandboxTerminal.MAX_ROWS)
             LaunchedEffect(estCols, estRows) {
                 measuredCols = estCols
                 measuredRows = estRows
             }
-            val emulator = terminal.emulator
+            val emulator = activeTerminal.emulator
             if (emulator != null) {
                 Terminal(
                     terminalEmulator = emulator,
@@ -303,14 +314,14 @@ private fun TerminalContent(
                     keyboardEnabled = connected,
                     showSoftKeyboard = true,
                     focusRequester = focusRequester,
-                    modifierManager = terminal.modifiers,
+                    modifierManager = activeTerminal.modifiers,
                     onHyperlinkClick = { url ->
                         openExternalUri(uriHandler, url, area = "ui", action = "terminal_open_uri")
                     },
                 )
             } else {
                 Text(
-                    text = if (terminal.status == TerminalStatus.Connecting) "Starting a shell in $workspaceLabel…" else "Not connected",
+                    text = if (activeTerminal.status == TerminalStatus.Connecting) "Starting a shell in $workspaceLabel…" else "Not connected",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -320,7 +331,7 @@ private fun TerminalContent(
         }
 
         QuickKeyBar(
-            modifiers = terminal.modifiers,
+            modifiers = activeTerminal.modifiers,
             enabled = connected,
             onInput = onInput
         )

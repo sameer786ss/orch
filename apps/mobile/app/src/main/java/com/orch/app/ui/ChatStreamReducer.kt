@@ -55,7 +55,7 @@ data class ChatUi(
     val streaming: Boolean
         get() = activeRun?.status == RunStatus.RUNNING || activeRun?.status == RunStatus.WAITING_INTERACTION
 
-    val rows: List<ChatRow> by lazy(LazyThreadSafetyMode.NONE) {
+    val rows: List<ChatRow> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         rowsOfTimeline(blocks, activeRun?.status, errorMessage)
     }
 

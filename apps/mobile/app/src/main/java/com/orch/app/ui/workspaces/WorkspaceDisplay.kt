@@ -17,6 +17,7 @@ import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.isScratchWorkspace
@@ -145,4 +146,19 @@ fun WorkspaceGlyph(
         )
         else -> Symbol(Symbols.DeployedCode, contentDescription = null, size = size, tint = tint, modifier = modifier)
     }
+}
+
+@Composable
+fun DeleteWorkspaceConfirmSheet(
+    label: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    OrchConfirmSheet(
+        title = "Delete $label?",
+        body = "Deletes the cloud sandbox, its runs and its workspace policies. This can't be undone.",
+        confirmLabel = "Delete workspace",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
 }

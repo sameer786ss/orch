@@ -1,18 +1,22 @@
 package com.orch.app.notifications
 
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
+import com.orch.app.data.OrchRemoteApi
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.OrchNetwork.awaitResponse
+import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,10 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +32,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val interactionId = intent.getStringExtra(EXTRA_INTERACTION_ID)?.takeIf { it.isNotBlank() } ?: return
         val actionToken = intent.getStringExtra(EXTRA_ACTION_TOKEN)?.takeIf { it.isNotBlank() } ?: return
         val notificationTag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG) ?: "int:$interactionId"
+        val threadId = intent.getStringExtra(EXTRA_THREAD_ID).orEmpty()
         val manager = context.getSystemService(NotificationManager::class.java)
 
         val payload = when (intent.action) {
@@ -56,7 +57,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
                 if (reply == null) {
-                    postFailure(context, manager, notificationTag, "Reply cannot be empty.")
+                    postFailure(context, manager, notificationTag, threadId, "Reply cannot be empty.")
                     return
                 }
                 buildJsonObject {
@@ -74,31 +75,30 @@ class NotificationActionReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 withTimeout(BROADCAST_TIMEOUT_MS) {
-                    val cleanBase = OrchConstants.DEFAULT_CLOUD_API_URL.trimEnd('/')
-                    val encodedId = URLEncoder.encode(interactionId, "UTF-8").replace("+", "%20")
-                    val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-                    val req = Request.Builder()
-                        .url("$cleanBase/v1/interactions/$encodedId/respond")
-                        .post(body)
-                        .build()
-                    actionOkHttp.newCall(req).awaitResponse().use { resp ->
-                        if (resp.isSuccessful || resp.code == 404 || resp.code == 409) {
+                    runCatchingSuspend {
+                        actionApi.respondInteractionAction(interactionId, payload)
+                    }.onSuccess {
+                        manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
+                    }.onFailure { err ->
+                        if (err is OrchApiException && (err.statusCode == 404 || err.statusCode == 409)) {
                             manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
-                            manager?.cancel("err:$notificationTag", OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
-                        } else {
+                        } else if (err is OrchApiException && err.statusCode > 0) {
                             OrchSentry.captureMessage(
-                                message = "Notification action failed with HTTP ${resp.code}",
+                                message = "Notification action failed with HTTP ${err.statusCode}",
                                 area = "notifications",
                                 action = "respond_action",
-                                extras = mapOf("statusCode" to resp.code)
+                                extras = mapOf("statusCode" to err.statusCode)
                             )
-                            postFailure(appContext, manager, notificationTag, "Couldn't send response. Please open Orch to retry.")
+                            postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
+                        } else {
+                            OrchSentry.captureError(err, area = "notifications", action = "respond_action")
+                            postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
                         }
                     }
                 }
             } catch (t: Throwable) {
                 OrchSentry.captureError(t, area = "notifications", action = "respond_action")
-                postFailure(appContext, manager, notificationTag, "Couldn't send response. Check your connection and retry.")
+                postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
             } finally {
                 inFlight.remove(interactionId)
                 pendingResult.finish()
@@ -110,8 +110,21 @@ class NotificationActionReceiver : BroadcastReceiver() {
         context: Context,
         manager: NotificationManager?,
         notificationTag: String,
+        threadId: String,
         message: String,
     ) {
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            setData("orch://notif/open/err:$notificationTag".toUri())
+            if (threadId.isNotBlank()) {
+                putExtra(OrchFirebaseMessagingService.EXTRA_THREAD_ID, threadId)
+            }
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = NotificationCompat.Builder(context, OrchApplication.CHANNEL_INTERACTIONS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.orch_accent))
@@ -119,7 +132,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-        manager?.notify("err:$notificationTag", OrchFirebaseMessagingService.NOTIF_ID_INTERACTION, builder.build())
+            .setContentIntent(contentIntent)
+        manager?.notify(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION, builder.build())
     }
 
     companion object {
@@ -131,6 +145,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val EXTRA_DECISION = "decision"
         const val EXTRA_ANSWER = "answer"
         const val EXTRA_NOTIFICATION_TAG = "notification_tag"
+        const val EXTRA_THREAD_ID = "thread_id"
         const val KEY_TEXT_REPLY = "key_text_reply"
 
         private const val BROADCAST_TIMEOUT_MS = 8_500L
@@ -144,5 +159,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 .callTimeout(8, TimeUnit.SECONDS)
                 .build()
         }
+        private val actionApi by lazy { OrchRemoteApi(http = actionOkHttp) }
     }
 }

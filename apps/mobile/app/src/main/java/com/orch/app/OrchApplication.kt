@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.ImageDecoder
-import androidx.core.net.toUri
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -20,7 +19,6 @@ import coil3.size.Dimension
 import coil3.svg.SvgDecoder
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
-import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchNetwork
 import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.runInterruptible
@@ -33,24 +31,22 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         ensureFirebaseApp(this)
         ensureNotificationChannels()
-        val apiHost = requireNotNull(OrchConstants.DEFAULT_CLOUD_API_URL.toUri().host?.takeIf { it.isNotBlank() })
         SentryAndroid.init(this) { options ->
             options.dsn = BuildConfig.SENTRY_DSN
             options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             options.environment = if (BuildConfig.DEBUG) "development" else "production"
-            options.dataCollection.forceDataCollection()
             options.logs.isEnabled = true
             options.isEnableAutoSessionTracking = true
             options.isAnrEnabled = true
             options.isEnableNdk = true
             options.isAttachStacktrace = true
-            options.isAttachViewHierarchy = true
-            options.isAttachScreenshot = true
+            options.isAttachViewHierarchy = BuildConfig.DEBUG
+            options.isAttachScreenshot = BuildConfig.DEBUG
             options.isEnableUserInteractionTracing = true
             options.isEnableTimeToFullDisplayTracing = true
             options.isEnableFramesTracking = true
-            options.tracesSampleRate = 1.0
-            options.setTracePropagationTargets(listOf(apiHost))
+            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.2
+            options.setTracePropagationTargets(listOf(OrchNetwork.cloudApiHost))
             options.maxBreadcrumbs = 100
         }
     }

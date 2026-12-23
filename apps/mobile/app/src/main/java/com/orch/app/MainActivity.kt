@@ -48,7 +48,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchPreferences
 import com.orch.app.notifications.OrchFirebaseMessagingService
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchTheme
@@ -67,8 +67,6 @@ class MainActivity : ComponentActivity() {
     private val openThreadRequests = Channel<String>(Channel.BUFFERED)
     private lateinit var authManager: AuthManager
     private lateinit var preferences: OrchPreferences
-    private val webBaseUrl = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
-    private val callbackHost = requireNotNull(OrchConstants.DEFAULT_WEB_APP_URL.toUri().host?.takeIf { it.isNotBlank() })
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -92,10 +90,10 @@ class MainActivity : ComponentActivity() {
         when (result.resultCode) {
             AuthTabIntent.RESULT_OK -> result.resultUri?.let { connectorCallbacks.trySend(it) }
             AuthTabIntent.RESULT_CANCELED -> {
-                connectorCallbacks.trySend("$webBaseUrl/oauth/composio?status=cancelled".toUri())
+                connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=cancelled".toUri())
             }
             else -> {
-                connectorCallbacks.trySend("$webBaseUrl/oauth/composio?status=error".toUri())
+                connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
             }
         }
     }
@@ -111,7 +109,7 @@ class MainActivity : ComponentActivity() {
 
     private fun launchAuthTab(uri: Uri) {
         runCatching {
-            authTabIntent().launch(authTabLauncher, uri, callbackHost, "/auth/android-callback")
+            authTabIntent().launch(authTabLauncher, uri, OrchNetwork.webAppHost, "/auth/android-callback")
         }.onFailure {
             authManager.failSignIn("No supported browser found to complete sign-in.")
         }
@@ -120,24 +118,20 @@ class MainActivity : ComponentActivity() {
     private fun launchConnectorTab(url: String) {
         val uri = url.toUri()
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
-            connectorCallbacks.trySend("$webBaseUrl/oauth/composio?status=error".toUri())
+            connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
             return
         }
         runCatching {
-            authTabIntent().launch(connectorTabLauncher, uri, callbackHost, "/oauth/composio")
+            authTabIntent().launch(connectorTabLauncher, uri, OrchNetwork.webAppHost, "/oauth/composio")
         }.onFailure {
-            connectorCallbacks.trySend("$webBaseUrl/oauth/composio?status=error".toUri())
+            connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
-        )
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
-        preferences = OrchPreferences(applicationContext)
+        preferences = authManager.preferences
         if (savedInstanceState == null) {
             requestNotificationPermissionIfNeeded()
             handleIntentThread(intent)

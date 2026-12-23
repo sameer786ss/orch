@@ -262,6 +262,32 @@ internal fun liveWorkStatus(items: List<WorkedItem>): String {
 internal fun stepCountLabel(count: Int): String? =
     if (count > 0) "$count ${if (count == 1) "step" else "steps"}" else null
 
+internal data class WorkHeaderText(
+    val inlineSummary: String,
+    val sheetTitle: String,
+    val sheetSubtitle: String?,
+)
+
+internal fun formatWorkHeader(row: WorkRow, duration: String?): WorkHeaderText {
+    val steps = stepCountLabel(row.items.size)
+    return when {
+        row.live -> {
+            val status = liveWorkStatus(row.items)
+            val sub = listOfNotNull(duration, steps).joinToString(" · ").ifEmpty { null }
+            WorkHeaderText(listOfNotNull(status, sub).joinToString(" · "), status, sub)
+        }
+        row.stopped -> {
+            val sub = listOfNotNull(duration, steps).joinToString(" · ").ifEmpty { null }
+            WorkHeaderText(listOfNotNull("Stopped", sub).joinToString(" · "), "Stopped", sub)
+        }
+        else -> {
+            val sub = listOfNotNull(if (duration != null) "Worked for $duration" else "Worked", steps)
+                .joinToString(" · ")
+            WorkHeaderText(sub, "Activity", sub)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkLine(
@@ -272,12 +298,7 @@ private fun WorkLine(
     val colors = OrchTheme.colors
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = row.live)
-    val steps = stepCountLabel(row.items.size)
-    val title = when {
-        row.live -> listOfNotNull(liveWorkStatus(row.items), duration, steps).joinToString(" · ")
-        row.stopped -> listOfNotNull("Stopped", duration, steps).joinToString(" · ")
-        else -> listOfNotNull(if (duration != null) "Worked for $duration" else "Worked", steps).joinToString(" · ")
-    }
+    val title = formatWorkHeader(row, duration).inlineSummary
     val files = remember(row.items) { changedFiles(row.items) }
     val hasItems = row.items.isNotEmpty()
     Column(

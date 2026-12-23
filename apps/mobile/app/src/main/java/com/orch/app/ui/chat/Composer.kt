@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -252,6 +253,18 @@ fun Composer(
         }
     }
 
+    fun clearPartial(removeText: Boolean) {
+        val prev = partialSpan
+        partialSpan = null
+        if (!removeText || prev == null) return
+        state.edit {
+            val prevMatches = prev.start >= 0 &&
+                prev.endExclusive <= length &&
+                asCharSequence().subSequence(prev.start, prev.endExclusive).toString() == prev.inserted
+            if (prevMatches) replace(prev.start, prev.endExclusive, "")
+        }
+    }
+
     val dictation = rememberDictation(
         resetSignal = resetSignal,
         onStartDictation = onStartDictation,
@@ -260,7 +273,7 @@ fun Composer(
         onCancelDictation = onCancelDictation,
         onPartial = { applyDictationText(it, isFinal = false) },
         onFinal = { applyDictationText(it, isFinal = true) },
-        onResetPartial = { partialSpan = null },
+        onResetPartial = ::clearPartial,
         onNotify = onNotify
     )
     val dictationAllowed = canSend && controlsEnabled
@@ -287,6 +300,7 @@ fun Composer(
         requests.collect { request ->
             when (request) {
                 ComposerRequest.Focus -> {
+                    withFrameNanos {}
                     focusRequester.requestFocus()
                     keyboardController?.show()
                 }
@@ -299,6 +313,7 @@ fun Composer(
                         replace(at, at, inserted)
                         selection = TextRange(at + inserted.length)
                     }
+                    withFrameNanos {}
                     focusRequester.requestFocus()
                     keyboardController?.show()
                 }
@@ -805,7 +820,7 @@ private class DictationController(
     private var startJob: Job? = null
     private var stopDrainJob: Job? = null
 
-    private fun reset(notifyCancel: Boolean) {
+    private fun reset(notifyCancel: Boolean, removeText: Boolean = notifyCancel) {
         val wasActive = listening
         sessionToken += 1
         startJob?.cancel()
@@ -818,10 +833,10 @@ private class DictationController(
         connecting = false
         stopping = false
         levels = List(LevelBars) { 0f }
-        callbacks().resetPartial()
+        callbacks().resetPartial(removeText)
     }
 
-    fun cancel() = reset(notifyCancel = true)
+    fun cancel() = reset(notifyCancel = true, removeText = true)
 
     fun shutdown() {
         cancel()
@@ -846,7 +861,7 @@ private class DictationController(
         if (listening) return
         val token = ++sessionToken
         connecting = true
-        callbacks().resetPartial()
+        callbacks().resetPartial(false)
         startJob = scope.launch {
             val started = callbacks().start { event ->
                 scope.launch(Dispatchers.Main.immediate) {
@@ -910,14 +925,14 @@ private class DictationController(
 }
 
 private class DictationCallbacks(
-    val start: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
-    val push: (ByteArray) -> Unit,
-    val stop: () -> Unit,
-    val cancel: () -> Unit,
-    val partial: (String) -> Unit,
-    val final: (String) -> Unit,
-    val resetPartial: () -> Unit,
-    val notify: (String) -> Unit,
+    var start: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
+    var push: (ByteArray) -> Unit,
+    var stop: () -> Unit,
+    var cancel: () -> Unit,
+    var partial: (String) -> Unit,
+    var final: (String) -> Unit,
+    var resetPartial: (Boolean) -> Unit,
+    var notify: (String) -> Unit,
 )
 
 @Composable
@@ -929,11 +944,11 @@ private fun rememberDictation(
     onCancelDictation: () -> Unit,
     onPartial: (String) -> Unit,
     onFinal: (String) -> Unit,
-    onResetPartial: () -> Unit,
+    onResetPartial: (Boolean) -> Unit,
     onNotify: (String) -> Unit,
 ): DictationController {
     val scope = rememberCoroutineScope()
-    val callbacks by rememberUpdatedState(
+    val callbacks = remember {
         DictationCallbacks(
             start = onStartDictation,
             push = onPushDictationPcm,
@@ -944,7 +959,16 @@ private fun rememberDictation(
             resetPartial = onResetPartial,
             notify = onNotify,
         )
-    )
+    }.apply {
+        start = onStartDictation
+        push = onPushDictationPcm
+        stop = onStopDictation
+        cancel = onCancelDictation
+        partial = onPartial
+        final = onFinal
+        resetPartial = onResetPartial
+        notify = onNotify
+    }
     val controller = remember(scope) {
         DictationController(scope = scope, recorder = VoicePromptRecorder(), callbacks = { callbacks })
     }

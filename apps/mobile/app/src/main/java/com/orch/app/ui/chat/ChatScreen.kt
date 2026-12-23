@@ -42,7 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.orch.app.R
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
@@ -428,99 +430,97 @@ private fun MessageList(
     onOpenFile: (String) -> Unit,
     onRetryLoad: () -> Unit,
 ) {
-    key(chat.conversationKey) {
-        val rows = chat.rows
-        val updateAutoFollow by rememberUpdatedState(onAutoFollowChange)
-        val scrollIntent = remember(listState) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) {
-                        updateAutoFollow(false)
-                    }
-                    return Offset.Zero
+    val rows = chat.rows
+    val updateAutoFollow by rememberUpdatedState(onAutoFollowChange)
+    val scrollIntent = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) {
+                    updateAutoFollow(false)
                 }
+                return Offset.Zero
             }
         }
+    }
 
-        LaunchedEffect(listState) {
-            snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
-                .distinctUntilChanged()
-                .collect { (scrolling, canForward) ->
-                    if (!scrolling && !canForward) updateAutoFollow(true)
-                }
-        }
-
-        val newestPromptKey = remember(rows) { rows.lastOrNull { it is UserRow }?.key }
-        var lastSeenPromptKey by remember { mutableStateOf<String?>(null) }
-        var initializedPrompt by remember { mutableStateOf(false) }
-        LaunchedEffect(newestPromptKey) {
-            if (!initializedPrompt) {
-                if (newestPromptKey != null) {
-                    lastSeenPromptKey = newestPromptKey
-                    initializedPrompt = true
-                }
-                return@LaunchedEffect
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
+            .distinctUntilChanged()
+            .collect { (scrolling, canForward) ->
+                if (!scrolling && !canForward) updateAutoFollow(true)
             }
-            if (newestPromptKey != null && newestPromptKey != lastSeenPromptKey) {
+    }
+
+    val newestPromptKey = remember(rows) { rows.lastOrNull { it is UserRow }?.key }
+    var lastSeenPromptKey by remember { mutableStateOf<String?>(null) }
+    var initializedPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(newestPromptKey) {
+        if (!initializedPrompt) {
+            if (newestPromptKey != null) {
                 lastSeenPromptKey = newestPromptKey
-                updateAutoFollow(true)
+                initializedPrompt = true
+            }
+            return@LaunchedEffect
+        }
+        if (newestPromptKey != null && newestPromptKey != lastSeenPromptKey) {
+            lastSeenPromptKey = newestPromptKey
+            updateAutoFollow(true)
+        }
+    }
+
+    LaunchedEffect(autoFollow, listState) {
+        if (!autoFollow) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@snapshotFlow null
+            val targetBottom = info.viewportEndOffset - info.afterContentPadding
+            AutoFollowSnap(
+                total = info.totalItemsCount,
+                lastVisibleIndex = last.index,
+                overflow = (last.offset + last.size) - targetBottom,
+                scrolling = listState.isScrollInProgress
+            )
+        }.distinctUntilChanged().collect { snap ->
+            if (snap == null || snap.scrolling) return@collect
+            if (snap.lastVisibleIndex < snap.total - 1 || snap.overflow > 0) {
+                listState.scrollToBottomExact()
             }
         }
+    }
 
-        LaunchedEffect(autoFollow, listState) {
-            if (!autoFollow) return@LaunchedEffect
-            snapshotFlow {
-                val info = listState.layoutInfo
-                val last = info.visibleItemsInfo.lastOrNull() ?: return@snapshotFlow null
-                val targetBottom = info.viewportEndOffset - info.afterContentPadding
-                AutoFollowSnap(
-                    total = info.totalItemsCount,
-                    lastVisibleIndex = last.index,
-                    overflow = (last.offset + last.size) - targetBottom,
-                    scrolling = listState.isScrollInProgress
-                )
-            }.distinctUntilChanged().collect { snap ->
-                if (!autoFollow || snap == null || snap.scrolling) return@collect
-                if (snap.lastVisibleIndex < snap.total - 1 || snap.overflow > 0) {
-                    listState.scrollToBottomExact()
-                }
-            }
-        }
-
-        AnimatedContent(
-            targetState = rows.isEmpty(),
-            label = "runEmptyOrList",
-            modifier = Modifier.fillMaxSize()
-        ) { isEmpty ->
-            if (isEmpty) {
-                RunEmptyState(chat = chat, userName = userName, onRetryLoad = onRetryLoad)
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(scrollIntent)
-                ) {
-                    itemsIndexed(
-                        items = rows,
-                        key = { _, row -> row.key },
-                        contentType = { _, row -> row::class }
-                    ) { index, row ->
+    AnimatedContent(
+        targetState = rows.isEmpty(),
+        label = "runEmptyOrList",
+        modifier = Modifier.fillMaxSize()
+    ) { isEmpty ->
+        if (isEmpty) {
+            RunEmptyState(chat = chat, userName = userName, onRetryLoad = onRetryLoad)
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollIntent)
+            ) {
+                itemsIndexed(
+                    items = rows,
+                    key = { _, row -> row.key },
+                    contentType = { _, row -> row::class }
+                ) { index, row ->
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .padding(top = gapAbove(rows.getOrNull(index - 1), row))
+                    ) {
                         Box(
-                            contentAlignment = Alignment.TopCenter,
                             modifier = Modifier
+                                .widthIn(max = OrchDimens.ContentMaxWidth)
                                 .fillMaxWidth()
-                                .animateItem()
-                                .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = OrchDimens.ContentMaxWidth)
-                                    .fillMaxWidth()
-                            ) {
-                                ChatRowView(row = row, onOpenWork = onOpenWork, onOpenFile = onOpenFile)
-                            }
+                            ChatRowView(row = row, onOpenWork = onOpenWork, onOpenFile = onOpenFile)
                         }
                     }
                 }
@@ -559,7 +559,10 @@ private fun RunEmptyState(
             onAction = onRetryLoad
         )
         else -> {
-            val hour = remember { LocalTime.now().hour }
+            var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                hour = LocalTime.now().hour
+            }
             val prompt = if (chat.workspaceName != OrchConstants.DEFAULT_WORKSPACE_LABEL) {
                 "What should we build in ${chat.workspaceName}?"
             } else {

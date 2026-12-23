@@ -26,7 +26,7 @@ sealed interface UpdateState {
     data class Downloading(val info: UpdateInfo, val progress: Float?) : UpdateState
     data class Ready(val info: UpdateInfo, val file: File) : UpdateState
     data class Installing(val info: UpdateInfo, val file: File) : UpdateState
-    data class Failed(val info: UpdateInfo, val message: String) : UpdateState
+    data class Failed(val info: UpdateInfo, val message: String, val file: File? = null) : UpdateState
 }
 
 private data class UpdateUiSnapshot(
@@ -65,7 +65,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         is UpdateInstallEvent.Failed -> {
                             snapshot.value = UpdateUiSnapshot(
-                                state = UpdateState.Failed(current.info, event.message),
+                                state = UpdateState.Failed(current.info, event.message, current.file),
                                 hidden = false
                             )
                         }
@@ -138,27 +138,43 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         job = viewModelScope.launch { download(info) }
     }
 
-    fun retry() = startDownload()
+    fun retry() {
+        val failed = snapshot.value.state as? UpdateState.Failed ?: return
+        val existingFile = failed.file?.takeIf { it.isFile }
+        if (existingFile != null) {
+            launchInstall(failed.info, existingFile)
+        } else {
+            startDownload()
+        }
+    }
 
     fun install() {
         val ready = snapshot.value.state as? UpdateState.Ready ?: return
+        launchInstall(ready.info, ready.file)
+    }
+
+    private fun launchInstall(info: UpdateInfo, file: File) {
         if (!updater.canInstall()) {
             if (!updater.openInstallSettings()) {
                 snapshot.value = UpdateUiSnapshot(
-                    state = UpdateState.Failed(ready.info, "Unable to open install permission settings."),
+                    state = UpdateState.Failed(info, "Unable to open install permission settings.", file),
                     hidden = false
                 )
             }
             return
         }
         UpdateEvents.consume()
-        snapshot.value = UpdateUiSnapshot(state = UpdateState.Installing(ready.info, ready.file), hidden = false)
+        snapshot.value = UpdateUiSnapshot(state = UpdateState.Installing(info, file), hidden = false)
         viewModelScope.launch {
-            runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(ready.file) } }
+            runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(file) } }
                 .onFailure {
                     OrchSentry.captureError(it, area = "update", action = "install_start")
                     snapshot.value = UpdateUiSnapshot(
-                        state = UpdateState.Failed(ready.info, it.toApiError().message),
+                        state = UpdateState.Failed(
+                            info,
+                            it.message?.takeIf(String::isNotBlank) ?: "Unable to start installation.",
+                            file
+                        ),
                         hidden = false
                     )
                 }

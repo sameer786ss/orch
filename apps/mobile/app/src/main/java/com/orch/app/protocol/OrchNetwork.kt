@@ -9,6 +9,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -87,6 +88,11 @@ class OkHttpWebSocketSession internal constructor(
 }
 
 object OrchNetwork {
+    val cloudApiBaseUrl: String = OrchConstants.DEFAULT_CLOUD_API_URL.trimEnd('/')
+    val cloudApiHost: String = cloudApiBaseUrl.toHttpUrl().host
+    val webAppBaseUrl: String = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
+    val webAppHost: String = webAppBaseUrl.toHttpUrl().host
+
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .eventListener(SentryOkHttpEventListener())

@@ -417,7 +417,9 @@ private fun PdfViewer(
     sizeBytes: Long?,
     onDownload: () -> Unit
 ) {
-    val fileKey = remember(sourceKey, sizeBytes, file.path) { "$sourceKey:${sizeBytes ?: -1L}:${file.path}" }
+    val fileKey = remember(sourceKey, sizeBytes, file.path, file.lastModified()) {
+        "$sourceKey:${sizeBytes ?: -1L}:${file.path}:${file.lastModified()}"
+    }
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
         value = PdfLoadState.Loading
         var handle: PdfHandle? = null
@@ -473,7 +475,7 @@ private fun PdfViewer(
             val targetWidthPx = remember(maxWidth, density) {
                 with(density) { (maxWidth - 32.dp).toPx() * 1.5f }
                     .roundToInt()
-                    .coerceIn(720, 2048)
+                    .coerceIn(720, 1440)
             }
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),

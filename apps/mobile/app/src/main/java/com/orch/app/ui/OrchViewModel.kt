@@ -3,7 +3,6 @@ package com.orch.app.ui
 import android.app.Application
 import android.net.Uri
 import android.os.Build
-import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -11,9 +10,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.PushPlatform
@@ -44,7 +42,7 @@ class OrchViewModel(
     val authManager: AuthManager
 ) : AndroidViewModel(application) {
     private val core = CoreBridge(authManager)
-    private val preferences = OrchPreferences(application)
+    private val preferences = authManager.preferences
     private val resolver = application.contentResolver
     private val artifactLoader = ArtifactLoader(core, application.cacheDir, resolver)
 
@@ -143,32 +141,34 @@ class OrchViewModel(
         if (foreground) {
             if (!bootstrapped) {
                 bootstrapAll()
-            } else if (!pushRegistered) {
-                registerFcmPushToken()
+            } else {
+                if (!pushRegistered) registerFcmPushToken()
+                if (!core.hasLastEventId()) refreshAll()
             }
         }
     }
 
     fun retryBootstrapIfNeeded() {
-        if (!bootstrapped) {
-            bootstrapAll()
-        } else {
-            workspaceController.refreshWorkspaces()
-            sessionsController.refreshSessions()
-            refreshBudget()
-            connectorsController.loadConnectors(force = true)
-            chatController.handleResyncRequired()
-        }
+        if (!bootstrapped) bootstrapAll() else refreshAll()
     }
 
     fun retryBudgetOrBootstrap() {
         if (!bootstrapped) bootstrapAll() else refreshBudget()
     }
 
+    private fun refreshAll() {
+        workspaceController.refreshWorkspaces()
+        sessionsController.refreshSessions()
+        refreshBudget()
+        connectorsController.loadConnectors(force = true)
+        chatController.handleResyncRequired()
+    }
+
     private fun bootstrapAll() {
         if (bootstrapJob?.isActive == true) return
         connectorsController.loadConnectors()
         refreshBudget()
+        sessionsController.beginBootstrapSync()
         bootstrapJob = viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
@@ -231,11 +231,7 @@ class OrchViewModel(
                     level = SentryLevel.WARNING
                 )
                 core.clearLastEventId()
-                workspaceController.refreshWorkspaces()
-                sessionsController.refreshSessions()
-                refreshBudget()
-                connectorsController.loadConnectors(force = true)
-                chatController.handleResyncRequired()
+                refreshAll()
             }
             else -> chatController.applyUserEvent(event)
         }
@@ -262,9 +258,8 @@ class OrchViewModel(
     }
 
     fun onOAuthRedirect(uri: Uri) {
-        val expectedHost = OrchConstants.DEFAULT_WEB_APP_URL.toUri().host
         if (!uri.scheme.equals("https", ignoreCase = true)) return
-        if (expectedHost.isNullOrBlank() || !uri.host.equals(expectedHost, ignoreCase = true)) return
+        if (!uri.host.equals(OrchNetwork.webAppHost, ignoreCase = true)) return
         if (uri.path?.trim('/') != "oauth/composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         val errorParam = (uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error"))

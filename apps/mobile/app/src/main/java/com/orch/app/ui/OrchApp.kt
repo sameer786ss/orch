@@ -201,6 +201,9 @@ fun OrchApp(
     }
 
     fun openWorkspace(uri: String) {
+        workspaceRoute?.let { prev ->
+            if (prev != uri) routeStates.removeState(Route.Workspace(prev).key)
+        }
         workspaceRoute = uri
     }
 

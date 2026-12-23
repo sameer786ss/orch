@@ -3,6 +3,7 @@ package com.orch.app.ui.components
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.orch.app.data.extractFileExtension
 import com.orch.app.ui.theme.SyntaxPalette
 import java.util.Locale
 
@@ -125,10 +126,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
             base == "gradlew" -> SyntaxLanguage.SHELL
             base.startsWith(".env") -> SyntaxLanguage.SHELL
             base.startsWith(".") && base.indexOf('.', 1) < 0 -> SyntaxLanguage.PLAIN
-            else -> {
-                val ext = base.substringAfterLast('.', "")
-                if (ext == base) SyntaxLanguage.PLAIN else resolveLanguage(ext)
-            }
+            else -> extractFileExtension(base).ifEmpty { null }?.let(::resolveLanguage) ?: SyntaxLanguage.PLAIN
         }
     }
 

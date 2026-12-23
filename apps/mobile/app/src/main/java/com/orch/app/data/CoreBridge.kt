@@ -4,7 +4,6 @@ import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OkHttpWebSocketSession
 import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.OrchNetwork.awaitResponse
@@ -97,7 +96,7 @@ class OrchRemoteApi(
     private val http: OkHttpClient = OrchNetwork.okHttp,
     private val streamHttp: OkHttpClient = OrchNetwork.streamOkHttp,
     private val tokenLoader: (suspend (forceRefresh: Boolean) -> String)? = null,
-    private val baseUrlProvider: () -> String = { OrchConstants.DEFAULT_CLOUD_API_URL },
+    private val baseUrlProvider: () -> String = { OrchNetwork.cloudApiBaseUrl },
 ) {
     private val cleanBaseUrl: String get() = baseUrlProvider().trimEnd('/')
 
@@ -159,7 +158,7 @@ class OrchRemoteApi(
         path: String,
         noinline query: (HttpUrl.Builder.() -> Unit)? = null,
         bodyJson: String? = null,
-    ): T {
+    ): T = withContext(Dispatchers.IO) {
         val resp = executeAuthed(
             buildUrl = {
                 val builder = "$cleanBaseUrl$path".toHttpUrl().newBuilder()
@@ -175,7 +174,7 @@ class OrchRemoteApi(
                 method(method, reqBody)
             },
         )
-        return resp.use {
+        resp.use {
             if (!it.isSuccessful) throw toApiErrorResponse(it)
             val text = it.body.string()
             OrchJson.decodeFromString(OrchJson.serializersModule.serializer<T>(), text)
@@ -187,19 +186,21 @@ class OrchRemoteApi(
         path: String,
         bodyJson: String? = null,
     ) {
-        val resp = executeAuthed(
-            buildUrl = { "$cleanBaseUrl$path".toHttpUrl() },
-            configure = {
-                val reqBody: RequestBody? = when {
-                    bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA_TYPE)
-                    method == "POST" || method == "PATCH" || method == "PUT" -> EMPTY_BODY
-                    else -> null
-                }
-                method(method, reqBody)
-            },
-        )
-        resp.use {
-            if (!it.isSuccessful) throw toApiErrorResponse(it)
+        withContext(Dispatchers.IO) {
+            val resp = executeAuthed(
+                buildUrl = { "$cleanBaseUrl$path".toHttpUrl() },
+                configure = {
+                    val reqBody: RequestBody? = when {
+                        bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA_TYPE)
+                        method == "POST" || method == "PATCH" || method == "PUT" -> EMPTY_BODY
+                        else -> null
+                    }
+                    method(method, reqBody)
+                },
+            )
+            resp.use {
+                if (!it.isSuccessful) throw toApiErrorResponse(it)
+            }
         }
     }
 
@@ -291,6 +292,14 @@ class OrchRemoteApi(
             bodyJson = OrchJson.encodeToString(RespondInteractionRequest.serializer(), req),
         )
 
+    suspend fun respondInteractionAction(interactionId: String, body: JsonObject) {
+        requestUnit(
+            method = "POST",
+            path = "/v1/interactions/${encodePathSegment(interactionId)}/respond",
+            bodyJson = body.toString(),
+        )
+    }
+
     suspend fun registerPush(req: PushRegisterRequest): OkResponse =
         requestJson(
             method = "POST",
@@ -349,20 +358,20 @@ class OrchRemoteApi(
         requestJson(method = "POST", path = "/v1/gateway/transcribe/token")
 
     suspend fun downloadFile(workspaceUri: String, path: String, destFile: File) {
-        val resp = executeAuthed(
-            client = streamHttp,
-            buildUrl = {
-                "$cleanBaseUrl/v1/files/content".toHttpUrl().newBuilder()
-                    .addQueryParameter("workspaceUri", workspaceUri)
-                    .addQueryParameter("path", path)
-                    .addQueryParameter("raw", "true")
-                    .build()
-            },
-            configure = { get() },
-        )
-        resp.use {
-            if (!it.isSuccessful) throw toApiErrorResponse(it)
-            withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            val resp = executeAuthed(
+                client = streamHttp,
+                buildUrl = {
+                    "$cleanBaseUrl/v1/files/content".toHttpUrl().newBuilder()
+                        .addQueryParameter("workspaceUri", workspaceUri)
+                        .addQueryParameter("path", path)
+                        .addQueryParameter("raw", "true")
+                        .build()
+                },
+                configure = { get() },
+            )
+            resp.use {
+                if (!it.isSuccessful) throw toApiErrorResponse(it)
                 it.body.byteStream().use { input ->
                     destFile.outputStream().use { output ->
                         input.copyTo(output)
@@ -475,7 +484,6 @@ class CoreBridge(val authManager: AuthManager) {
     val api: OrchRemoteApi get() = authManager.api
 
     private data class TerminalConnection(
-        val gen: Long,
         val session: OkHttpWebSocketSession,
         val outgoing: Channel<WsFrame>,
         val readJob: Job,
@@ -505,7 +513,7 @@ class CoreBridge(val authManager: AuthManager) {
     private var dictationWriteJob: Job? = null
 
     private val terminalLock = Any()
-    private val terminalGens = HashMap<String, Long>()
+    private val terminalPending = HashMap<String, AtomicBoolean>()
     private val terminalConnections = ConcurrentHashMap<String, TerminalConnection>()
 
     private val fileCacheLock = Any()
@@ -527,6 +535,8 @@ class CoreBridge(val authManager: AuthManager) {
             }
         }
     }
+
+    fun hasLastEventId(): Boolean = !lastEventId.isNullOrBlank()
 
     fun clearLastEventId() {
         lastEventId = null
@@ -811,18 +821,29 @@ class CoreBridge(val authManager: AuthManager) {
         onExit: () -> Unit,
         onError: (String) -> Unit = {},
     ) {
-        val gen: Long
-        val prevConn = terminalConnections.remove(id)
+        val cancelled = AtomicBoolean(false)
+        val prevConn: TerminalConnection?
         synchronized(terminalLock) {
             if (shutdownStarted) return
-            gen = (terminalGens[id] ?: 0L) + 1L
-            terminalGens[id] = gen
+            terminalPending.remove(id)?.set(true)
+            terminalPending[id] = cancelled
+            prevConn = terminalConnections.remove(id)
         }
         prevConn?.let { closeTerminalConn(it) }
 
         val normWorkspace = normalizeWorkspacePath(workspace)
-        val session = api.openTerminalSession(normWorkspace, cols, rows)
-        if (synchronized(terminalLock) { shutdownStarted || terminalGens[id] != gen }) {
+        val session = try {
+            api.openTerminalSession(normWorkspace, cols, rows)
+        } catch (t: Throwable) {
+            synchronized(terminalLock) {
+                if (terminalPending[id] === cancelled) terminalPending.remove(id)
+            }
+            throw t
+        }
+        if (synchronized(terminalLock) { shutdownStarted || cancelled.get() || terminalPending[id] !== cancelled }) {
+            synchronized(terminalLock) {
+                if (terminalPending[id] === cancelled) terminalPending.remove(id)
+            }
             session.close(1000, "Cancelled")
             return
         }
@@ -898,13 +919,15 @@ class CoreBridge(val authManager: AuthManager) {
                 onExit()
             }
         }
-        conn = TerminalConnection(gen = gen, session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
+        conn = TerminalConnection(session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
         val registered = synchronized(terminalLock) {
-            if (shutdownStarted || terminalGens[id] != gen) {
-                false
-            } else {
+            val active = !shutdownStarted && !cancelled.get() && terminalPending[id] === cancelled
+            if (terminalPending[id] === cancelled) terminalPending.remove(id)
+            if (active) {
                 terminalConnections[id] = conn
                 true
+            } else {
+                false
             }
         }
         if (!registered) {
@@ -942,7 +965,7 @@ class CoreBridge(val authManager: AuthManager) {
 
     fun terminalClose(id: String) {
         val conn = synchronized(terminalLock) {
-            terminalGens[id] = (terminalGens[id] ?: 0L) + 1L
+            terminalPending.remove(id)?.set(true)
             terminalConnections.remove(id)
         } ?: return
         closeTerminalConn(conn)

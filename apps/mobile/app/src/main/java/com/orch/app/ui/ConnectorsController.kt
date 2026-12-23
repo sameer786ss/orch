@@ -2,7 +2,7 @@ package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.model.ComposioConnectRequest
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.protocol.runCatchingSuspend
@@ -94,7 +94,7 @@ class ConnectorsController(
                 core.api.composioConnect(
                     ComposioConnectRequest(
                         toolkit = slug,
-                        callbackUrl = "${OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')}/oauth/composio"
+                        callbackUrl = "${OrchNetwork.webAppBaseUrl}/oauth/composio"
                     )
                 ).redirectUrl
             }

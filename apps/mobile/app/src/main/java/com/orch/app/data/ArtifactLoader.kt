@@ -48,6 +48,7 @@ class ArtifactLoader(
     private val resolver: ContentResolver? = null
 ) {
     private val root = File(cacheDir, "artifacts")
+    private val tempDir = File(cacheDir, "artifacts_tmp")
     private val cacheMutex = Mutex()
     private var cacheEpoch = 0L
     @Volatile
@@ -67,6 +68,7 @@ class ArtifactLoader(
 
     fun clearNow() {
         root.deleteRecursively()
+        tempDir.deleteRecursively()
         initialized = false
     }
 
@@ -110,80 +112,80 @@ class ArtifactLoader(
         val normWorkspace = normalizeWorkspacePath(workspace)
         val extension = extractFileExtension(name)
         val mime = resolveFileMime(extension)
-        when (classifyKind(extension, mime)) {
-            ViewerKind.IMAGE -> {
-                val file = cachedOrFetch(normWorkspace, path, name)
-                ArtifactState.Ready(
-                    name = name,
-                    path = path,
-                    mime = mime,
-                    sizeBytes = file.length(),
-                    content = ArtifactContent.Image(file),
-                    sourceKey = path,
-                    workspace = normWorkspace
-                )
-            }
-            ViewerKind.PDF -> {
-                val file = cachedOrFetch(normWorkspace, path, name)
-                ArtifactState.Ready(
-                    name = name,
-                    path = path,
-                    mime = "application/pdf",
-                    sizeBytes = file.length(),
-                    content = ArtifactContent.Pdf(file),
-                    sourceKey = path,
-                    workspace = normWorkspace
-                )
-            }
-            ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> ArtifactState.Ready(
-                name = name,
+        val guessedKind = classifyKind(extension, mime)
+        if (guessedKind != ViewerKind.TEXT && guessedKind != ViewerKind.MARKDOWN) {
+            return@withContext buildRemoteBinaryOrMediaReady(
+                kind = guessedKind,
+                workspace = normWorkspace,
                 path = path,
+                displayPath = path,
+                name = name,
                 mime = mime,
-                sizeBytes = null,
-                content = ArtifactContent.DownloadOnly,
-                sourceKey = path,
-                workspace = normWorkspace
+                sizeBytes = null
             )
-            ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
-                val textResp = core.api.readFileContent(normWorkspace, path)
-                val displayPath = textResp.path.ifBlank { path }
-                val resolvedMime = textResp.mime.ifBlank { mime }
-                when (textResp.viewerKind) {
-                    ViewerKind.IMAGE -> {
-                        val file = cachedOrFetch(normWorkspace, path, name)
-                        ArtifactState.Ready(name, displayPath, resolvedMime, file.length(), ArtifactContent.Image(file), path, normWorkspace)
-                    }
-                    ViewerKind.PDF -> {
-                        val file = cachedOrFetch(normWorkspace, path, name)
-                        ArtifactState.Ready(name, displayPath, "application/pdf", file.length(), ArtifactContent.Pdf(file), path, normWorkspace)
-                    }
-                    ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> {
-                        ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path, normWorkspace)
-                    }
-                    ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
-                        if (textResp.isBinary) {
-                            ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path, normWorkspace)
-                        } else {
-                            val contentText = textResp.content.orEmpty()
-                            val bytes = if (textResp.truncated) textResp.sizeBytes else contentText.encodeToByteArray().size.toLong()
-                            ArtifactState.Ready(
-                                name = name,
-                                path = displayPath,
-                                mime = resolvedMime,
-                                sizeBytes = bytes,
-                                content = ArtifactContent.Text(
-                                    text = contentText,
-                                    truncated = textResp.truncated,
-                                    markdown = textResp.viewerKind == ViewerKind.MARKDOWN
-                                ),
-                                sourceKey = path,
-                                workspace = normWorkspace
-                            )
-                        }
-                    }
-                }
-            }
         }
+
+        val textResp = core.api.readFileContent(normWorkspace, path)
+        val displayPath = textResp.path.ifBlank { path }
+        val resolvedMime = textResp.mime.ifBlank { mime }
+        if (textResp.viewerKind != ViewerKind.TEXT && textResp.viewerKind != ViewerKind.MARKDOWN) {
+            return@withContext buildRemoteBinaryOrMediaReady(
+                kind = textResp.viewerKind,
+                workspace = normWorkspace,
+                path = path,
+                displayPath = displayPath,
+                name = name,
+                mime = resolvedMime,
+                sizeBytes = textResp.sizeBytes
+            )
+        }
+        if (textResp.isBinary) {
+            return@withContext ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path, normWorkspace)
+        }
+        val contentText = textResp.content.orEmpty()
+        val bytes = if (textResp.truncated) textResp.sizeBytes else contentText.encodeToByteArray().size.toLong()
+        ArtifactState.Ready(
+            name = name,
+            path = displayPath,
+            mime = resolvedMime,
+            sizeBytes = bytes,
+            content = ArtifactContent.Text(
+                text = contentText,
+                truncated = textResp.truncated,
+                markdown = textResp.viewerKind == ViewerKind.MARKDOWN
+            ),
+            sourceKey = path,
+            workspace = normWorkspace
+        )
+    }
+
+    private suspend fun buildRemoteBinaryOrMediaReady(
+        kind: ViewerKind,
+        workspace: String,
+        path: String,
+        displayPath: String,
+        name: String,
+        mime: String,
+        sizeBytes: Long?
+    ): ArtifactState.Ready = when (kind) {
+        ViewerKind.IMAGE -> {
+            val file = cachedOrFetch(workspace, path, name)
+            ArtifactState.Ready(name, displayPath, mime, file.length(), ArtifactContent.Image(file), path, workspace)
+        }
+        ViewerKind.PDF -> {
+            val file = cachedOrFetch(workspace, path, name)
+            ArtifactState.Ready(name, displayPath, "application/pdf", file.length(), ArtifactContent.Pdf(file), path, workspace)
+        }
+        ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> ArtifactState.Ready(
+            name = name,
+            path = displayPath,
+            mime = mime,
+            sizeBytes = sizeBytes,
+            content = ArtifactContent.DownloadOnly,
+            sourceKey = path,
+            workspace = workspace
+        )
+        ViewerKind.TEXT, ViewerKind.MARKDOWN -> error("Unexpected text kind")
     }
 
     private fun classifyKind(extension: String, mime: String): ViewerKind {
@@ -290,35 +292,15 @@ class ArtifactLoader(
         return len
     }
 
-    private suspend fun copyContentUri(uri: Uri, key: String, name: String): File {
-        val activeResolver = resolver ?: throw apiError(404, "Unable to open $name.")
-        val (file, epoch) = cacheMutex.withLock {
-            ensureRootLocked()
-            targetFileLocked("local-uri", key, name) to cacheEpoch
-        }
-        val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
-        try {
+    private suspend fun copyContentUri(uri: Uri, key: String, name: String): File =
+        writeAndCommit("local-uri", key, name) { partial ->
+            val activeResolver = resolver ?: throw apiError(404, "Unable to open $name.")
             val input: InputStream = activeResolver.openInputStream(uri)
                 ?: throw apiError(404, "Unable to read $name.")
             input.use { src ->
                 partial.outputStream().use { dst -> src.copyTo(dst) }
             }
-        } catch (t: Throwable) {
-            partial.delete()
-            throw t
         }
-        cacheMutex.withLock {
-            if (cacheEpoch != epoch) {
-                return partial
-            }
-            file.parentFile?.mkdirs()
-            if (!partial.renameTo(file)) {
-                partial.delete()
-                error("Unable to cache $name.")
-            }
-        }
-        return file
-    }
 
     suspend fun download(workspace: String, path: String, name: String): File =
         withContext(Dispatchers.IO) {
@@ -336,7 +318,9 @@ class ArtifactLoader(
             ensureRootLocked()
             targetFileLocked(workspace, path, name).takeIf { it.isFile && it.length() > 0L }
         }
-        return existing ?: fetch(workspace, path, name)
+        return existing ?: writeAndCommit(workspace, path, name) { partial ->
+            core.fileBinaryToFile(workspace, path, partial.absolutePath)
+        }
     }
 
     private fun cacheKey(workspace: String, path: String): String = when {
@@ -350,29 +334,39 @@ class ArtifactLoader(
         return File(File(root, folder).apply { mkdirs() }, safe)
     }
 
-    private suspend fun fetch(workspace: String, path: String, name: String): File {
-        val (file, epoch) = cacheMutex.withLock {
+    private suspend fun writeAndCommit(
+        workspace: String,
+        path: String,
+        name: String,
+        writer: suspend (File) -> Unit
+    ): File {
+        val epoch = cacheMutex.withLock {
             ensureRootLocked()
-            targetFileLocked(workspace, path, name) to cacheEpoch
+            tempDir.mkdirs()
+            cacheEpoch
         }
-        val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
+        val safeName = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
+        val partial = File(tempDir, "$safeName.${UUID.randomUUID()}.part")
         try {
-            core.fileBinaryToFile(workspace, path, partial.absolutePath)
+            writer(partial)
         } catch (failure: Throwable) {
             partial.delete()
             throw failure
         }
-        cacheMutex.withLock {
+        return cacheMutex.withLock {
             if (cacheEpoch != epoch) {
-                return partial
-            }
-            file.parentFile?.mkdirs()
-            if (!partial.renameTo(file)) {
-                partial.delete()
-                error("Unable to store ${file.name}.")
+                partial
+            } else {
+                ensureRootLocked()
+                val file = targetFileLocked(workspace, path, name)
+                if (file.exists()) file.delete()
+                if (!partial.renameTo(file)) {
+                    partial.copyTo(file, overwrite = true)
+                    partial.delete()
+                }
+                file
             }
         }
-        return file
     }
 
     private companion object {

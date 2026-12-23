@@ -6,13 +6,13 @@ import android.util.Base64
 import androidx.core.net.toUri
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.messaging.FirebaseMessaging
 import com.orch.app.OrchApplication
 import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchErrorCodes
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.runCatchingSuspend
@@ -58,7 +58,7 @@ class AuthManager private constructor(context: Context) {
     private val profileMutex = Mutex()
     private val pkceMutex = Mutex()
     private val stateLock = Any()
-    private val preferences = OrchPreferences(appContext)
+    val preferences = OrchPreferences(appContext)
     val api = OrchRemoteApi(
         tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
     )
@@ -132,13 +132,9 @@ class AuthManager private constructor(context: Context) {
             )
             val saved = pkceMutex.withLock {
                 if (authEpoch != epoch) return@withLock false
-                withContext(Dispatchers.IO) {
-                    preferences.setPendingPkce(attempt.codeVerifier, attempt.state)
-                }
+                preferences.setPendingPkce(attempt.codeVerifier, attempt.state)
                 if (authEpoch != epoch) {
-                    withContext(Dispatchers.IO) {
-                        preferences.clearPendingPkce()
-                    }
+                    preferences.clearPendingPkce()
                     return@withLock false
                 }
                 pendingPkce = attempt
@@ -151,7 +147,7 @@ class AuthManager private constructor(context: Context) {
                 return null
             }
             buildSigninUri(
-                webBase = OrchConstants.DEFAULT_WEB_APP_URL,
+                webBase = OrchNetwork.webAppBaseUrl,
                 platform = "android",
                 redirectUri = callbackUri(),
                 codeChallenge = pkce.codeChallenge,
@@ -245,11 +241,9 @@ class AuthManager private constructor(context: Context) {
             }
             var signedInFirebase = false
             runCatchingSuspend {
-                val exchanged = withContext(Dispatchers.IO) {
-                    api.exchangeAuth(
-                        AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
-                    )
-                }
+                val exchanged = api.exchangeAuth(
+                    AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
+                )
                 val result = awaitTask(firebaseAuth.signInWithCustomToken(exchanged.customToken))
                 signedInFirebase = true
                 val fbUser = result.user ?: firebaseAuth.currentUser
@@ -301,7 +295,7 @@ class AuthManager private constructor(context: Context) {
             throw ce
         } catch (err: OrchApiException) {
             throw err
-        } catch (err: FirebaseAuthInvalidUserException) {
+        } catch (err: FirebaseAuthException) {
             OrchSentry.captureError(err, area = "auth", action = "get_id_token")
             throw apiError(401, "Authentication expired. Please sign in again.", OrchErrorCodes.UNAUTHENTICATED)
         }
@@ -320,7 +314,7 @@ class AuthManager private constructor(context: Context) {
             val epoch = authEpoch
             val current = _user.value ?: return
             val fetchedDto = runCatchingSuspend {
-                withContext(Dispatchers.IO) { api.authMe() }
+                api.authMe()
             }.onFailure { err ->
                 OrchSentry.captureError(err, area = "auth", action = "sync_profile")
             }.getOrNull() ?: return
@@ -396,7 +390,7 @@ class AuthManager private constructor(context: Context) {
 
     companion object {
         private fun callbackUri(): String =
-            "${OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')}/auth/android-callback"
+            "${OrchNetwork.webAppBaseUrl}/auth/android-callback"
 
         private val rng = SecureRandom()
 

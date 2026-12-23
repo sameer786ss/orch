@@ -217,7 +217,11 @@ class WorkspaceController(
         }
     }
 
-    fun selectWorkspace(workspaceUri: String?) {
+    fun selectWorkspace(workspaceUri: String?) = activateWorkspace(workspaceUri, forceNewChat = false)
+
+    fun openNewChatInWorkspace(workspaceUri: String?) = activateWorkspace(workspaceUri, forceNewChat = true)
+
+    private fun activateWorkspace(workspaceUri: String?, forceNewChat: Boolean) {
         selectionEpoch += 1
         val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
             workspaceState.value.workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
@@ -228,25 +232,11 @@ class WorkspaceController(
         onChatWorkspaceChanged(nextUri)
         scope.launch { preferences.setActiveWorkspaceUri(if (target == null) null else nextUri) }
         scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
-        if (isThreadStarted()) {
+        if (forceNewChat || isThreadStarted()) {
             onStartNewChat(nextUri, nextLabel)
         } else {
             onWorkspaceSelectedForChat(nextUri, nextLabel)
         }
-    }
-
-    fun openNewChatInWorkspace(workspaceUri: String?) {
-        selectionEpoch += 1
-        val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
-            workspaceState.value.workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
-        }
-        val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
-        val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
-        workspaceState.update { it.copy(activeWorkspaceUri = nextUri, activeWorkspaceLabel = nextLabel) }
-        onChatWorkspaceChanged(nextUri)
-        scope.launch { preferences.setActiveWorkspaceUri(if (target == null) null else nextUri) }
-        scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
-        onStartNewChat(nextUri, nextLabel)
     }
 
     fun deleteWorkspace(workspaceUri: String) {
@@ -300,6 +290,17 @@ class WorkspaceController(
                     },
                 )
             }
+        }
+        if (normalizeWorkspacePath(terminal.state.value.workspace) == normTarget) {
+            terminal.disconnect()
+        }
+        if (normalizeWorkspacePath(_files.value.workspace) == normTarget) {
+            filesJob?.cancel()
+            fileRefreshJob?.cancel()
+            _files.value = FilesUi()
+        }
+        if (openArtifactWorkspace?.let(::normalizeWorkspacePath) == normTarget) {
+            closeArtifact()
         }
         if (activeDeleted) {
             selectionEpoch += 1
@@ -369,6 +370,7 @@ class WorkspaceController(
         val changedUri = normalizeWorkspacePath(workspaceUri)
         val targets = if (paths.isEmpty()) listOf(".") else paths
         core.invalidateFileCache(changedUri)
+        filesChangedJob?.cancel()
         filesChangedJob = scope.launch {
             for (path in targets) {
                 artifactLoader.invalidate(changedUri, path)

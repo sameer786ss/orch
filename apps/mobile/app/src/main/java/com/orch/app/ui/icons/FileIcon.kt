@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.orch.app.data.OrchSentry
+import com.orch.app.data.extractFileExtension
 import com.orch.app.protocol.OrchJson
 import com.orch.app.ui.theme.OfficeExcel
 import com.orch.app.ui.theme.OfficePowerPoint
@@ -96,12 +97,6 @@ private fun extractBaseName(rawName: String): String =
         .substringAfterLast('/')
         .substringAfterLast('\\')
 
-private fun simpleExtension(rawName: String): String {
-    val base = extractBaseName(rawName)
-    val dot = base.lastIndexOf('.')
-    return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase(Locale.ROOT) else ""
-}
-
 @Composable
 fun FileIcon(
     name: String,
@@ -112,7 +107,7 @@ fun FileIcon(
     contentDescription: String? = null
 ) {
     if (!isDir) {
-        when (simpleExtension(name)) {
+        when (extractFileExtension(name.trim().trimEnd('/', '\\'))) {
             "doc", "docx" -> {
                 Symbol(
                     glyph = Symbols.Description,

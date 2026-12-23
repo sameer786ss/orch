@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchNotice
@@ -65,7 +65,7 @@ fun AuthScreen(
     val colors = OrchTheme.colors
     val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
-    val webBase = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
+    val webBase = OrchNetwork.webAppBaseUrl
     val linkStyles = remember(colors.textSecondary) {
         TextLinkStyles(style = SpanStyle(color = colors.textSecondary, textDecoration = TextDecoration.Underline))
     }

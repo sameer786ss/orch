@@ -70,7 +70,7 @@ class AppUpdater(private val context: Context) {
             }
             if (raw.isBlank()) return@withContext null
             val manifest = OrchJson.decodeFromString<GitHubAndroidManifest>(raw)
-            if (manifest.abi != null && manifest.abi != "arm64-v8a") return@withContext null
+            if (manifest.abi != null && manifest.abi !in Build.SUPPORTED_ABIS) return@withContext null
             if (manifest.versionCode <= 0L) return@withContext null
             if (!isAllowedDownloadUrl(manifest.apkUrl) || !SHA256_RE.matches(manifest.sha256)) {
                 return@withContext null

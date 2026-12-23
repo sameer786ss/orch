@@ -338,12 +338,7 @@ class ChatStreamController(
                         (expectedThreadId == null && chatState.value.threadId == null)
                     if (stillOnSameThread) {
                         chatState.update { it.copy(sending = false) }
-                        if (!accepted && pendingFiles.isNotEmpty()) {
-                            _attachments.update { cur ->
-                                val uris = cur.mapTo(HashSet()) { it.uri }
-                                pendingFiles.filterNot { it.uri in uris } + cur
-                            }
-                        }
+                        if (!accepted) restoreAttachments(pendingFiles)
                     }
                     accepted
                 },
@@ -352,18 +347,21 @@ class ChatStreamController(
                     val stillOnSameThread = chatState.value.threadId == targetThreadId ||
                         (expectedThreadId == null && chatState.value.threadId == null)
                     if (stillOnSameThread) {
-                        if (pendingFiles.isNotEmpty()) {
-                            _attachments.update { cur ->
-                                val uris = cur.mapTo(HashSet()) { it.uri }
-                                pendingFiles.filterNot { it.uri in uris } + cur
-                            }
-                        }
+                        restoreAttachments(pendingFiles)
                         chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
                     }
                     false
                 }
             )
         }.await()
+    }
+
+    private fun restoreAttachments(pendingFiles: List<PendingAttachment>) {
+        if (pendingFiles.isEmpty()) return
+        _attachments.update { cur ->
+            val uris = cur.mapTo(HashSet()) { it.uri }
+            pendingFiles.filterNot { it.uri in uris } + cur
+        }
     }
 
     fun stop() {
@@ -376,33 +374,26 @@ class ChatStreamController(
         }
     }
 
-    fun respondApproval(interactionId: String, decision: ApprovalDecision) {
-        val threadId = chatState.value.threadId
-        if (interactionId in _submittingInteractions.value) return
-        _submittingInteractions.update { it + interactionId }
-        scope.launch {
-            runCatchingSuspend {
-                core.api.respondInteraction(interactionId, RespondInteractionRequest(decision = decision))
-            }.onSuccess {
-                resolveLocalInteraction(threadId, interactionId)
-            }.onFailure { err ->
-                reportError(err)
-            }
-            _submittingInteractions.update { it - interactionId }
-        }
-    }
+    fun respondApproval(interactionId: String, decision: ApprovalDecision) =
+        sendInteractionResponse(interactionId, RespondInteractionRequest(decision = decision))
 
     fun respondQuestion(interactionId: String, answer: String) {
         val trimmed = answer.trim()
         if (trimmed.isEmpty()) return
+        sendInteractionResponse(interactionId, RespondInteractionRequest(answer = trimmed))
+    }
+
+    private fun sendInteractionResponse(interactionId: String, body: RespondInteractionRequest) {
         val threadId = chatState.value.threadId
         if (interactionId in _submittingInteractions.value) return
         _submittingInteractions.update { it + interactionId }
         scope.launch {
             runCatchingSuspend {
-                core.api.respondInteraction(interactionId, RespondInteractionRequest(answer = trimmed))
+                core.api.respondInteraction(interactionId, body)
             }.onSuccess {
-                resolveLocalInteraction(threadId, interactionId)
+                chatState.update { state ->
+                    if (state.threadId != threadId) state else resolveInteraction(state, interactionId)
+                }
             }.onFailure { err ->
                 reportError(err)
             }
@@ -410,15 +401,16 @@ class ChatStreamController(
         }
     }
 
-    private fun resolveLocalInteraction(threadId: String?, interactionId: String) {
-        chatState.update { state ->
-            if (state.threadId != threadId) return@update state
-            val next = state.pendingInteractions.filterNot { it.id == interactionId }
-            val nextRun = if (next.isEmpty() && state.activeRun?.status == RunStatus.WAITING_INTERACTION) {
-                state.activeRun.copy(status = RunStatus.RUNNING)
-            } else {
-                state.activeRun
-            }
+    private fun resolveInteraction(state: ChatUi, interactionId: String, seq: Long? = null): ChatUi {
+        val next = state.pendingInteractions.filterNot { it.id == interactionId }
+        val nextRun = if (next.isEmpty() && state.activeRun?.status == RunStatus.WAITING_INTERACTION) {
+            state.activeRun.copy(status = RunStatus.RUNNING)
+        } else {
+            state.activeRun
+        }
+        return if (seq != null) {
+            state.copy(pendingInteractions = next, activeRun = nextRun, appliedSeq = seq)
+        } else {
             state.copy(pendingInteractions = next, activeRun = nextRun)
         }
     }
@@ -451,7 +443,10 @@ class ChatStreamController(
                 }
             }
             val modelSupportsVision = _modelUi.value.models
-                .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision ?: false
+                .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision
+                ?: OrchConstants.MODEL_CATALOG
+                    .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision
+                ?: false
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
                 if (desc.size > activeLimits.maxAttachmentFileBytes) {
@@ -509,22 +504,19 @@ class ChatStreamController(
             }
             is UserEvent.ThreadUpdated -> {
                 sessionsController.upsertThread(ev.thread)
-                if (chatState.value.threadId == ev.thread.id) {
+                val current = chatState.value
+                if (current.threadId == ev.thread.id && ev.seq > current.appliedSeq) {
                     if (threadConfigJob?.isActive != true) {
                         applyRemoteModelChange(ev.thread.modelId, ev.thread.thinkingLevel)
                     }
                     chatState.update { state ->
-                        if (state.threadId != ev.thread.id) return@update state
-                        if (ev.seq <= state.appliedSeq) {
-                            state.copy(thread = ev.thread, taskStatus = ev.thread.taskStatus)
-                        } else {
-                            state.copy(
-                                thread = ev.thread,
-                                taskStatus = ev.thread.taskStatus,
-                                promptTokens = ev.thread.lastPromptTokens,
-                                appliedSeq = ev.seq
-                            )
-                        }
+                        if (state.threadId != ev.thread.id || ev.seq <= state.appliedSeq) return@update state
+                        state.copy(
+                            thread = ev.thread,
+                            taskStatus = ev.thread.taskStatus,
+                            promptTokens = ev.thread.lastPromptTokens,
+                            appliedSeq = ev.seq
+                        )
                     }
                 }
             }
@@ -557,18 +549,8 @@ class ChatStreamController(
                     )
                 }
             }
-            is UserEvent.BlockStarted -> {
-                chatState.update { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    state.copy(blocks = upsertBlock(state.blocks, ev.block), appliedSeq = ev.seq)
-                }
-            }
-            is UserEvent.BlockFinished -> {
-                chatState.update { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    state.copy(blocks = upsertBlock(state.blocks, ev.block), appliedSeq = ev.seq)
-                }
-            }
+            is UserEvent.BlockStarted -> applyBlockEvent(ev.threadId, ev.seq, ev.block)
+            is UserEvent.BlockFinished -> applyBlockEvent(ev.threadId, ev.seq, ev.block)
             is UserEvent.BlockDelta -> {
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
@@ -578,26 +560,8 @@ class ChatStreamController(
                     state.copy(blocks = updated, appliedSeq = ev.seq)
                 }
             }
-            is UserEvent.WorkedItemStarted -> {
-                chatState.update { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    val updated = updateWorkedBlock(state.blocks, ev.blockId) { items ->
-                        if (items.any { it.id == ev.item.id }) items.map { if (it.id == ev.item.id) ev.item else it }
-                        else items + ev.item
-                    }
-                    state.copy(blocks = updated, appliedSeq = ev.seq)
-                }
-            }
-            is UserEvent.WorkedItemFinished -> {
-                chatState.update { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    val updated = updateWorkedBlock(state.blocks, ev.blockId) { items ->
-                        if (items.any { it.id == ev.item.id }) items.map { if (it.id == ev.item.id) ev.item else it }
-                        else items + ev.item
-                    }
-                    state.copy(blocks = updated, appliedSeq = ev.seq)
-                }
-            }
+            is UserEvent.WorkedItemStarted -> applyWorkedItemEvent(ev.threadId, ev.seq, ev.blockId, ev.item)
+            is UserEvent.WorkedItemFinished -> applyWorkedItemEvent(ev.threadId, ev.seq, ev.blockId, ev.item)
             is UserEvent.WorkedItemDelta -> {
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
@@ -628,17 +592,7 @@ class ChatStreamController(
             is UserEvent.InteractionResolved -> {
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    val next = state.pendingInteractions.filterNot { it.id == ev.interaction.id }
-                    val nextRun = if (next.isEmpty() && state.activeRun?.status == RunStatus.WAITING_INTERACTION) {
-                        state.activeRun.copy(status = RunStatus.RUNNING)
-                    } else {
-                        state.activeRun
-                    }
-                    state.copy(
-                        pendingInteractions = next,
-                        activeRun = nextRun,
-                        appliedSeq = ev.seq,
-                    )
+                    resolveInteraction(state, ev.interaction.id, ev.seq)
                 }
             }
             is UserEvent.UsageUpdated -> {
@@ -686,6 +640,24 @@ class ChatStreamController(
                 }
             }
             else -> Unit
+        }
+    }
+
+    private fun applyBlockEvent(threadId: String, seq: Long, block: TimelineBlock) {
+        chatState.update { state ->
+            if (state.threadId != threadId || seq <= state.appliedSeq) return@update state
+            state.copy(blocks = upsertBlock(state.blocks, block), appliedSeq = seq)
+        }
+    }
+
+    private fun applyWorkedItemEvent(threadId: String, seq: Long, blockId: String, item: WorkedItem) {
+        chatState.update { state ->
+            if (state.threadId != threadId || seq <= state.appliedSeq) return@update state
+            val updated = updateWorkedBlock(state.blocks, blockId) { items ->
+                if (items.any { it.id == item.id }) items.map { if (it.id == item.id) item else it }
+                else items + item
+            }
+            state.copy(blocks = updated, appliedSeq = seq)
         }
     }
 

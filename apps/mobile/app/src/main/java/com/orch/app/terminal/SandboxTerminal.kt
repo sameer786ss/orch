@@ -294,7 +294,7 @@ class SandboxTerminal(private val core: CoreBridge) {
         scope.cancel()
     }
 
-    private companion object {
+    internal companion object {
         const val MIN_COLS = 20
         const val MAX_COLS = 240
         const val MIN_ROWS = 8

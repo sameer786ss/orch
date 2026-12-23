@@ -418,12 +418,11 @@ internal fun DockedInspectorHost(
                 }
                 DockedPanel.Work -> {
                     val row = workRow ?: return@Box
-                    val chatWorkspace = vm.chat.value.workspaceUri
                     WorkPanelContent(
                         row = row,
                         connectorIcons = rememberConnectorIcons(vm),
                         docked = true,
-                        onOpenFile = { path -> vm.workspaceController.openFile(chatWorkspace, path) },
+                        onOpenFile = { path -> vm.workspaceController.openFile(vm.chat.value.workspaceUri, path) },
                         onDismiss = onDismissSheet
                     )
                 }
@@ -510,11 +509,10 @@ internal fun SheetsHost(
             val workRow by rememberWorkRow(vm, selectedWorkKey)
             val row = workRow
             if (row != null) {
-                val chatWorkspace = vm.chat.value.workspaceUri
                 WorkSheet(
                     row = row,
                     connectorIcons = rememberConnectorIcons(vm),
-                    onOpenFile = { path -> vm.workspaceController.openFile(chatWorkspace, path) },
+                    onOpenFile = { path -> vm.workspaceController.openFile(vm.chat.value.workspaceUri, path) },
                     onDismiss = dismiss
                 )
             } else {

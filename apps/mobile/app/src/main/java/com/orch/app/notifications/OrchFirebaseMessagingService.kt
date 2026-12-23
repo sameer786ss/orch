@@ -24,7 +24,12 @@ import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.model.PushPlatform
 import com.orch.app.protocol.model.PushRegisterRequest
 import com.orch.app.protocol.runCatchingSuspend
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -33,23 +38,32 @@ import kotlinx.serialization.builtins.serializer
 private data class ProgressStep(val title: String, val status: String)
 
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Deprecated("Deprecated in FirebaseMessagingService")
     override fun onNewToken(token: String) {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return
-        runBlocking {
+        serviceScope.launch {
             runCatchingSuspend {
-                auth.api.registerPush(
-                    PushRegisterRequest(
-                        platform = PushPlatform.ANDROID_FCM,
-                        fcmToken = token,
-                        deviceLabel = Build.MODEL,
+                withTimeout(10_000L) {
+                    auth.api.registerPush(
+                        PushRegisterRequest(
+                            platform = PushPlatform.ANDROID_FCM,
+                            fcmToken = token,
+                            deviceLabel = Build.MODEL,
+                        )
                     )
-                )
+                }
             }.onFailure { err ->
                 OrchSentry.captureError(err, area = "notifications", action = "register_new_token")
             }
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -89,7 +103,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         if (type == "interaction_resolved") {
             if (interactionId.isNotBlank()) {
                 notificationManager.cancel(interactionTag(interactionId), NOTIF_ID_INTERACTION)
-                notificationManager.cancel("err:${interactionTag(interactionId)}", NOTIF_ID_INTERACTION)
             }
             return
         }
@@ -121,17 +134,47 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                         .addAction(
                             R.drawable.ic_notification,
                             "Allow once",
-                            decisionPendingIntent(tag, interactionId, encodedInteractionId, actionToken, "allow_once", 1)
+                            actionPendingIntent(
+                                action = NotificationActionReceiver.ACTION_DECISION,
+                                tag = tag,
+                                threadId = threadId,
+                                interactionId = interactionId,
+                                uri = "orch://notif/interaction/$encodedInteractionId/decision/1",
+                                actionToken = actionToken,
+                                extraKey = NotificationActionReceiver.EXTRA_DECISION,
+                                extraValue = "allow_once",
+                                slot = 1,
+                            )
                         )
                         .addAction(
                             R.drawable.ic_notification,
                             "Always allow",
-                            decisionPendingIntent(tag, interactionId, encodedInteractionId, actionToken, "always_allow_command", 2)
+                            actionPendingIntent(
+                                action = NotificationActionReceiver.ACTION_DECISION,
+                                tag = tag,
+                                threadId = threadId,
+                                interactionId = interactionId,
+                                uri = "orch://notif/interaction/$encodedInteractionId/decision/2",
+                                actionToken = actionToken,
+                                extraKey = NotificationActionReceiver.EXTRA_DECISION,
+                                extraValue = "always_allow_command",
+                                slot = 2,
+                            )
                         )
                         .addAction(
                             R.drawable.ic_notification,
                             "Deny",
-                            decisionPendingIntent(tag, interactionId, encodedInteractionId, actionToken, "deny", 3)
+                            actionPendingIntent(
+                                action = NotificationActionReceiver.ACTION_DECISION,
+                                tag = tag,
+                                threadId = threadId,
+                                interactionId = interactionId,
+                                uri = "orch://notif/interaction/$encodedInteractionId/decision/3",
+                                actionToken = actionToken,
+                                extraKey = NotificationActionReceiver.EXTRA_DECISION,
+                                extraValue = "deny",
+                                slot = 3,
+                            )
                         )
                 }
                 notificationManager.notify(tag, NOTIF_ID_INTERACTION, builder.build())
@@ -171,6 +214,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                         putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
                         putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
                         putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
+                        putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
                     }
                     val replyPendingIntent = PendingIntent.getBroadcast(
                         this,
@@ -190,10 +234,21 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 if (actionToken != null) {
                     val maxOptions = if (allowFreeText) 2 else 3
                     options.take(maxOptions).forEachIndexed { idx, opt ->
+                        val slot = 5 + idx
                         builder.addAction(
                             R.drawable.ic_notification,
                             opt.take(28),
-                            optionPendingIntent(tag, interactionId, encodedInteractionId, actionToken, opt, 5 + idx)
+                            actionPendingIntent(
+                                action = NotificationActionReceiver.ACTION_OPTION,
+                                tag = tag,
+                                threadId = threadId,
+                                interactionId = interactionId,
+                                uri = "orch://notif/interaction/$encodedInteractionId/option/$slot",
+                                actionToken = actionToken,
+                                extraKey = NotificationActionReceiver.EXTRA_ANSWER,
+                                extraValue = opt,
+                                slot = slot,
+                            )
                         )
                     }
                 }
@@ -284,45 +339,25 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         )
     }
 
-    private fun decisionPendingIntent(
+    private fun actionPendingIntent(
+        action: String,
         tag: String,
+        threadId: String,
         interactionId: String,
-        encodedInteractionId: String,
+        uri: String,
         actionToken: String,
-        decision: String,
+        extraKey: String,
+        extraValue: String,
         slot: Int,
     ): PendingIntent {
         val intent = Intent(this, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_DECISION
-            setData("orch://notif/interaction/$encodedInteractionId/decision/$slot".toUri())
+            this.action = action
+            setData(uri.toUri())
             putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
             putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
-            putExtra(NotificationActionReceiver.EXTRA_DECISION, decision)
+            putExtra(extraKey, extraValue)
             putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
-        }
-        return PendingIntent.getBroadcast(
-            this,
-            slot,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun optionPendingIntent(
-        tag: String,
-        interactionId: String,
-        encodedInteractionId: String,
-        actionToken: String,
-        answer: String,
-        slot: Int,
-    ): PendingIntent {
-        val intent = Intent(this, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_OPTION
-            setData("orch://notif/interaction/$encodedInteractionId/option/$slot".toUri())
-            putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
-            putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
-            putExtra(NotificationActionReceiver.EXTRA_ANSWER, answer)
-            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
+            putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
         }
         return PendingIntent.getBroadcast(
             this,

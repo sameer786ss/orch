@@ -51,6 +51,7 @@ import com.orch.app.BuildConfig
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.ThreadSummary
@@ -429,7 +430,7 @@ fun AccountSheet(
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     val displayName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
     val displayEmail = email?.trim()?.takeIf { it.isNotEmpty() }
-    val webBase = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
+    val webBase = OrchNetwork.webAppBaseUrl
 
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(

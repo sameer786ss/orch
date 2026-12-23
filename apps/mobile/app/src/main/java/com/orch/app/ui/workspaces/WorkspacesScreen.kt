@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.model.WorkspaceRef
-import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
@@ -198,10 +197,8 @@ fun WorkspacesScreen(
     }
 
     pendingEntry?.let { entry ->
-        OrchConfirmSheet(
-            title = "Delete ${entry.label}?",
-            body = "Deletes the cloud sandbox, its runs and its workspace policies. This can't be undone.",
-            confirmLabel = "Delete workspace",
+        DeleteWorkspaceConfirmSheet(
+            label = entry.label,
             onConfirm = {
                 pendingDelete = null
                 onDeleteWorkspace(entry.uri)

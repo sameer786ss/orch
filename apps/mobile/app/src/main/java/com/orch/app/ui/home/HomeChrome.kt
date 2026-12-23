@@ -40,8 +40,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,7 +124,7 @@ fun HomeTopBar(
             modifier = Modifier
                 .clip(CircleShape)
                 .clickable(onClickLabel = "Account", role = Role.Button, onClick = onAccount)
-                .clearAndSetSemantics { contentDescription = "Account" }
+                .semantics(mergeDescendants = true) { contentDescription = "Account" }
         )
     }
 }
@@ -268,7 +268,7 @@ private fun TabItem(tab: HomeTab, selected: Boolean, onClick: () -> Unit) {
             .clip(CircleShape)
             .background(background)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .clearAndSetSemantics { contentDescription = tab.label }
+            .semantics(mergeDescendants = true) { contentDescription = tab.label }
             .padding(horizontal = 13.dp)
     ) {
         Symbol(

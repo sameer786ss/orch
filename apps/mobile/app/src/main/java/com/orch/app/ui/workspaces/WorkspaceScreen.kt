@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
-import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchMenuItem
@@ -53,6 +52,7 @@ import com.orch.app.ui.home.LauncherPill
 import com.orch.app.ui.home.rememberNowMillis
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.runs.DeleteRunConfirmSheet
 import com.orch.app.ui.runs.groupRuns
 import com.orch.app.ui.runs.runSections
 import com.orch.app.ui.theme.OrchDimens
@@ -80,8 +80,10 @@ fun WorkspaceScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var pendingRunDelete by rememberSaveable { mutableStateOf<String?>(null) }
-    val repoUrl = entry.repoUrl
-    val hasMenu = repoUrl != null || !entry.isDefault
+    val openRepo: (() -> Unit)? = entry.repoUrl?.let { url ->
+        { openExternalUri(uriHandler, url, area = "workspace", action = "open_repo") }
+    }
+    val hasMenu = openRepo != null || !entry.isDefault
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -113,14 +115,14 @@ fun WorkspaceScreen(
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp
                     ) {
-                        if (repoUrl != null) {
+                        if (openRepo != null) {
                             OrchMenuItem(
                                 glyph = Symbols.OpenInNew,
                                 title = "Open repository",
                                 modifier = Modifier.widthIn(min = 220.dp),
                                 onClick = {
                                     menuOpen = false
-                                    openExternalUri(uriHandler, repoUrl, area = "workspace", action = "open_repo")
+                                    openRepo()
                                 }
                             )
                         }
@@ -155,7 +157,7 @@ fun WorkspaceScreen(
                 item(key = "header") {
                     WorkspaceHeader(
                         entry = entry,
-                        onOpenRepo = repoUrl?.let { url -> { openExternalUri(uriHandler, url, area = "workspace", action = "open_repo") } }
+                        onOpenRepo = openRepo
                     )
                 }
                 item(key = "actions") {
@@ -224,10 +226,8 @@ fun WorkspaceScreen(
     }
 
     if (confirmDelete) {
-        OrchConfirmSheet(
-            title = "Delete ${entry.label}?",
-            body = "Deletes the cloud sandbox, its runs and its workspace policies. This can't be undone.",
-            confirmLabel = "Delete workspace",
+        DeleteWorkspaceConfirmSheet(
+            label = entry.label,
             onConfirm = {
                 confirmDelete = false
                 onDelete()
@@ -237,10 +237,7 @@ fun WorkspaceScreen(
     }
 
     pendingRunDelete?.let { id ->
-        OrchConfirmSheet(
-            title = "Delete this run?",
-            body = "Removes the conversation and its attachments. The workspace and its files stay.",
-            confirmLabel = "Delete run",
+        DeleteRunConfirmSheet(
             onConfirm = {
                 pendingRunDelete = null
                 onDeleteRun(id)

@@ -17,6 +17,7 @@ import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.TaskStepStatus
 import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchMeta
 import com.orch.app.ui.components.OrchRow
@@ -145,4 +146,18 @@ fun LazyListScope.runSections(
             }
         }
     }
+}
+
+@Composable
+fun DeleteRunConfirmSheet(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    OrchConfirmSheet(
+        title = "Delete this run?",
+        body = "Removes the conversation and its attachments. The workspace and its files stay.",
+        confirmLabel = "Delete run",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
 }

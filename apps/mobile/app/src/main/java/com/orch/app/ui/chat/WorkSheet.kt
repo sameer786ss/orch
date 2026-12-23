@@ -99,24 +99,15 @@ fun WorkPanelContent(
 ) {
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = row.live)
-    val steps = stepCountLabel(row.items.size)
-    val title = when {
-        row.live -> liveWorkStatus(row.items)
-        row.stopped -> "Stopped"
-        else -> "Activity"
-    }
-    val subtitle = when {
-        row.live || row.stopped -> listOfNotNull(duration, steps).joinToString(" · ").ifEmpty { null }
-        else -> listOfNotNull(if (duration != null) "Worked for $duration" else "Worked", steps).joinToString(" · ")
-    }
+    val header = formatWorkHeader(row, duration)
     val openFile: (String) -> Unit = { path ->
         if (!docked) onDismiss()
         onOpenFile(path)
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         OrchSheetHeader(
-            title = title,
-            subtitle = subtitle,
+            title = header.sheetTitle,
+            subtitle = header.sheetSubtitle,
             onClose = onDismiss,
             leading = if (row.live) {
                 { OrchLoader(size = 22.dp, color = OrchTheme.colors.accent) }

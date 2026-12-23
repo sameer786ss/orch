@@ -29,14 +29,18 @@ class SessionsController(
     @Volatile
     private var refreshing = false
 
+    fun beginBootstrapSync() {
+        refreshJob?.cancel()
+        listGeneration += 1
+        mutatedDuringRefresh.clear()
+        deletedTombstones.clear()
+        refreshing = true
+    }
+
     fun applyInitialThreads(list: List<ThreadSummary>) {
         refreshJob?.cancel()
-        refreshing = false
         listGeneration += 1
-        val fresh = filterDeleting(list)
-        workspaceState.update { state ->
-            state.copy(sessions = fresh, sessionsFailed = false)
-        }
+        commitMerged(list)
     }
 
     fun upsertThread(thread: ThreadSummary) {
@@ -71,32 +75,10 @@ class SessionsController(
         refreshJob = scope.launch {
             val res = runCatchingSuspend { core.api.listThreads() }
             if (generation != listGeneration) return@launch
-            refreshing = false
             res.onSuccess { list ->
-                val merged = LinkedHashMap<String, ThreadSummary>(list.size)
-                for (item in list) {
-                    if (item.id !in deleting && item.id !in deletedTombstones) {
-                        merged[item.id] = item
-                    }
-                }
-                for ((id, updated) in mutatedDuringRefresh) {
-                    if (id !in deleting && id !in deletedTombstones) {
-                        val existing = merged[id]
-                        if (existing == null || sessionUpdatedMillis(updated.updatedAt) >= sessionUpdatedMillis(existing.updatedAt)) {
-                            merged[id] = updated
-                        }
-                    }
-                }
-                mutatedDuringRefresh.clear()
-                deletedTombstones.clear()
-                val fresh = merged.values.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
-                workspaceState.update { state ->
-                    state.copy(
-                        sessions = fresh,
-                        sessionsFailed = false,
-                    )
-                }
+                commitMerged(list)
             }.onFailure { err ->
+                refreshing = false
                 mutatedDuringRefresh.clear()
                 deletedTombstones.clear()
                 OrchSentry.captureError(err, area = "sessions", action = "refresh")
@@ -106,6 +88,33 @@ class SessionsController(
                     )
                 }
             }
+        }
+    }
+
+    private fun commitMerged(list: List<ThreadSummary>) {
+        refreshing = false
+        val merged = LinkedHashMap<String, ThreadSummary>(list.size)
+        for (item in list) {
+            if (item.id !in deleting && item.id !in deletedTombstones) {
+                merged[item.id] = item
+            }
+        }
+        for ((id, updated) in mutatedDuringRefresh) {
+            if (id !in deleting && id !in deletedTombstones) {
+                val existing = merged[id]
+                if (existing == null || sessionUpdatedMillis(updated.updatedAt) >= sessionUpdatedMillis(existing.updatedAt)) {
+                    merged[id] = updated
+                }
+            }
+        }
+        mutatedDuringRefresh.clear()
+        deletedTombstones.clear()
+        val fresh = merged.values.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
+        workspaceState.update { state ->
+            state.copy(
+                sessions = fresh,
+                sessionsFailed = false,
+            )
         }
     }
 
@@ -123,10 +132,6 @@ class SessionsController(
             state.copy(sessions = state.sessions.filterNot { it.id == id })
         }
     }
-
-    private fun filterDeleting(raw: List<ThreadSummary>): List<ThreadSummary> =
-        raw.filterNot { it.id in deleting }
-            .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
 
     fun shutdown() {
         refreshing = false
