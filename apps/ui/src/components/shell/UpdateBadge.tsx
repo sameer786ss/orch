@@ -1,4 +1,4 @@
-import { useUpdaterStore } from "../../lib/updater";
+import { updaterSummary, useUpdaterStore } from "../../lib/updater";
 import { Icon } from "../ui/Icon";
 import { LoadingSpinner } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
@@ -13,7 +13,7 @@ export function UpdateBadge() {
 
   if (status === "downloading" || status === "installing") {
     return (
-      <Tooltip content={`Downloading v${version}`} side="bottom">
+      <Tooltip content={updaterSummary(status, version, percent)} side="bottom">
         <span className="pill">
           <LoadingSpinner />
           {status === "installing" ? "Restarting…" : percent > 0 && percent < 100 ? `Updating ${percent}%` : "Updating…"}
@@ -24,7 +24,10 @@ export function UpdateBadge() {
   if (status === "manualUpdate" || status === "readyToRestart") {
     const manual = status === "manualUpdate";
     return (
-      <Tooltip content={manual ? `Orch v${version} is available. Opens Releases; quit to update.` : `v${version} is ready. Restart to apply.`} side="bottom">
+      <Tooltip
+        content={manual ? `Orch v${version} is available. Opens Releases; quit to update.` : `v${version} is ready. Restart to apply.`}
+        side="bottom"
+      >
         <button type="button" className="pill" data-tone="update" onClick={() => void apply()}>
           <Icon name={manual ? "download" : "refresh"} />
           {manual ? `Update to v${version}` : "Restart to update"}

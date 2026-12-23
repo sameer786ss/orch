@@ -1,20 +1,13 @@
-import { useState } from "react";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
-import { isRunActive, useChatStore } from "../../lib/store";
-import { errorMessage } from "../../lib/transport";
+import { isRunActive, selectIsHome, useChatStore } from "../../lib/store";
 import { useCurrentWorkspace } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
-import { ConfirmDialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Orbit, ShimmerText } from "../ui/Shimmer";
-import { MOD, usePalette } from "./CommandPalette";
-import { useShell } from "./shellStore";
+import { MOD, useDeleteThread, usePalette, useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
-
-const useHasConversation = () =>
-  useChatStore((s) => s.blocks.length > 0 || s.pendingInteractions.length > 0 || s.currentThreadId !== null);
 
 function Status() {
   const running = useChatStore((s) => isRunActive(s.activeRun));
@@ -26,18 +19,15 @@ function Status() {
 
 function Crumb() {
   const view = useShell((s) => s.view);
-  const hasConversation = useHasConversation();
+  const isHome = useChatStore(selectIsHome);
   const thread = useChatStore((s) => s.thread);
   const threadId = useChatStore((s) => s.currentThreadId);
   const running = useChatStore((s) => isRunActive(s.activeRun));
-  const deleteThread = useChatStore((s) => s.deleteThread);
+  const requestDelete = useDeleteThread((s) => s.request);
   const { label } = useCurrentWorkspace();
-  const [confirm, setConfirm] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   if (view === "integrations") return <span className="crumb-title">Integrations</span>;
-  if (!hasConversation) return <span className="crumb-title">New thread</span>;
+  if (isHome) return <span className="crumb-title">New thread</span>;
   const title = thread?.title || "New conversation";
 
   return (
@@ -55,37 +45,13 @@ function Crumb() {
           </button>
         </MenuTrigger>
         <MenuContent align="start">
-          <MenuItem data-danger="" onSelect={() => setConfirm(true)}>
+          <MenuItem data-danger="" onSelect={() => threadId && requestDelete(threadId)}>
             <Icon name="trash" />
             <span className="row-label">Delete thread…</span>
           </MenuItem>
         </MenuContent>
       </Menu>
       <Status />
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={(next) => {
-          setConfirm(next);
-          if (!next) setError(null);
-        }}
-        title="Delete thread?"
-        description="This permanently deletes this thread and its history. This can't be undone."
-        confirmLabel="Delete"
-        pending={pending}
-        error={error}
-        onConfirm={async () => {
-          if (!threadId) return;
-          setPending(true);
-          try {
-            await deleteThread(threadId);
-            setConfirm(false);
-          } catch (e) {
-            setError(errorMessage(e));
-          } finally {
-            setPending(false);
-          }
-        }}
-      />
     </>
   );
 }

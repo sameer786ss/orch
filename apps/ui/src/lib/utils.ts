@@ -1,10 +1,31 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import type { AuthUserDto } from "@orch/api-client";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
 
 export function cx(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
+}
+
+export function titleCase(value: string): string {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+export function isSafeExternalHref(href: string): boolean {
+  try {
+    const parsed = new URL(href);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:";
+  } catch {
+    return false;
+  }
+}
+
+export function hasOpenOverlay(): boolean {
+  return Boolean(
+    document.querySelector(
+      "dialog[open], [data-radix-menu-content], [data-radix-popper-content-wrapper], [popover]:popover-open",
+    ),
+  );
 }
 
 export function newId(): string {
@@ -200,21 +221,44 @@ export function formatDurationSeconds(
   return `${secs}s`;
 }
 
+let tickNow = Date.now();
+let tickTimer: number | null = null;
+const tickListeners = new Set<() => void>();
+
+function notifyTick() {
+  if (document.hidden) return;
+  tickNow = Date.now();
+  for (const cb of tickListeners) cb();
+}
+
+function subscribeTick(cb: () => void): () => void {
+  tickListeners.add(cb);
+  if (tickTimer === null) {
+    tickNow = Date.now();
+    tickTimer = window.setInterval(notifyTick, 1000);
+  }
+  return () => {
+    tickListeners.delete(cb);
+    if (tickListeners.size === 0 && tickTimer !== null) {
+      window.clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  };
+}
+
+export function useClockNow(active: boolean, bucketMs = 1000): number {
+  return useSyncExternalStore(
+    (cb) => (active ? subscribeTick(cb) : () => {}),
+    () => (active ? Math.floor(tickNow / bucketMs) * bucketMs : 0),
+  );
+}
+
 export function useLiveDurationMs(
   active: boolean,
+  startedAt: number,
   durationMs?: number | null,
 ): number | null {
-  const [elapsed, setElapsed] = useState<number | null>(durationMs ?? null);
-  useEffect(() => {
-    if (!active) {
-      setElapsed(durationMs ?? null);
-      return;
-    }
-    const base = Math.max(0, durationMs ?? 0);
-    const start = Date.now() - base;
-    setElapsed(base);
-    const id = window.setInterval(() => setElapsed(Date.now() - start), 500);
-    return () => window.clearInterval(id);
-  }, [active, durationMs]);
-  return active ? elapsed : (durationMs ?? null);
+  const now = useClockNow(active);
+  if (!active) return durationMs ?? null;
+  return Math.max(0, (now || Date.now()) - startedAt);
 }

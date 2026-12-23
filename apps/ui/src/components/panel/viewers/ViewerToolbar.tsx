@@ -1,15 +1,51 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { Toolbar as ToolbarPrimitive } from "radix-ui";
-import { IconButton } from "../../ui/Button";
+import { hasOpenOverlay } from "../../../lib/utils";
+import { Button, type ButtonProps } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
-import { useOverlayStore } from "../../ui/overlay";
 import { LoadingSpinner } from "../../ui/Shimmer";
 import { Tooltip } from "../../ui/Tooltip";
 import { Crumbs } from "../Crumbs";
 
+export const VIEW_PADDING = 48;
+
+export function computeFitScale(containerWidth: number, naturalWidth: number, padding = VIEW_PADDING): number {
+  if (containerWidth <= padding || naturalWidth <= 0) return 1;
+  return Math.max(0.1, (containerWidth - padding) / naturalWidth);
+}
+
+export function useContainerSize(ref: RefObject<HTMLElement | null>, active = true) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let timer: number | undefined;
+    const measure = () => {
+      const width = Math.floor(el.clientWidth);
+      const height = Math.floor(el.clientHeight);
+      if (width > 0 && height > 0) {
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 60);
+    });
+    observer.observe(el);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [ref, active]);
+
+  return size;
+}
+
 export function useZoom(min: number, max: number, step: number) {
   const [zoom, setZoom] = useState(1);
-  const clamp = useCallback((v: number) => Math.min(max, Math.max(min, Math.round(v * 100) / 100)), [min, max]);
+  const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v * 100) / 100));
   return {
     zoom,
     zoomIn: () => setZoom((z) => clamp(z + step)),
@@ -26,7 +62,7 @@ export function useArrowKeys(enabled: boolean, prev: () => void, next: () => voi
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (useOverlayStore.getState().count > 0) return;
+      if (hasOpenOverlay()) return;
       const target = e.target as HTMLElement | null;
       if (!target || target.closest("input, textarea, select, [contenteditable], [role='toolbar']")) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
@@ -42,24 +78,36 @@ export function useArrowKeys(enabled: boolean, prev: () => void, next: () => voi
   }, [enabled, prev, next]);
 }
 
+export function ToolbarAction({
+  label,
+  children,
+  ...props
+}: Omit<ButtonProps, "icon" | "size"> & { label: string }) {
+  return (
+    <Tooltip content={label} side="bottom">
+      <ToolbarPrimitive.Button asChild>
+        <Button icon size="xs" aria-label={label} {...props}>
+          {children}
+        </Button>
+      </ToolbarPrimitive.Button>
+    </Tooltip>
+  );
+}
+
 function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Zoom) {
   return (
     <div className="toolbar-group" role="group" aria-label="Zoom">
-      <ToolbarPrimitive.Button asChild>
-        <IconButton label="Zoom out" size="xs" disabled={!canZoomOut} onClick={zoomOut}>
-          <Icon name="minus" />
-        </IconButton>
-      </ToolbarPrimitive.Button>
+      <ToolbarAction label="Zoom out" disabled={!canZoomOut} onClick={zoomOut}>
+        <Icon name="minus" />
+      </ToolbarAction>
       <Tooltip content="Reset zoom" side="bottom">
         <ToolbarPrimitive.Button type="button" className="toolbar-value" onClick={reset}>
           {Math.round(zoom * 100)}%
         </ToolbarPrimitive.Button>
       </Tooltip>
-      <ToolbarPrimitive.Button asChild>
-        <IconButton label="Zoom in" size="xs" disabled={!canZoomIn} onClick={zoomIn}>
-          <Icon name="plus" />
-        </IconButton>
-      </ToolbarPrimitive.Button>
+      <ToolbarAction label="Zoom in" disabled={!canZoomIn} onClick={zoomIn}>
+        <Icon name="plus" />
+      </ToolbarAction>
     </div>
   );
 }
@@ -75,18 +123,16 @@ interface Pages {
 function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
-    const n = parseInt(draft ?? "", 10);
-    if (!isNaN(n) && n >= 1 && n <= total) onGoto(n);
+    const n = Number.parseInt(draft ?? "", 10);
+    if (!Number.isNaN(n) && n >= 1 && n <= total) onGoto(n);
     setDraft(null);
   };
 
   return (
     <div className="toolbar-group" role="group" aria-label="Pages">
-      <ToolbarPrimitive.Button asChild>
-        <IconButton label="Previous" size="xs" disabled={page <= 1} onClick={onPrev}>
-          <Icon name="chev-l" />
-        </IconButton>
-      </ToolbarPrimitive.Button>
+      <ToolbarAction label="Previous" disabled={page <= 1} onClick={onPrev}>
+        <Icon name="chev-l" />
+      </ToolbarAction>
       {draft === null ? (
         <Tooltip content="Go to page" side="bottom">
           <ToolbarPrimitive.Button
@@ -100,9 +146,9 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
       ) : (
         <input
           className="toolbar-value"
-          type="number"
-          min={1}
-          max={total}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
           value={draft}
           autoFocus
           aria-label="Go to page"
@@ -114,11 +160,9 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
           }}
         />
       )}
-      <ToolbarPrimitive.Button asChild>
-        <IconButton label="Next" size="xs" disabled={page >= total} onClick={onNext}>
-          <Icon name="chev-r" />
-        </IconButton>
-      </ToolbarPrimitive.Button>
+      <ToolbarAction label="Next" disabled={page >= total} onClick={onNext}>
+        <Icon name="chev-r" />
+      </ToolbarAction>
     </div>
   );
 }

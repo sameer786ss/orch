@@ -213,6 +213,14 @@ export async function pickAndOpenLocalWorkspace(): Promise<WorkspaceRefDto | nul
   return data;
 }
 
+export async function openLocalFolder(onError: (message: string) => void): Promise<void> {
+  try {
+    await pickAndOpenLocalWorkspace();
+  } catch (e) {
+    onError(errorMessage(e));
+  }
+}
+
 export async function createCloudWorkspace(input: {
   label: string;
   repoUrl?: string;

@@ -1,15 +1,10 @@
-import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { basenameOfPath } from "@orch/protocol";
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
-import { Popover as PopoverPrimitive } from "radix-ui";
 import type { DirEntryDto } from "@orch/api-client";
-import { MOTION_FAST } from "../../lib/motion";
 import { getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 
 interface SuggestionsProps {
-  anchorRef: RefObject<HTMLDivElement | null>;
   open: boolean;
   query: string;
   fileHits: DirEntryDto[];
@@ -20,7 +15,6 @@ interface SuggestionsProps {
 }
 
 export function Suggestions({
-  anchorRef,
   open,
   query,
   fileHits,
@@ -29,12 +23,40 @@ export function Suggestions({
   onSelectFile,
   onHighlight,
 }: SuggestionsProps) {
+  const [rendered, setRendered] = useState(open);
+  if (open && !rendered) setRendered(true);
+
+  const popRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = popRef.current;
+    if (!el || !el.isConnected) return;
+    if (open) {
+      if (!el.matches(":popover-open")) el.showPopover();
+    } else if (el.matches(":popover-open")) {
+      el.hidePopover();
+    }
+  }, [open, rendered]);
+
+  useEffect(() => {
+    const el = popRef.current;
+    if (open || !rendered || !el) return;
+    let cancelled = false;
+    void Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {
+      if (!cancelled) setRendered(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
     listRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open]);
+
+  if (!rendered) return null;
 
   const empty = loadingFiles
     ? "Searching workspace…"
@@ -44,72 +66,48 @@ export function Suggestions({
         : "No workspace files found"
       : null;
 
-  const item = (index: number, onSelect: () => void) => ({
-    role: "option" as const,
-    "aria-selected": index === activeIndex,
-    "data-highlighted": index === activeIndex || undefined,
-    className: "row",
-    onMouseEnter: () => onHighlight(index),
-    onMouseDown: (e: MouseEvent) => {
-      e.preventDefault();
-      onSelect();
-    },
-  });
-
   return (
-    <PopoverPrimitive.Root open={open}>
-      <PopoverPrimitive.Anchor virtualRef={anchorRef as RefObject<{ getBoundingClientRect: () => DOMRect }>} />
-      <AnimatePresence>
-        {open && (
-          <PopoverPrimitive.Portal key="suggest-portal" forceMount>
-            <PopoverPrimitive.Content
-              forceMount
-              className="suggest-anchor"
-              side="top"
-              align="start"
-              sideOffset={8}
-              collisionPadding={10}
-              onOpenAutoFocus={(e) => e.preventDefault()}
-              onCloseAutoFocus={(e) => e.preventDefault()}
-            >
-              <m.div
-                ref={listRef}
-                className="suggest"
-                role="listbox"
-                aria-label="Workspace file suggestions"
-                initial={{ opacity: 0, y: 6, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.985 }}
-                transition={MOTION_FAST}
+    <div
+      ref={popRef}
+      popover="manual"
+      className="suggest suggest-popover"
+      role="listbox"
+      aria-label="Workspace file suggestions"
+    >
+      <div className="suggest-head">
+        <span>Mention file</span>
+        <span className="suggest-count">
+          {loadingFiles ? "Searching…" : `${fileHits.length} ${fileHits.length === 1 ? "file" : "files"}`}
+        </span>
+      </div>
+      <div ref={listRef} className="suggest-list">
+        {empty ? (
+          <div className="empty">{empty}</div>
+        ) : (
+          fileHits.map((file, index) => {
+            const name = basenameOfPath(file.path) || file.name;
+            const dir = getDirname(file.path);
+            return (
+              <div
+                key={file.path}
+                role="option"
+                aria-selected={index === activeIndex}
+                data-highlighted={index === activeIndex || undefined}
+                className="row"
+                onMouseEnter={() => onHighlight(index)}
+                onMouseDown={(e: MouseEvent) => {
+                  e.preventDefault();
+                  onSelectFile(file.path);
+                }}
               >
-                <div className="suggest-head">
-                  <span>Mention file</span>
-                  <span className="suggest-count">
-                    {loadingFiles ? "Searching…" : `${fileHits.length} ${fileHits.length === 1 ? "file" : "files"}`}
-                  </span>
-                </div>
-                <div className="suggest-list">
-                  {empty ? (
-                    <div className="empty">{empty}</div>
-                  ) : (
-                    fileHits.map((file, index) => {
-                      const name = basenameOfPath(file.path) || file.name;
-                      const dir = getDirname(file.path);
-                      return (
-                        <div key={file.path} {...item(index, () => onSelectFile(file.path))}>
-                          <FileIcon name={name} />
-                          <span className="row-label">{name}</span>
-                          {dir !== "." && <span className="row-meta">{dir}</span>}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </m.div>
-            </PopoverPrimitive.Content>
-          </PopoverPrimitive.Portal>
+                <FileIcon name={name} />
+                <span className="row-label">{name}</span>
+                {dir !== "." && <span className="row-meta">{dir}</span>}
+              </div>
+            );
+          })
         )}
-      </AnimatePresence>
-    </PopoverPrimitive.Root>
+      </div>
+    </div>
   );
 }

@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { basenameOfPath } from "@orch/protocol";
 import { Command } from "cmdk";
-import { create } from "zustand";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { useAuthStore } from "../../lib/auth";
-import { runtime } from "../../lib/runtime";
 import { threadTone, useChatStore } from "../../lib/store";
 import { getDirname } from "../../lib/utils";
 import { useThreadsQuery } from "../../lib/workspaces";
@@ -13,38 +11,28 @@ import { useFileSearch } from "../panel/hooks/useFileSearch";
 import { ROOT, useFileTree } from "../panel/hooks/useFileTree";
 import { Dialog } from "../ui/Dialog";
 import { Icon, type IconName } from "../ui/Icon";
-import { useOverlayStore } from "../ui/overlay";
 import { LoadingSpinner, Orbit } from "../ui/Shimmer";
-import { useSettings } from "./SettingsDialog";
-import { showChat, useShell } from "./shellStore";
+import { MOD, showChat, usePalette, useSettings, useShell } from "./shellStore";
 
-export const MOD = runtime.isMac ? "⌘" : "Ctrl+";
-
-type Mode = "all" | "files";
-
-export const usePalette = create<{ open: boolean; mode: Mode; show: (mode: Mode) => void; setOpen: (open: boolean) => void }>((set) => ({
-  open: false,
-  mode: "all",
-  show: (mode) => set({ open: true, mode }),
-  setOpen: (open) => set({ open }),
-}));
-
-function usePaletteShortcuts() {
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      if ((key !== "k" && key !== "p") || e.altKey || e.shiftKey || !(runtime.isMac ? e.metaKey : e.ctrlKey)) return;
-      const { open, mode, show, setOpen } = usePalette.getState();
-      if (!open && useOverlayStore.getState().count > 0) return;
-      e.preventDefault();
-      const next: Mode = key === "p" ? "files" : "all";
-      if (open && mode === next) setOpen(false);
-      else show(next);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+interface Action {
+  id: string;
+  icon: IconName;
+  label: string;
+  hint?: string;
+  keep?: boolean;
+  run: () => void;
 }
+
+const STATIC_ACTIONS: readonly Action[] = [
+  { id: "new", icon: "plus", label: "New thread", run: () => { useChatStore.getState().newChat(); showChat(); } },
+  { id: "files", icon: "files", label: "Browse workspace files", hint: `${MOD}P`, keep: true, run: () => usePalette.getState().show("files") },
+  { id: "integrations", icon: "blocks", label: "Go to Integrations", run: () => useShell.getState().setView("integrations") },
+  { id: "terminal", icon: "terminal", label: "New terminal", run: () => { useArtifactsStore.getState().openTerminal(); showChat(); } },
+  { id: "bench", icon: "panel", label: "Toggle workbench", run: () => { const a = useArtifactsStore.getState(); a.setPanelOpen(!a.panelOpen); } },
+  { id: "sidebar", icon: "sidebar", label: "Toggle sidebar", run: () => useShell.getState().toggleSidebar() },
+  { id: "settings", icon: "sliders", label: "Settings", run: () => useSettings.getState().show("account") },
+  { id: "signout", icon: "signout", label: "Sign out", run: () => void useAuthStore.getState().signOut() },
+];
 
 function Search({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
@@ -67,15 +55,6 @@ function Foot({ count }: { count?: number }) {
   );
 }
 
-interface Action {
-  id: string;
-  icon: IconName;
-  label: string;
-  hint?: string;
-  keep?: boolean;
-  run: () => void;
-}
-
 function AllBody({ onDone }: { onDone: () => void }) {
   const [query, setQuery] = useState("");
   const { data: threads = [] } = useThreadsQuery();
@@ -83,18 +62,27 @@ function AllBody({ onDone }: { onDone: () => void }) {
   const theme = useShell((s) => s.theme);
   const q = query.trim().toLowerCase();
 
-  const actions: Action[] = [
-    { id: "new", icon: "plus", label: "New thread", run: () => { useChatStore.getState().newChat(); showChat(); } },
-    { id: "files", icon: "files", label: "Browse workspace files", hint: `${MOD}P`, keep: true, run: () => usePalette.getState().show("files") },
-    { id: "integrations", icon: "blocks", label: "Go to Integrations", run: () => useShell.getState().setView("integrations") },
-    { id: "terminal", icon: "terminal", label: "New terminal", run: () => { useArtifactsStore.getState().openTerminal(); showChat(); } },
-    { id: "bench", icon: "panel", label: "Toggle workbench", run: () => { const a = useArtifactsStore.getState(); a.setPanelOpen(!a.panelOpen); } },
-    { id: "sidebar", icon: "sidebar", label: "Toggle sidebar", run: () => useShell.getState().toggleSidebar() },
-    { id: "theme", icon: "sun", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", run: () => useShell.getState().setTheme(theme === "dark" ? "light" : "dark") },
-    { id: "settings", icon: "sliders", label: "Settings", run: () => useSettings.getState().show("account") },
-    { id: "signout", icon: "signout", label: "Sign out", run: () => void useAuthStore.getState().signOut() },
-  ];
-  const matchedThreads = threads.filter((t) => !q || `${t.title} ${t.workspaceLabel}`.toLowerCase().includes(q)).slice(0, q ? 12 : 6);
+  const isCurrentlyDark =
+    theme === "dark" ||
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const actions = useMemo<Action[]>(
+    () => [
+      ...STATIC_ACTIONS.slice(0, 6),
+      {
+        id: "theme",
+        icon: "sun",
+        label: isCurrentlyDark ? "Switch to light theme" : "Switch to dark theme",
+        run: () => useShell.getState().setTheme(isCurrentlyDark ? "light" : "dark"),
+      },
+      ...STATIC_ACTIONS.slice(6),
+    ],
+    [isCurrentlyDark],
+  );
+
+  const matchedThreads = threads
+    .filter((t) => !q || `${t.title} ${t.workspaceLabel}`.toLowerCase().includes(q))
+    .slice(0, q ? 12 : 6);
   const matchedActions = actions.filter((a) => !q || a.label.toLowerCase().includes(q));
   const files = q ? search.hits.slice(0, 8) : [];
   const run = (a: Pick<Action, "run" | "keep">) => {
@@ -171,24 +159,40 @@ function FilesBody({ onDone }: { onDone: () => void }) {
 
   const items = useMemo<FileItem[]>(() => {
     if (search.active) {
-      return search.hits.map((hit) => ({ path: hit.path, name: basenameOfPath(hit.path) || hit.name, isDir: false, depth: 0, parent: ROOT, dir: getDirname(hit.path) }));
+      return search.hits.map((hit) => ({
+        path: hit.path,
+        name: basenameOfPath(hit.path) || hit.name,
+        isDir: false,
+        depth: 0,
+        parent: ROOT,
+        dir: getDirname(hit.path),
+      }));
     }
-    return tree.rows.map(({ entry, depth, parent }) => ({ path: entry.path, name: entry.name, isDir: entry.isDir, depth, parent }));
+    return tree.rows.map(({ entry, depth, parent }) => ({
+      path: entry.path,
+      name: entry.name,
+      isDir: entry.isDir,
+      depth,
+      parent,
+    }));
   }, [search.active, search.hits, tree.rows]);
 
   const busy = search.active ? search.searching && items.length === 0 : tree.loading;
-  const message = busy ? null : search.active ? (search.error ?? (items.length ? null : "No matching files")) : (tree.error ?? (items.length ? null : "This workspace is empty"));
+  const message = busy
+    ? null
+    : search.active
+      ? (search.error ?? (items.length ? null : "No matching files"))
+      : (tree.error ?? (items.length ? null : "This workspace is empty"));
 
-  useEffect(() => {
-    if (items.length === 0) {
-      if (value !== "") setValue("");
-      return;
-    }
-    const lower = value.toLowerCase();
-    if (!items.some((item) => item.path.toLowerCase() === lower)) {
-      setValue(!search.active && activePath && items.some((item) => item.path === activePath) ? activePath : items[0]!.path);
-    }
-  }, [items, value, search.active, activePath]);
+  const lower = value.toLowerCase();
+  const effectiveValue =
+    items.length === 0
+      ? ""
+      : items.some((item) => item.path.toLowerCase() === lower)
+        ? value
+        : !search.active && activePath && items.some((item) => item.path === activePath)
+          ? activePath
+          : items[0]!.path;
 
   const activate = (item: FileItem) => {
     if (item.isDir) {
@@ -203,8 +207,8 @@ function FilesBody({ onDone }: { onDone: () => void }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (search.active) return;
-    const lower = value.toLowerCase();
-    const index = items.findIndex((item) => item.path.toLowerCase() === lower);
+    const curLower = effectiveValue.toLowerCase();
+    const index = items.findIndex((item) => item.path.toLowerCase() === curLower);
     const item = items[index];
     if (!item) return;
     const isOpen = item.isDir && tree.expanded.has(item.path);
@@ -218,7 +222,16 @@ function FilesBody({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <Command className="palette-cmd" label="Files" shouldFilter={false} vimBindings={false} loop value={value} onValueChange={setValue} onKeyDown={onKeyDown}>
+    <Command
+      className="palette-cmd"
+      label="Files"
+      shouldFilter={false}
+      vimBindings={false}
+      loop
+      value={effectiveValue}
+      onValueChange={setValue}
+      onKeyDown={onKeyDown}
+    >
       <Search value={query} onChange={setQuery} placeholder="Search files by name or path…" />
       <Command.List className="palette-list tree">
         {busy && (
@@ -238,7 +251,13 @@ function FilesBody({ onDone }: { onDone: () => void }) {
               style={{ "--depth": item.depth } as CSSProperties}
               onSelect={() => activate(item)}
             >
-              {!search.active && (item.isDir ? <Icon name="chev-r" className="tree-chevron" data-open={isOpen || undefined} /> : <span className="tree-spacer" />)}
+              {!search.active && (
+                item.isDir ? (
+                  <Icon name="chev-r" className="tree-chevron" data-open={isOpen || undefined} />
+                ) : (
+                  <span className="tree-spacer" />
+                )
+              )}
               <FileIcon name={item.name} folder={item.isDir} />
               <span className="row-label">{item.name}</span>
               {item.dir && item.dir !== "." && <span className="row-meta">{item.dir}</span>}
@@ -246,7 +265,11 @@ function FilesBody({ onDone }: { onDone: () => void }) {
           );
         })}
       </Command.List>
-      {!search.active && tree.truncated ? <div className="palette-foot">Some folders are too large to list in full.</div> : <Foot count={items.length} />}
+      {!search.active && tree.truncated ? (
+        <div className="palette-foot">Some folders are too large to list in full.</div>
+      ) : (
+        <Foot count={items.length} />
+      )}
     </Command>
   );
 }
@@ -255,10 +278,9 @@ export function CommandPalette() {
   const open = usePalette((s) => s.open);
   const mode = usePalette((s) => s.mode);
   const setOpen = usePalette((s) => s.setOpen);
-  usePaletteShortcuts();
   const done = () => setOpen(false);
   return (
-    <Dialog open={open} onOpenChange={setOpen} title={mode === "files" ? "Workspace files" : "Command palette"} bare className="palette" onOpenAutoFocus={(e) => e.preventDefault()}>
+    <Dialog open={open} onOpenChange={setOpen} title={mode === "files" ? "Workspace files" : "Command palette"} bare className="palette">
       {mode === "files" ? <FilesBody key="files" onDone={done} /> : <AllBody key="all" onDone={done} />}
     </Dialog>
   );

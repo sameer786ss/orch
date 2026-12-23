@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
-import { useOverlayStore } from "./overlay";
+import { hasOpenOverlay } from "../../lib/utils";
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -15,19 +15,15 @@ interface TooltipProps {
 
 export function Tooltip({ content, children, side = "top", align = "center" }: TooltipProps) {
   const [open, setOpen] = useState(false);
-  const overlayOpen = useOverlayStore((s) => s.count > 0);
-
-  useEffect(() => {
-    if (overlayOpen || !content) setOpen(false);
-  }, [overlayOpen, content]);
 
   if (!content) return children;
 
   return (
-    <TooltipPrimitive.Root open={open && !overlayOpen} onOpenChange={setOpen}>
-      <TooltipPrimitive.Trigger asChild>
-        {children}
-      </TooltipPrimitive.Trigger>
+    <TooltipPrimitive.Root
+      open={open}
+      onOpenChange={(next) => setOpen(next && !hasOpenOverlay())}
+    >
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content className="tooltip" side={side} align={align} sideOffset={6} collisionPadding={8}>
           {content}

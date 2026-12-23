@@ -1,31 +1,19 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ThreadSummaryDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsQuery } from "../../lib/connectors";
 import { threadTone, useChatStore, type ThreadTone } from "../../lib/store";
-import { errorMessage } from "../../lib/transport";
-import { formatRelativeTime, formatUsd } from "../../lib/utils";
+import { formatRelativeTime, formatUsd, useClockNow } from "../../lib/utils";
 import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
-import { ConfirmDialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Meter, meterLevel } from "../ui/Meter";
 import { Orbit, ShimmerText } from "../ui/Shimmer";
-import { useSettings } from "./SettingsDialog";
-import { showChat, useShell } from "./shellStore";
+import { showChat, useDeleteThread, useSettings, useShell } from "./shellStore";
 
-function useMinuteTick(active: boolean) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const id = window.setInterval(() => !document.hidden && setTick((t) => t + 1), 30_000);
-    return () => window.clearInterval(id);
-  }, [active]);
-}
-
-const ThreadRow = memo(function ThreadRow({
+function ThreadRow({
   thread,
   active,
   tone,
@@ -34,7 +22,7 @@ const ThreadRow = memo(function ThreadRow({
   thread: ThreadSummaryDto;
   active: boolean;
   tone: ThreadTone;
-  onDelete: (thread: ThreadSummaryDto) => void;
+  onDelete: (threadId: string) => void;
 }) {
   const selectThread = useChatStore((s) => s.selectThread);
   const title = thread.title || "New conversation";
@@ -53,7 +41,11 @@ const ThreadRow = memo(function ThreadRow({
         {tone && <span className="glyph" data-tone={tone}>{tone === "run" && <Orbit />}</span>}
         <span className="trow-text">
           <span className="trow-title truncate">{tone === "run" ? <ShimmerText>{title}</ShimmerText> : title}</span>
-          {tone && <span className="trow-sub truncate">{thread.workspaceLabel} · {tone === "run" ? "Running" : "Needs your input"}</span>}
+          {tone && (
+            <span className="trow-sub truncate">
+              {thread.workspaceLabel} · {tone === "run" ? "Running" : "Needs your input"}
+            </span>
+          )}
         </span>
       </button>
       <span className="trow-meta">{formatRelativeTime(thread.updatedAt)}</span>
@@ -64,7 +56,7 @@ const ThreadRow = memo(function ThreadRow({
           </button>
         </MenuTrigger>
         <MenuContent align="start" side="right">
-          <MenuItem data-danger="" onSelect={() => onDelete(thread)}>
+          <MenuItem data-danger="" onSelect={() => onDelete(thread.id)}>
             <Icon name="trash" />
             <span className="row-label">Delete thread…</span>
           </MenuItem>
@@ -72,7 +64,7 @@ const ThreadRow = memo(function ThreadRow({
       </Menu>
     </div>
   );
-});
+}
 
 interface GroupProps {
   id: string;
@@ -82,7 +74,7 @@ interface GroupProps {
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   activeId: string | null;
-  onDelete: (thread: ThreadSummaryDto) => void;
+  onDelete: (threadId: string) => void;
 }
 
 function Group({ id, title, tone = null, items, collapsed, onToggle, activeId, onDelete }: GroupProps) {
@@ -109,15 +101,12 @@ function Group({ id, title, tone = null, items, collapsed, onToggle, activeId, o
 function ThreadList() {
   const { data: threads = [] } = useThreadsQuery();
   const currentThreadId = useChatStore((s) => s.currentThreadId);
-  const deleteThread = useChatStore((s) => s.deleteThread);
   const view = useShell((s) => s.view);
   const sidebarOpen = useShell((s) => s.sidebarOpen);
+  const requestDelete = useDeleteThread((s) => s.request);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [pendingDelete, setPendingDelete] = useState<ThreadSummaryDto | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
-  useMinuteTick(sidebarOpen);
+  useClockNow(sidebarOpen, 30_000);
 
   const groups = useMemo(() => {
     const needs: ThreadSummaryDto[] = [];
@@ -127,7 +116,14 @@ function ThreadList() {
       const tone = threadTone(t);
       if (tone === "needs") needs.push(t);
       else if (tone === "run") running.push(t);
-      else byWorkspace.set(t.workspaceLabel, [...(byWorkspace.get(t.workspaceLabel) ?? []), t]);
+      else {
+        let arr = byWorkspace.get(t.workspaceLabel);
+        if (!arr) {
+          arr = [];
+          byWorkspace.set(t.workspaceLabel, arr);
+        }
+        arr.push(t);
+      }
     }
     return { needs, running, byWorkspace: [...byWorkspace] };
   }, [threads]);
@@ -138,54 +134,18 @@ function ThreadList() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const shared = {
-    collapsed,
-    onToggle: toggle,
-    activeId: view === "chat" ? currentThreadId : null,
-    onDelete: (t: ThreadSummaryDto) => {
-      setDeleteErr(null);
-      setPendingDelete(t);
-    },
-  };
+
+  const activeId = view === "chat" ? currentThreadId : null;
 
   return (
-    <>
-      <div className="side-scroll">
-        {threads.length === 0 && <p className="side-empty">No threads yet. Start one above.</p>}
-        <Group id="needs" title="Needs you" tone="needs" items={groups.needs} {...shared} />
-        <Group id="run" title="Running" tone="run" items={groups.running} {...shared} />
-        {groups.byWorkspace.map(([label, items]) => (
-          <Group key={label} id={`ws:${label}`} title={label} items={items} {...shared} />
-        ))}
-      </div>
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onOpenChange={(next) => {
-          if (!next && !deleting) {
-            setPendingDelete(null);
-            setDeleteErr(null);
-          }
-        }}
-        title="Delete thread?"
-        description="This permanently deletes this thread and its history. This can't be undone."
-        confirmLabel="Delete"
-        pending={deleting}
-        error={deleteErr}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          setDeleting(true);
-          setDeleteErr(null);
-          try {
-            await deleteThread(pendingDelete.id);
-            setPendingDelete(null);
-          } catch (error) {
-            setDeleteErr(errorMessage(error));
-          } finally {
-            setDeleting(false);
-          }
-        }}
-      />
-    </>
+    <div className="side-scroll">
+      {threads.length === 0 && <p className="side-empty">No threads yet. Start one above.</p>}
+      <Group id="needs" title="Needs you" tone="needs" items={groups.needs} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
+      <Group id="run" title="Running" tone="run" items={groups.running} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
+      {groups.byWorkspace.map(([label, items]) => (
+        <Group key={label} id={`ws:${label}`} title={label} items={items} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
+      ))}
+    </div>
   );
 }
 
@@ -232,7 +192,7 @@ export function Sidebar() {
   const connected = connectors.filter((c) => c.connected).length;
 
   return (
-    <aside className="side" data-open={sidebarOpen || undefined} aria-hidden={!sidebarOpen || undefined} inert={!sidebarOpen}>
+    <aside className="side" data-open={sidebarOpen || undefined} inert={!sidebarOpen}>
       <div className="side-body">
         <Button
           block

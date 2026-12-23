@@ -3,7 +3,8 @@ import { renderAsync } from "docx-preview";
 import { readBinaryFile } from "../../../lib/files";
 import { runtime } from "../../../lib/runtime";
 import { errorMessage } from "../../../lib/transport";
-import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
+import { isSafeExternalHref } from "../../../lib/utils";
+import { ViewerState, ViewerToolbar, computeFitScale, useContainerSize, useZoom } from "./ViewerToolbar";
 
 const SHADOW_BASE_CSS = `
 :host {
@@ -16,12 +17,10 @@ const SHADOW_BASE_CSS = `
   text-align: left;
   cursor: auto;
   user-select: text;
-  -webkit-user-select: text;
 }
 *, *::before, *::after {
   box-sizing: border-box;
   user-select: text;
-  -webkit-user-select: text;
 }
 .docx-pages {
   display: flex;
@@ -54,9 +53,10 @@ export function DocxViewer({ path }: { path: string }) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [viewportWidth, setViewportWidth] = useState(0);
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const zoom = useZoom(0.4, 2.5, 0.1);
+  const ready = !loading && !error;
+  const { width: viewportWidth } = useContainerSize(viewRef, ready);
 
   const measureContent = useCallback(() => {
     const content = contentRef.current;
@@ -66,27 +66,6 @@ export function DocxViewer({ path }: { path: string }) {
     if (width > 0 && height > 0) {
       setNatural((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
     }
-  }, []);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    let raf = 0;
-    const commit = (rawWidth: number) => {
-      const width = Math.floor(rawWidth);
-      if (width > 0) setViewportWidth((prev) => (prev === width ? prev : width));
-    };
-    commit(view.clientWidth);
-    const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width ?? view.clientWidth;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => commit(width));
-    });
-    observer.observe(view);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
   }, []);
 
   useEffect(() => {
@@ -114,13 +93,8 @@ export function DocxViewer({ path }: { path: string }) {
           if (!anchor) return;
           const href = anchor.getAttribute("href")?.trim() ?? "";
           e.preventDefault();
-          if (!href || href.startsWith("#")) return;
-          try {
-            const parsed = new URL(href);
-            if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
-              void runtime.openExternal(href);
-            }
-          } catch {
+          if (href && isSafeExternalHref(href)) {
+            void runtime.openExternal(href);
           }
         });
         contentRef.current = contentHost;
@@ -145,7 +119,7 @@ export function DocxViewer({ path }: { path: string }) {
           if (cancelled) return;
           setError(errorMessage(e));
           setLoading(false);
-        }
+        },
       );
 
     return () => {
@@ -155,20 +129,13 @@ export function DocxViewer({ path }: { path: string }) {
     };
   }, [path, measureContent]);
 
-  const ready = !loading && !error;
-
   useEffect(() => {
     if (!ready) return;
-    const frame = requestAnimationFrame(() => {
-      const view = viewRef.current;
-      if (view && view.clientWidth > 0) setViewportWidth(Math.floor(view.clientWidth));
-      measureContent();
-    });
+    const frame = requestAnimationFrame(measureContent);
     return () => cancelAnimationFrame(frame);
   }, [ready, measureContent]);
 
-  const maxFitScale =
-    viewportWidth > 48 && natural.width > 0 ? Math.max(0.1, (viewportWidth - 48) / natural.width) : 1;
+  const maxFitScale = computeFitScale(viewportWidth, natural.width);
   const fitScale = Math.min(1, maxFitScale);
   const scale = Math.min(maxFitScale, fitScale * zoom.zoom);
   const sized = natural.width > 0 && natural.height > 0;

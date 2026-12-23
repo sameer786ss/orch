@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useConnectorsQuery } from "../../lib/connectors";
 import { cx } from "../../lib/utils";
 
@@ -7,17 +7,13 @@ function ConnectorImg({
   fallback,
   className,
 }: {
-  src: string | null;
+  src: string;
   fallback: ReactNode;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (!src || failed) return <>{fallback}</>;
+  if (failed) return <>{fallback}</>;
 
   return (
     <img
@@ -32,20 +28,6 @@ function ConnectorImg({
   );
 }
 
-function StoreConnectorIcon({
-  id,
-  fallback,
-  className,
-}: {
-  id: string;
-  fallback: ReactNode;
-  className?: string;
-}) {
-  const { data: connectors = [] } = useConnectorsQuery();
-  const src = connectors.find((c) => c.slug === id)?.logo ?? null;
-  return <ConnectorImg src={src} fallback={fallback} className={className} />;
-}
-
 export function ConnectorIcon({
   id,
   logo,
@@ -57,8 +39,8 @@ export function ConnectorIcon({
   fallback?: ReactNode;
   className?: string;
 }) {
-  if (logo !== undefined) {
-    return <ConnectorImg src={logo} fallback={fallback} className={className} />;
-  }
-  return <StoreConnectorIcon id={id} fallback={fallback} className={className} />;
+  const { data: connectors = [] } = useConnectorsQuery({ enabled: logo === undefined });
+  const src = logo !== undefined ? logo : (connectors.find((c) => c.slug === id)?.logo ?? null);
+  if (!src) return <>{fallback}</>;
+  return <ConnectorImg key={src} src={src} fallback={fallback} className={className} />;
 }

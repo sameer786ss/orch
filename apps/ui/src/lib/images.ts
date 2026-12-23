@@ -34,9 +34,10 @@ export function clearMediaUrlCache(): void {
   mediaUrlCache.clear();
 }
 
-export function useWorkspaceImageUrl(
+export function useWorkspaceMediaUrl(
   filePath: string | null | undefined,
   version = 0,
+  mime?: string,
 ): string | null {
   const { workspacePath } = useCurrentWorkspace();
   const [src, setSrc] = useState<string | null>(null);
@@ -47,7 +48,7 @@ export function useWorkspaceImageUrl(
       return;
     }
     let cancelled = false;
-    const prefix = `file:${workspacePath}:${filePath}:v`;
+    const prefix = `file:${workspacePath}:${filePath}:${mime ?? ""}:v`;
     const cacheKey = `${prefix}${version}`;
     const cached = mediaUrlCache.get(cacheKey);
     if (cached) {
@@ -60,7 +61,7 @@ export function useWorkspaceImageUrl(
     void readBinaryFile(filePath)
       .then((buf) => {
         if (cancelled) return;
-        const url = URL.createObjectURL(new Blob([buf]));
+        const url = URL.createObjectURL(mime ? new Blob([buf], { type: mime }) : new Blob([buf]));
         putCachedUrl(prefix, cacheKey, url);
         setSrc(url);
       })
@@ -71,7 +72,9 @@ export function useWorkspaceImageUrl(
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath, version]);
+  }, [filePath, workspacePath, version, mime]);
 
   return src;
 }
+
+export const useWorkspaceImageUrl = useWorkspaceMediaUrl;

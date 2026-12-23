@@ -2,10 +2,10 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { basenameOfPath } from "@orch/protocol";
 import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type ReactNodeViewProps } from "@tiptap/react";
 import Mention from "@tiptap/extension-mention";
+import { useArtifactsStore } from "../../lib/artifacts";
+import { FileIcon } from "../common/FileIcon";
 
 type ProseNode = Editor["state"]["doc"];
-import { FileIcon } from "../common/FileIcon";
-import { useArtifactsStore } from "../../lib/artifacts";
 
 function MentionView({ node }: ReactNodeViewProps) {
   const path = (node.attrs.id as string) || "";

@@ -1,27 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
-import { create } from "zustand";
+import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
-import { createCloudWorkspace, isDefaultWorkspace, pickAndOpenLocalWorkspace, selectWorkspace, useCurrentWorkspace } from "../../lib/workspaces";
+import { createCloudWorkspace, isDefaultWorkspace, openLocalFolder, selectWorkspace, useCurrentWorkspace } from "../../lib/workspaces";
+import { useCloudDialog } from "../shell/shellStore";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
-
-export const useCloudDialog = create<{ open: boolean; setOpen: (open: boolean) => void }>((set) => ({
-  open: false,
-  setOpen: (open) => set({ open }),
-}));
-
-export async function openLocalFolder(onError: (message: string) => void) {
-  try {
-    await pickAndOpenLocalWorkspace();
-  } catch (e) {
-    onError(errorMessage(e));
-  }
-}
 
 export function CloudWorkspaceDialog() {
   const open = useCloudDialog((s) => s.open);
@@ -98,7 +86,8 @@ export function WorkspacePicker() {
   const openCloud = useCloudDialog((s) => s.setOpen);
   const [err, setErr] = useState<string | null>(null);
   const others = workspaces.filter((w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri));
-  const icon = __ORCH_IS_WEB__ ? "cloud" : "folder";
+  const web = runtime.kind === "web";
+  const icon = web ? "cloud" : "folder";
 
   return (
     <>
@@ -111,7 +100,7 @@ export function WorkspacePicker() {
           </Button>
         </MenuTrigger>
         <MenuContent align="start" side="bottom">
-          <div className="menu-label">{__ORCH_IS_WEB__ ? "Cloud workspaces" : "Workspaces"}</div>
+          <div className="menu-label">{web ? "Cloud workspaces" : "Workspaces"}</div>
           <MenuItem selected={isDefault} onSelect={() => void selectWorkspace(null)}>
             <Icon name="folder" />
             <span className="row-label">{DEFAULT_WORKSPACE_LABEL}</span>
@@ -123,7 +112,7 @@ export function WorkspacePicker() {
             </MenuItem>
           ))}
           <MenuSeparator />
-          {__ORCH_IS_WEB__ ? (
+          {web ? (
             <MenuItem onSelect={() => openCloud(true)}>
               <Icon name="plus" />
               <span className="row-label">New cloud workspace…</span>

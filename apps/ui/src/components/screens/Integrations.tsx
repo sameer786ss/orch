@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ComposioToolkitDto } from "@orch/api-client";
-import { Tabs as TabsPrimitive } from "radix-ui";
 import {
   connectorCategories,
   handleConnectorsOAuthCallback,
@@ -16,7 +15,7 @@ import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { LoadingSpinner } from "../ui/Shimmer";
+import { CenterSpinner, LoadingSpinner } from "../ui/Shimmer";
 
 type PendingMap = Record<string, "connect" | "disconnect">;
 
@@ -46,7 +45,7 @@ function ConnectorCard({
   const meta = formatCategoryLabel(categories[0] ?? "Other");
 
   return (
-    <article className="int-card" data-connected={connector.connected || undefined}>
+    <article className="int-card">
       <div className="int-card-top">
         <span className="int-logo">
           <ConnectorIcon id={connector.slug} logo={connector.logo} fallback={<Icon name="blocks" />} />
@@ -112,7 +111,6 @@ export function Integrations() {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE);
-  const tabsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const oauthParams = runtime.navigation.consumeConnectorOAuthParams();
@@ -123,14 +121,7 @@ export function Integrations() {
     }
   }, []);
 
-  useEffect(() => {
-    setVisibleLimit(CATALOG_PAGE_SIZE);
-  }, [filter, query]);
-
-  const connectingSlugs = Object.entries(pending)
-    .filter(([, kind]) => kind === "connect")
-    .map(([slug]) => slug);
-  const hasConnecting = connectingSlugs.length > 0;
+  const hasConnecting = Object.values(pending).some((kind) => kind === "connect");
 
   useEffect(() => {
     if (!hasConnecting) return;
@@ -174,51 +165,52 @@ export function Integrations() {
     });
   }, [connectors, error, hasConnecting]);
 
-  const clearErrors = useCallback(() => {
+  const clearErrors = () => {
     setError(null);
     setOauthError(null);
-  }, [setOauthError]);
+  };
 
-  const connect = useCallback(
-    async (slug: string) => {
-      setPending((cur) => ({ ...cur, [slug]: "connect" }));
-      clearErrors();
-      try {
-        await connectMutation.mutateAsync(slug);
-      } catch (e) {
-        setError(errorMessage(e));
+  const connect = async (slug: string) => {
+    setPending((cur) => ({ ...cur, [slug]: "connect" }));
+    clearErrors();
+    try {
+      const redirected = await connectMutation.mutateAsync(slug);
+      if (!redirected) {
         setPending((cur) => {
           const next = { ...cur };
           delete next[slug];
           return next;
         });
       }
-    },
-    [clearErrors, connectMutation],
-  );
+    } catch (e) {
+      setError(errorMessage(e));
+      setPending((cur) => {
+        const next = { ...cur };
+        delete next[slug];
+        return next;
+      });
+    }
+  };
 
-  const disconnect = useCallback(
-    async (slug: string) => {
-      const connectionId = connectors.find((c) => c.slug === slug)?.connectionId;
-      if (!connectionId) return;
-      setPending((cur) => ({ ...cur, [slug]: "disconnect" }));
-      clearErrors();
-      try {
-        await disconnectMutation.mutateAsync({ slug, connectionId });
-      } catch (e) {
-        setError(errorMessage(e));
-      } finally {
-        setPending((cur) => {
-          const next = { ...cur };
-          delete next[slug];
-          return next;
-        });
-      }
-    },
-    [clearErrors, connectors, disconnectMutation],
-  );
+  const disconnect = async (slug: string) => {
+    const connectionId = connectors.find((c) => c.slug === slug)?.connectionId;
+    if (!connectionId) return;
+    setPending((cur) => ({ ...cur, [slug]: "disconnect" }));
+    clearErrors();
+    try {
+      await disconnectMutation.mutateAsync({ slug, connectionId });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setPending((cur) => {
+        const next = { ...cur };
+        delete next[slug];
+        return next;
+      });
+    }
+  };
 
-  const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
+  const connectedCount = connectors.filter((c) => c.connected).length;
 
   const filters = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
@@ -229,52 +221,39 @@ export function Integrations() {
         if (seenForItem.has(key)) continue;
         seenForItem.add(key);
         const existing = counts.get(key);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          counts.set(key, { label: formatCategoryLabel(raw), count: 1 });
-        }
+        if (existing) existing.count += 1;
+        else counts.set(key, { label: formatCategoryLabel(raw), count: 1 });
       }
     }
-    const sorted = Array.from(counts.entries()).sort((a, b) => {
-      if (b[1].count !== a[1].count) return b[1].count - a[1].count;
-      return a[1].label.localeCompare(b[1].label);
-    });
+    const sorted = Array.from(counts.entries()).sort((a, b) =>
+      b[1].count !== a[1].count ? b[1].count - a[1].count : a[1].label.localeCompare(b[1].label),
+    );
     return [
       { id: "all", label: "All", count: connectors.length },
       { id: "connected", label: "Connected", count: connectedCount },
-      ...sorted.map(([id, info]) => ({
-        id,
-        label: info.label,
-        count: info.count,
-      })),
+      ...sorted.map(([id, info]) => ({ id, label: info.label, count: info.count })),
     ];
   }, [connectors, connectedCount]);
 
-  useEffect(() => {
-    if (filter !== "all" && filter !== "connected" && !filters.some((f) => f.id === filter)) {
-      setFilter("all");
-    }
-  }, [filter, filters]);
+  const activeFilter =
+    filter === "all" || filter === "connected" || filters.some((f) => f.id === filter) ? filter : "all";
 
-  useEffect(() => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-      el.scrollLeft += e.deltaY;
-      e.preventDefault();
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [loaded]);
+  const selectFilter = (next: string) => {
+    setFilter(next);
+    setVisibleLimit(CATALOG_PAGE_SIZE);
+  };
+
+  const setSearchQuery = (next: string) => {
+    setQuery(next);
+    setVisibleLimit(CATALOG_PAGE_SIZE);
+  };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return connectors.filter((c) => {
       const cats = connectorCategories(c);
-      if (filter === "connected" && !c.connected) return false;
-      if (filter !== "all" && filter !== "connected" && !cats.some((cat) => cat.toLowerCase() === filter)) {
+      if (activeFilter === "connected" && !c.connected) return false;
+      if (activeFilter !== "all" && activeFilter !== "connected" && !cats.some((cat) => cat.toLowerCase() === activeFilter)) {
         return false;
       }
       if (!q) return true;
@@ -285,24 +264,20 @@ export function Integrations() {
         cats.some((cat) => cat.toLowerCase().includes(q) || formatCategoryLabel(cat).toLowerCase().includes(q))
       );
     });
-  }, [connectors, filter, query]);
-
-  const splitView = filter === "all" && !query.trim() && connectedCount > 0;
-  const connectedList = useMemo(() => (splitView ? visible.filter((c) => c.connected) : []), [splitView, visible]);
-  const availableList = useMemo(() => (splitView ? visible.filter((c) => !c.connected) : visible), [splitView, visible]);
-  const pagedAvailable = useMemo(() => availableList.slice(0, visibleLimit), [availableList, visibleLimit]);
-  const remainingCount = availableList.length - pagedAvailable.length;
+  }, [connectors, activeFilter, query]);
 
   if (isPending && !loaded) {
-    return (
-      <div className="center">
-        <LoadingSpinner size={24} label="Loading integrations" />
-      </div>
-    );
+    return <CenterSpinner label="Loading integrations" />;
   }
 
+  const splitView = activeFilter === "all" && !query.trim() && connectedCount > 0;
+  const connectedList = splitView ? visible.filter((c) => c.connected) : [];
+  const availableList = splitView ? visible.filter((c) => !c.connected) : visible;
+  const pagedAvailable = availableList.slice(0, visibleLimit);
+  const remainingCount = availableList.length - pagedAvailable.length;
+
   return (
-    <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view int-view">
+    <div className="view int-view">
       <div className="int-scroll">
         <div className="int-container">
           <header className="int-header">
@@ -314,22 +289,35 @@ export function Integrations() {
             </div>
             <label className="int-search">
               <Icon name="search" />
-              <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search integrations" aria-label="Search integrations" spellCheck={false} />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search integrations"
+                aria-label="Search integrations"
+                spellCheck={false}
+              />
               {query && (
-                <IconButton label="Clear search" size="xs" onClick={() => setQuery("")}>
+                <IconButton label="Clear search" size="xs" onClick={() => setSearchQuery("")}>
                   <Icon name="x" />
                 </IconButton>
               )}
             </label>
           </header>
-          <TabsPrimitive.List ref={tabsRef} className="int-tabs" aria-label="Filter integrations">
+          <div className="int-tabs" role="group" aria-label="Filter integrations">
             {filters.map((f) => (
-              <TabsPrimitive.Trigger key={f.id} value={f.id} className="int-tab">
+              <button
+                key={f.id}
+                type="button"
+                className="int-tab"
+                aria-pressed={activeFilter === f.id}
+                onClick={() => selectFilter(f.id)}
+              >
                 <span>{f.label}</span>
                 <span className="int-tab-count">{f.count}</span>
-              </TabsPrimitive.Trigger>
+              </button>
             ))}
-          </TabsPrimitive.List>
+          </div>
           {error && <Alert message={error} onDismiss={clearErrors} />}
 
           <div className="int-sections">
@@ -345,8 +333,8 @@ export function Integrations() {
                       key={c.slug}
                       connector={c}
                       pending={pending}
-                      onConnect={connect}
-                      onDisconnect={disconnect}
+                      onConnect={(slug) => void connect(slug)}
+                      onDisconnect={(slug) => void disconnect(slug)}
                     />
                   ))}
                 </div>
@@ -367,8 +355,8 @@ export function Integrations() {
                       key={c.slug}
                       connector={c}
                       pending={pending}
-                      onConnect={connect}
-                      onDisconnect={disconnect}
+                      onConnect={(slug) => void connect(slug)}
+                      onDisconnect={(slug) => void disconnect(slug)}
                     />
                   ))}
                 </div>
@@ -391,17 +379,17 @@ export function Integrations() {
                 <p>
                   {query.trim()
                     ? `No integrations match "${query.trim()}".`
-                    : filter === "connected"
+                    : activeFilter === "connected"
                       ? "No integrations connected yet."
                       : "No integrations in this category."}
                 </p>
-                {(query.trim() || filter !== "all") && (
+                {(query.trim() || activeFilter !== "all") && (
                   <Button
                     size="sm"
                     variant="subtle"
                     onClick={() => {
-                      setQuery("");
-                      setFilter("all");
+                      setSearchQuery("");
+                      selectFilter("all");
                     }}
                   >
                     Reset filters
@@ -416,6 +404,6 @@ export function Integrations() {
           </footer>
         </div>
       </div>
-    </TabsPrimitive.Root>
+    </div>
   );
 }

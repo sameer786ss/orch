@@ -1,12 +1,13 @@
 import type { ComponentProps } from "react";
 import { DropdownMenu as Primitive } from "radix-ui";
 import { cx } from "../../lib/utils";
-import { OverlayPresence } from "./overlay";
 
 export function Menu(props: ComponentProps<typeof Primitive.Root>) {
   return <Primitive.Root modal={false} {...props} />;
 }
+
 export const MenuTrigger = Primitive.Trigger;
+export const MenuRadioGroup = Primitive.RadioGroup;
 
 export function MenuContent({
   className,
@@ -23,7 +24,6 @@ export function MenuContent({
         onCloseAutoFocus={(e) => e.preventDefault()}
         {...props}
       >
-        <OverlayPresence />
         {children}
       </Primitive.Content>
     </Primitive.Portal>
@@ -40,6 +40,19 @@ export function MenuItem({
     <Primitive.Item className={cx("row", className)} data-selected={selected || undefined} {...props}>
       {children}
     </Primitive.Item>
+  );
+}
+
+export function MenuRadioItem({
+  className,
+  selected,
+  children,
+  ...props
+}: ComponentProps<typeof Primitive.RadioItem> & { selected?: boolean }) {
+  return (
+    <Primitive.RadioItem className={cx("row", className)} data-selected={selected || undefined} {...props}>
+      {children}
+    </Primitive.RadioItem>
   );
 }
 

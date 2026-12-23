@@ -29,6 +29,20 @@ export function isRunActive(run: RunInfoDto | null | undefined): boolean {
   return run?.status === "running" || run?.status === "waiting_interaction";
 }
 
+export function selectIsHome(s: {
+  blocks: TimelineBlockDto[];
+  pendingInteractions: InteractionDto[];
+  loadingThread: boolean;
+  currentThreadId: string | null;
+}): boolean {
+  return (
+    s.blocks.length === 0 &&
+    s.pendingInteractions.length === 0 &&
+    !s.loadingThread &&
+    s.currentThreadId === null
+  );
+}
+
 export type ThreadTone = "needs" | "run" | null;
 
 export function threadTone(thread: ThreadSummaryDto): ThreadTone {

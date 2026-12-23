@@ -1,20 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { basenameOfPath, classifyViewerKind, fileExt, type ViewerKind } from "@orch/protocol";
-import { Toolbar as ToolbarPrimitive } from "radix-ui";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { readBinaryFile, useFileContentQuery } from "../../lib/files";
-import { useWorkspaceImageUrl } from "../../lib/images";
+import { useFileContentQuery } from "../../lib/files";
+import { useWorkspaceImageUrl, useWorkspaceMediaUrl } from "../../lib/images";
 import { queryClient, queryKeys } from "../../lib/queryClient";
 import { errorMessage } from "../../lib/transport";
 import { useCopy } from "../../lib/utils";
 import { useCurrentWorkspace } from "../../lib/workspaces";
-import { FileIcon } from "../common/FileIcon";
-import { IconButton } from "../ui/Button";
-import { Icon } from "../ui/Icon";
-import { LoadingSpinner } from "../ui/Shimmer";
 import { Markdown } from "../chat/Markdown";
+import { FileIcon } from "../common/FileIcon";
+import { Icon } from "../ui/Icon";
+import { CenterSpinner } from "../ui/Shimmer";
 import { SourceView } from "./SourceView";
-import { ViewerToolbar } from "./viewers/ViewerToolbar";
+import { ToolbarAction, ViewerToolbar } from "./viewers/ViewerToolbar";
 
 const MIMES = {
   video: { mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", avi: "video/x-msvideo", mkv: "video/x-matroska", m4v: "video/mp4" },
@@ -26,71 +24,33 @@ function mimeFor(kind: "video" | "audio", path: string): string {
   return table[fileExt(path)] ?? (kind === "video" ? "video/mp4" : "audio/mpeg");
 }
 
-const LOADING = (
-  <div className="center">
-    <LoadingSpinner size={24} label="Loading file" />
-  </div>
-);
+function ImageContent({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p className="empty">Failed to load image</p>;
+  return <img src={src} alt={alt} draggable={false} onError={() => setFailed(true)} />;
+}
 
 function ImagePreview({ path, version }: { path: string; version: number }) {
   const src = useWorkspaceImageUrl(path, version);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
   return (
     <div className="media-view">
-      {failed ? (
-        <p className="empty">Failed to load image</p>
-      ) : src ? (
-        <img src={src} alt={basenameOfPath(path)} draggable={false} onError={() => setFailed(true)} />
-      ) : (
-        LOADING
-      )}
+      {src ? <ImageContent key={src} src={src} alt={basenameOfPath(path)} /> : <CenterSpinner label="Loading image" />}
     </div>
   );
 }
 
-function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
+function MediaPreview({ path, kind, version }: { path: string; kind: "video" | "audio"; version: number }) {
   const mime = mimeFor(kind, path);
-  const [blobSrc, setBlobSrc] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setBlobSrc(null);
-    setError(null);
-    let cancelled = false;
-    let url: string | null = null;
-    readBinaryFile(path).then(
-      (bytes) => {
-        if (cancelled) return;
-        url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-        setBlobSrc(url);
-      },
-      (e) => !cancelled && setError(errorMessage(e)),
-    );
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path, mime]);
+  const blobSrc = useWorkspaceMediaUrl(path, version, mime);
 
   return (
     <div className="media-view" data-kind={kind}>
-      {error ? (
-        <p className="empty">{error}</p>
-      ) : !blobSrc ? (
-        LOADING
+      {!blobSrc ? (
+        <CenterSpinner label={`Loading ${kind}`} />
       ) : kind === "video" ? (
-        <video key={blobSrc} controls>
-          <source src={blobSrc} type={mime} />
-        </video>
+        <video src={blobSrc} controls />
       ) : (
-        <audio key={blobSrc} controls>
-          <source src={blobSrc} type={mime} />
-        </audio>
+        <audio src={blobSrc} controls />
       )}
     </div>
   );
@@ -114,11 +74,6 @@ export function FileViewer({ path }: { path: string }) {
   const preKind = classifyViewerKind(path);
   const isTextPreKind = preKind === "text" || preKind === "markdown";
   const contentQuery = useFileContentQuery(path, canReadFromWorkspace && isTextPreKind);
-
-  useEffect(() => {
-    setMode("preview");
-    setMediaReload(0);
-  }, [path]);
 
   const kind: ViewerKind | undefined = !canReadFromWorkspace
     ? undefined
@@ -160,29 +115,22 @@ export function FileViewer({ path }: { path: string }) {
           (isText || canReadFromWorkspace) && (
             <div className="toolbar-group">
               {isText && isMarkdown && (
-                <ToolbarPrimitive.Button asChild>
-                  <IconButton
-                    label={mode === "preview" ? "View source" : "Preview"}
-                    size="xs"
-                    onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
-                  >
-                    {mode === "preview" ? <Icon name="code" /> : <Icon name="eye" />}
-                  </IconButton>
-                </ToolbarPrimitive.Button>
+                <ToolbarAction
+                  label={mode === "preview" ? "View source" : "Preview"}
+                  onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
+                >
+                  {mode === "preview" ? <Icon name="code" /> : <Icon name="eye" />}
+                </ToolbarAction>
               )}
               {canReadFromWorkspace && (
-                <ToolbarPrimitive.Button asChild>
-                  <IconButton label="Reload" size="xs" disabled={loading} onClick={handleReload}>
-                    <Icon name="refresh" />
-                  </IconButton>
-                </ToolbarPrimitive.Button>
+                <ToolbarAction label="Reload" disabled={loading} onClick={handleReload}>
+                  <Icon name="refresh" />
+                </ToolbarAction>
               )}
               {isText && (
-                <ToolbarPrimitive.Button asChild>
-                  <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
-                    {copied ? <Icon name="check" /> : <Icon name="copy" />}
-                  </IconButton>
-                </ToolbarPrimitive.Button>
+                <ToolbarAction label={copied ? "Copied" : "Copy contents"} disabled={!content} onClick={copy}>
+                  {copied ? <Icon name="check" /> : <Icon name="copy" />}
+                </ToolbarAction>
               )}
             </div>
           )
@@ -191,11 +139,11 @@ export function FileViewer({ path }: { path: string }) {
       {error ? (
         <p className="empty">{error}</p>
       ) : !ready ? (
-        LOADING
+        <CenterSpinner label="Loading file" />
       ) : kind === "image" ? (
         <ImagePreview path={path} version={version + mediaReload} />
       ) : kind === "video" || kind === "audio" ? (
-        <MediaPreview key={`${path}:${version}:${mediaReload}`} path={path} kind={kind} />
+        <MediaPreview path={path} kind={kind} version={version + mediaReload} />
       ) : kind === "binary" ? (
         <div className="empty">
           <FileIcon name={basenameOfPath(path)} />

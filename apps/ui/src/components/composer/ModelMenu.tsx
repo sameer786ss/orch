@@ -1,11 +1,9 @@
 import type { ThinkingLevel } from "@orch/api-client";
 import { useChatStore, useSelectedModel } from "../../lib/store";
-import { formatTokens } from "../../lib/utils";
+import { formatTokens, titleCase } from "../../lib/utils";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
-
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
 
 export function ModelMenu() {
   const { models, selectedModel: selected } = useSelectedModel();
@@ -42,20 +40,23 @@ export function ModelMenu() {
           <>
             <MenuSeparator />
             <div className="menu-label">Thinking effort</div>
-            <div className="effort" role="group" aria-label="Thinking effort">
+            <MenuRadioGroup
+              className="effort"
+              aria-label="Thinking effort"
+              value={current}
+              onValueChange={(value) => setEffort(value as ThinkingLevel)}
+            >
               {levels.map((level) => (
-                <MenuItem
+                <MenuRadioItem
                   key={level}
+                  value={level}
                   selected={level === current}
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    setEffort(level);
-                  }}
+                  onSelect={(e) => e.preventDefault()}
                 >
                   {titleCase(level)}
-                </MenuItem>
+                </MenuRadioItem>
               ))}
-            </div>
+            </MenuRadioGroup>
           </>
         )}
       </MenuContent>

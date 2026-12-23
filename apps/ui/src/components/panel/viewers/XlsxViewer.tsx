@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import ExcelJS from "exceljs";
 import { Tabs as TabsPrimitive } from "radix-ui";
@@ -160,8 +160,106 @@ async function parseWorkbook(buffer: ArrayBuffer): Promise<Sheet[]> {
   });
 }
 
-export function XlsxViewer({ path }: { path: string }) {
+function SheetTable({
+  sheet,
+  zoom,
+  active,
+  scrollRef,
+}: {
+  sheet: Sheet;
+  zoom: number;
+  active: number;
+  scrollRef: RefObject<HTMLDivElement | null>;
+}) {
   "use no memo";
+  const rowHeight = Math.max(24, Math.round(28 * zoom));
+  const fontSize = Math.round(13 * zoom);
+  const maxCols = sheet.maxCols;
+  const colSpan = maxCols + 1;
+  const rowNumWidth = Math.max(
+    44,
+    Math.round((String(sheet.rows[sheet.rows.length - 1]?.rowNumber ?? 1).length * 8 + 20) * zoom),
+  );
+
+  const virtualizer = useVirtualizer({
+    count: sheet.rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 15,
+  });
+
+  useEffect(() => virtualizer.measure(), [rowHeight, active, virtualizer]);
+
+  const items = virtualizer.getVirtualItems();
+  const top = items[0]?.start ?? 0;
+  const bottom = items.length ? Math.max(0, virtualizer.getTotalSize() - items[items.length - 1].end) : 0;
+  const totalColWidth = sheet.colWidths.reduce((sum, w) => sum + Math.round(w * zoom), 0);
+
+  return (
+    <table style={{ fontSize, width: rowNumWidth + totalColWidth, minWidth: "100%" }}>
+      <colgroup>
+        <col style={{ width: rowNumWidth }} />
+        {sheet.colWidths.map((w, i) => (
+          <col key={i} style={{ width: Math.round(w * zoom) }} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          <th aria-label="Row number" />
+          {sheet.colWidths.map((_, i) => (
+            <th key={i} scope="col">
+              {columnLabel(i)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {top > 0 && (
+          <tr className="sheet-spacer" style={{ height: top }} aria-hidden="true">
+            <td colSpan={colSpan} />
+          </tr>
+        )}
+        {items.map((item) => {
+          const row = sheet.rows[item.index];
+          const isHeader = item.index === 0 && sheet.highlightFirstRow;
+          return (
+            <tr
+              key={item.key}
+              ref={virtualizer.measureElement}
+              data-index={item.index}
+              style={{ minHeight: rowHeight }}
+              data-header={isHeader ? "true" : undefined}
+            >
+              <td className="sheet-rn">{row.rowNumber}</td>
+              {sheet.colWidths.map((_, colIdx) => {
+                const cell = row.cells[colIdx];
+                const text = cell?.text ?? "";
+                return (
+                  <td
+                    key={colIdx}
+                    title={text || undefined}
+                    data-align={cell?.align}
+                    data-bold={cell?.bold ? "true" : undefined}
+                    data-italic={cell?.italic ? "true" : undefined}
+                  >
+                    {text}
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
+        {bottom > 0 && (
+          <tr className="sheet-spacer" style={{ height: bottom }} aria-hidden="true">
+            <td colSpan={colSpan} />
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+export function XlsxViewer({ path }: { path: string }) {
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -182,7 +280,7 @@ export function XlsxViewer({ path }: { path: string }) {
         },
         (e) => {
           if (!cancelled) setError(errorMessage(e));
-        }
+        },
       );
     return () => {
       cancelled = true;
@@ -190,31 +288,17 @@ export function XlsxViewer({ path }: { path: string }) {
   }, [path]);
 
   const sheet = sheets?.[active];
-  const rowHeight = Math.max(24, Math.round(28 * zoom.zoom));
-  const fontSize = Math.round(13 * zoom.zoom);
   const maxCols = sheet?.maxCols ?? 0;
-  const colSpan = maxCols + 1;
-  const rowNumWidth = Math.max(
-    44,
-    Math.round((String(sheet?.rows[sheet.rows.length - 1]?.rowNumber ?? 1).length * 8 + 20) * zoom.zoom),
-  );
-
-  const virtualizer = useVirtualizer({
-    count: sheet?.rows.length ?? 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 15,
-  });
-
-  useEffect(() => virtualizer.measure(), [rowHeight, active, virtualizer]);
-
-  const items = virtualizer.getVirtualItems();
-  const top = items[0]?.start ?? 0;
-  const bottom = items.length ? Math.max(0, virtualizer.getTotalSize() - items[items.length - 1].end) : 0;
-  const totalColWidth = sheet ? sheet.colWidths.reduce((sum, w) => sum + Math.round(w * zoom.zoom), 0) : 0;
 
   return (
-    <>
+    <TabsPrimitive.Root
+      value={String(active)}
+      onValueChange={(v) => {
+        setActive(Number(v));
+        if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      }}
+      className="panel-tab"
+    >
       <ViewerToolbar
         path={path}
         meta={
@@ -226,100 +310,32 @@ export function XlsxViewer({ path }: { path: string }) {
       />
       <ViewerState loading={!sheets && !error} error={error} label="Loading spreadsheet…" />
       {sheets && (
-        <div ref={scrollRef} className="sheet selectable" style={{ overflowX: "auto" }} role="tabpanel">
-          {sheet && sheet.totalRows > sheet.rows.length && (
-            <div className="sheet-note">
-              Showing first {sheet.rows.length.toLocaleString()} of {sheet.totalRows.toLocaleString()} rows
-            </div>
-          )}
-          {sheet?.rows.length && maxCols > 0 ? (
-            <table style={{ fontSize, width: rowNumWidth + totalColWidth, minWidth: "100%" }}>
-              <colgroup>
-                <col style={{ width: rowNumWidth }} />
-                {sheet.colWidths.map((w, i) => (
-                  <col key={i} style={{ width: Math.round(w * zoom.zoom) }} />
-                ))}
-              </colgroup>
-              <thead>
-                <tr>
-                  <th aria-label="Row number" />
-                  {sheet.colWidths.map((_, i) => (
-                    <th key={i} scope="col">
-                      {columnLabel(i)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {top > 0 && (
-                  <tr className="sheet-spacer" style={{ height: top }} aria-hidden="true">
-                    <td colSpan={colSpan} />
-                  </tr>
-                )}
-                {items.map((item) => {
-                  const row = sheet.rows[item.index];
-                  const isHeader = item.index === 0 && sheet.highlightFirstRow;
-                  return (
-                    <tr
-                      key={item.key}
-                      ref={virtualizer.measureElement}
-                      data-index={item.index}
-                      style={{ minHeight: rowHeight }}
-                      data-header={isHeader ? "true" : undefined}
-                    >
-                      <td className="sheet-rn">{row.rowNumber}</td>
-                      {sheet.colWidths.map((_, colIdx) => {
-                        const cell = row.cells[colIdx];
-                        const text = cell?.text ?? "";
-                        return (
-                          <td
-                            key={colIdx}
-                            title={text || undefined}
-                            data-align={cell?.align}
-                            data-bold={cell?.bold ? "true" : undefined}
-                            data-italic={cell?.italic ? "true" : undefined}
-                          >
-                            {text}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-                {bottom > 0 && (
-                  <tr className="sheet-spacer" style={{ height: bottom }} aria-hidden="true">
-                    <td colSpan={colSpan} />
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          ) : (
-            <p className="empty">No data in this sheet</p>
-          )}
-        </div>
+        <TabsPrimitive.Content value={String(active)} asChild>
+          <div ref={scrollRef} className="sheet selectable" style={{ overflowX: "auto" }}>
+            {sheet && sheet.totalRows > sheet.rows.length && (
+              <div className="sheet-note">
+                Showing first {sheet.rows.length.toLocaleString()} of {sheet.totalRows.toLocaleString()} rows
+              </div>
+            )}
+            {sheet?.rows.length && maxCols > 0 ? (
+              <SheetTable sheet={sheet} zoom={zoom.zoom} active={active} scrollRef={scrollRef} />
+            ) : (
+              <p className="empty">No data in this sheet</p>
+            )}
+          </div>
+        </TabsPrimitive.Content>
       )}
       {sheets && sheets.length > 1 && (
-        <TabsPrimitive.Root
-          value={String(active)}
-          onValueChange={(v) => {
-            setActive(Number(v));
-            if (scrollRef.current) {
-              scrollRef.current.scrollTop = 0;
-            }
-          }}
-          asChild
-        >
-          <TabsPrimitive.List className="sheet-tabs" aria-label="Sheets">
-            {sheets.map((s, i) => (
-              <TabsPrimitive.Trigger key={`${s.name}-${i}`} value={String(i)} asChild>
-                <Button size="xs" active={i === active}>
-                  {s.name}
-                </Button>
-              </TabsPrimitive.Trigger>
-            ))}
-          </TabsPrimitive.List>
-        </TabsPrimitive.Root>
+        <TabsPrimitive.List className="sheet-tabs" aria-label="Sheets">
+          {sheets.map((s, i) => (
+            <TabsPrimitive.Trigger key={`${s.name}-${i}`} value={String(i)} asChild>
+              <Button size="xs" active={i === active}>
+                {s.name}
+              </Button>
+            </TabsPrimitive.Trigger>
+          ))}
+        </TabsPrimitive.List>
       )}
-    </>
+    </TabsPrimitive.Root>
   );
 }

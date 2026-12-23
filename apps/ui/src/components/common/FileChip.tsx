@@ -1,4 +1,4 @@
-import { memo, type SyntheticEvent } from "react";
+import type { SyntheticEvent } from "react";
 import { basenameOfPath } from "@orch/protocol";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { FileIcon } from "./FileIcon";
@@ -12,7 +12,7 @@ interface FileChipProps {
   interactive?: boolean;
 }
 
-export const FileChip = memo(function FileChip({
+export function FileChip({
   path,
   name,
   lineRange,
@@ -51,4 +51,4 @@ export const FileChip = memo(function FileChip({
       {inner}
     </button>
   );
-});
+}

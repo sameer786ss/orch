@@ -1,36 +1,32 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { WorkspaceRefDto } from "@orch/api-client";
 import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
-import { create } from "zustand";
 import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";
 import { useChatStore, useDeleteToolPolicyMutation, useToolPoliciesQuery } from "../../lib/store";
 import { errorMessage } from "../../lib/transport";
-import { useUpdaterStore } from "../../lib/updater";
-import { formatBudgetResetDate, formatUsd } from "../../lib/utils";
-import { deleteWorkspace, isDefaultWorkspace, useBootstrapQuery, useBudgetQuery, useCurrentWorkspace, useThreadsQuery } from "../../lib/workspaces";
+import { updaterSummary, useUpdaterStore } from "../../lib/updater";
+import { formatBudgetResetDate, formatUsd, titleCase } from "../../lib/utils";
+import {
+  deleteWorkspace,
+  isDefaultWorkspace,
+  openLocalFolder,
+  useBootstrapQuery,
+  useBudgetQuery,
+  useCurrentWorkspace,
+  useThreadsQuery,
+} from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
-import { openLocalFolder, useCloudDialog } from "../composer/WorkspacePicker";
 import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
-import { ConfirmDialog, Dialog, DialogClose } from "../ui/Dialog";
+import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Icon, type IconName } from "../ui/Icon";
 import { Meter, meterLevel } from "../ui/Meter";
 import { LoadingSpinner } from "../ui/Shimmer";
-import { useShell, type Theme } from "./shellStore";
+import { useCloudDialog, useSettings, useShell, type SettingsTab, type Theme } from "./shellStore";
 
-type Tab = "account" | "workspaces" | "usage" | "rules" | "notifications" | "appearance" | "about";
-
-export const useSettings = create<{ open: boolean; tab: Tab; show: (tab: Tab) => void; setOpen: (open: boolean) => void; setTab: (tab: Tab) => void }>((set) => ({
-  open: false,
-  tab: "account",
-  show: (tab) => set({ open: true, tab }),
-  setOpen: (open) => set({ open }),
-  setTab: (tab) => set({ tab }),
-}));
-
-const TABS: { id: Tab; icon: IconName; label: string }[] = [
+const TABS: { id: SettingsTab; icon: IconName; label: string }[] = [
   { id: "account", icon: "user", label: "Account" },
   { id: "workspaces", icon: "folder", label: "Workspaces" },
   { id: "usage", icon: "bolt", label: "Usage" },
@@ -50,12 +46,12 @@ function Section({ title, desc, children }: { title: string; desc?: string; chil
   );
 }
 
-function Seg<T extends string>({ value, options, onChange }: { value: T; options: T[]; onChange: (v: T) => void }) {
+function Seg<T extends string>({ value, options, onChange }: { value: T; options: readonly T[]; onChange: (v: T) => void }) {
   return (
     <div className="seg" role="group">
       {options.map((o) => (
         <button key={o} type="button" aria-pressed={value === o} onClick={() => onChange(o)}>
-          {o.charAt(0).toUpperCase() + o.slice(1)}
+          {titleCase(o)}
         </button>
       ))}
     </div>
@@ -228,6 +224,15 @@ function RulesSection() {
 function NotificationsSection() {
   const { data: bootstrap } = useBootstrapQuery();
   const [perm, setPerm] = useState<NotificationPermission>(() => (typeof Notification === "undefined" ? "denied" : Notification.permission));
+
+  useEffect(() => {
+    const sync = () => {
+      if (typeof Notification !== "undefined") setPerm(Notification.permission);
+    };
+    window.addEventListener("focus", sync);
+    return () => window.removeEventListener("focus", sync);
+  }, []);
+
   return (
     <Section title="Notifications" desc="Get told when a run needs approval, asks a question or finishes while Orch is in the background.">
       <div className="set-card">
@@ -252,11 +257,11 @@ function AppearanceSection() {
   const theme = useShell((s) => s.theme);
   const setTheme = useShell((s) => s.setTheme);
   return (
-    <Section title="Appearance" desc="Motion follows your system reduce-motion setting.">
+    <Section title="Appearance" desc="System follows your OS appearance automatically.">
       <div className="set-card">
         <div className="set-row">
           <span className="set-label"><b>Theme</b></span>
-          <Seg<Theme> value={theme} options={["dark", "light"]} onChange={setTheme} />
+          <Seg<Theme> value={theme} options={["system", "dark", "light"]} onChange={setTheme} />
         </div>
       </div>
     </Section>
@@ -270,12 +275,7 @@ function AboutSection() {
   const apply = useUpdaterStore((s) => s.apply);
   const start = useUpdaterStore((s) => s.start);
   const desktop = runtime.supportsUpdater;
-  const state =
-    status === "readyToRestart" ? `Version ${version} is ready` :
-    status === "manualUpdate" || status === "available" ? `Version ${version} is available` :
-    status === "downloading" || status === "installing" ? `Downloading ${version} · ${percent}%` :
-    status === "failed" ? "Update failed" :
-    status === "checking" ? "Checking for updates…" : "Up to date";
+
   return (
     <Section title="About & updates" desc={desktop ? "Desktop updates download in the background." : "The web app is always up to date."}>
       <div className="set-card">
@@ -283,7 +283,7 @@ function AboutSection() {
           <img src="/icon.png" alt="" className="set-logo" />
           <span className="set-label">
             <b>Orch {desktop ? "desktop" : "for web"} {__ORCH_APP_VERSION__}</b>
-            {desktop && <span>{state}</span>}
+            {desktop && <span>{updaterSummary(status, version, percent)}</span>}
           </span>
           {desktop && (status === "readyToRestart" || status === "manualUpdate") && (
             <Button size="sm" variant="primary" onClick={() => void apply()}>
@@ -301,7 +301,7 @@ function AboutSection() {
   );
 }
 
-const SECTIONS: Record<Tab, () => ReactNode> = {
+const SECTIONS: Record<SettingsTab, () => ReactNode> = {
   account: AccountSection,
   workspaces: WorkspacesSection,
   usage: UsageSection,
@@ -330,11 +330,9 @@ export function SettingsDialog() {
           ))}
         </nav>
         <div className="settings-body">
-          <DialogClose asChild>
-            <IconButton size="sm" label="Close" className="settings-close">
-              <Icon name="x" />
-            </IconButton>
-          </DialogClose>
+          <IconButton size="sm" label="Close" className="settings-close" onClick={() => setOpen(false)}>
+            <Icon name="x" />
+          </IconButton>
           <Body />
         </div>
       </div>

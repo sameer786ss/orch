@@ -1,14 +1,12 @@
-import { useCallback, useLayoutEffect, useRef, useState, type WheelEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { basenameOfPath } from "@orch/protocol";
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useConnectorsQuery } from "../../lib/connectors";
 import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
-import { MOTION_FAST } from "../../lib/motion";
+import { runtime } from "../../lib/runtime";
 import { isRunActive, useChatStore, useSelectedModel } from "../../lib/store";
 import { useCurrentWorkspace, warmWorkspace } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
@@ -28,8 +26,6 @@ import { useDictation } from "./hooks/useDictation";
 import { useSuggestions } from "./hooks/useSuggestions";
 
 const PLACEHOLDER = "Ask Orch to build, fix or explain… @ to mention files";
-const POP = { initial: { opacity: 0, scale: 0.85 }, animate: { opacity: 1, scale: 1 }, exit: { opacity: 0, scale: 0.85 } };
-const SLIDE = { initial: { opacity: 0, y: -4 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -4 } };
 
 export function Composer({ home }: { home: boolean }) {
   const send = useChatStore((s) => s.send);
@@ -48,6 +44,7 @@ export function Composer({ home }: { home: boolean }) {
   const imagesSupported = selectedModel?.vision ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
 
   const { attachments, setAttachments, removeAttachment, clearAttachments, pickFiles } = useComposerAttachments({
     modelSupportsImages: imagesSupported,
@@ -55,7 +52,6 @@ export function Composer({ home }: { home: boolean }) {
     setNotice,
   });
 
-  const rootRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
   const sendRef = useRef<() => Promise<void>>(async () => {});
   const insertRef = useRef<(path: string) => void>(() => {});
@@ -64,16 +60,33 @@ export function Composer({ home }: { home: boolean }) {
   const live = useRef({ suggestions, dictation, workspacePath });
 
   const editor = useEditor({
-    shouldRerenderOnTransaction: false,
     extensions: [
-      StarterKit.configure({ heading: false, blockquote: false, codeBlock: false, horizontalRule: false, dropcursor: false, gapcursor: false }),
+      StarterKit.configure({
+        blockquote: false,
+        bold: false,
+        bulletList: false,
+        code: false,
+        codeBlock: false,
+        dropcursor: false,
+        gapcursor: false,
+        heading: false,
+        horizontalRule: false,
+        italic: false,
+        link: false,
+        listItem: false,
+        listKeymap: false,
+        orderedList: false,
+        strike: false,
+        trailingNode: false,
+        underline: false,
+      }),
       Placeholder.configure({ placeholder: PLACEHOLDER, emptyEditorClass: "is-editor-empty" }),
       FileMention,
     ],
     editorProps: {
       attributes: { class: "composer-input", "aria-label": "Message" },
       handleKeyDown: (_view, event) => {
-        if (event.isComposing || event.keyCode === 229) return false;
+        if (event.isComposing) return false;
         const { suggestions: s, dictation: d } = live.current;
         if (s.isOpen && s.handleKeyDown(event)) return true;
         if (event.key === "Enter" && !event.shiftKey) {
@@ -97,19 +110,18 @@ export function Composer({ home }: { home: boolean }) {
     },
   });
 
-  const insertMention = useCallback(
-    (path: string) => {
-      if (!editor) return;
-      const range = suggestions.tokenRangeRef.current;
-      const chain = editor.chain().focus();
-      if (range) chain.deleteRange(range);
-      chain.insertContent([{ type: "mention", attrs: { id: path, label: basenameOfPath(path) || path } }, { type: "text", text: " " }]).run();
-      suggestions.close();
-    },
-    [editor, suggestions],
-  );
+  const insertMention = (path: string) => {
+    if (!editor) return;
+    const range = suggestions.tokenRangeRef.current;
+    const chain = editor.chain().focus();
+    if (range) chain.deleteRange(range);
+    chain
+      .insertContent([{ type: "mention", attrs: { id: path, label: basenameOfPath(path) || path } }, { type: "text", text: " " }])
+      .run();
+    suggestions.close();
+  };
 
-  const doSend = useCallback(async () => {
+  const doSend = async () => {
     if (!editor || useChatStore.getState().sending) return;
     const text = extractPromptFromDoc(editor.state.doc).trim();
     if (!text && attachments.length === 0) return;
@@ -129,9 +141,9 @@ export function Composer({ home }: { home: boolean }) {
       setHasContent(true);
       setAttachments(pending);
     }
-  }, [editor, attachments, clearAttachments, suggestions, send, setAttachments]);
+  };
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     live.current = { suggestions, dictation, workspacePath };
     editorRef.current = editor;
     insertRef.current = insertMention;
@@ -142,20 +154,18 @@ export function Composer({ home }: { home: boolean }) {
   const contextWindow = eventContextWindow || selectedModel?.contextWindow;
   const hasStatus = Boolean(taskStatus && taskStatus.steps.length > 0);
   const hasInteractions = pendingInteractions.length > 0;
+  const web = runtime.kind === "web";
 
   return (
     <div className="composer-stack">
-      <AnimatePresence initial={false}>
-        {(hasStatus || hasInteractions) && (
-          <m.div key="top-dock" className="composer-top" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={MOTION_FAST}>
-            {hasStatus && <StatusDock key={currentThreadId ?? "new"} status={taskStatus!} />}
-            {hasInteractions && <InteractionDock interactions={pendingInteractions} />}
-          </m.div>
-        )}
-      </AnimatePresence>
-      <div ref={rootRef} className="composer" data-recording={dictation.recording || undefined}>
+      {(hasStatus || hasInteractions) && (
+        <div className="composer-top">
+          {hasStatus && <StatusDock key={currentThreadId ?? "new"} status={taskStatus!} />}
+          {hasInteractions && <InteractionDock interactions={pendingInteractions} />}
+        </div>
+      )}
+      <div className="composer" data-recording={dictation.recording || undefined}>
         <Suggestions
-          anchorRef={rootRef}
           open={suggestions.isOpen}
           query={suggestions.query}
           fileHits={suggestions.fileHits}
@@ -167,51 +177,43 @@ export function Composer({ home }: { home: boolean }) {
         {home && (
           <div className="composer-ctx">
             <WorkspacePicker />
-            <Tooltip content={__ORCH_IS_WEB__ ? "Runs in an isolated cloud sandbox" : "Runs on this computer with your local tools"}>
+            <Tooltip content={web ? "Runs in an isolated cloud sandbox" : "Runs on this computer with your local tools"}>
               <span className="composer-env">
-                <Icon name={__ORCH_IS_WEB__ ? "cloud" : "laptop"} />
-                {__ORCH_IS_WEB__ ? "Cloud sandbox" : "Local"}
+                <Icon name={web ? "cloud" : "laptop"} />
+                {web ? "Cloud sandbox" : "Local"}
               </span>
             </Tooltip>
-            {connectedCount > 0 && <span className="composer-meta truncate">{connectedCount} {connectedCount === 1 ? "integration" : "integrations"}</span>}
+            {connectedCount > 0 && (
+              <span className="composer-meta truncate">
+                {connectedCount} {connectedCount === 1 ? "integration" : "integrations"}
+              </span>
+            )}
           </div>
         )}
-        <AnimatePresence initial={false}>
-          {attachments.length > 0 && (
-            <m.div
-              key="attachments"
-              {...SLIDE}
-              transition={MOTION_FAST}
-              className="composer-files"
-              onWheel={(e: WheelEvent<HTMLDivElement>) => {
-                if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
-              }}
-            >
-              {attachments.map((a) => (
-                <Attachment
-                  key={a.path}
-                  name={a.name}
-                  isImage={a.isImage}
-                  path={a.path}
-                  previewUrl={a.previewUrl}
-                  onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
-                  onRemove={() => removeAttachment(a.path)}
-                />
-              ))}
-            </m.div>
-          )}
-        </AnimatePresence>
-        <AnimatePresence initial={false}>
-          {notice && (
-            <m.div key="notice" {...SLIDE} transition={MOTION_FAST} className="composer-notice" role="status">
-              {notice}
-            </m.div>
-          )}
-        </AnimatePresence>
+        {attachments.length > 0 && (
+          <div className="composer-files">
+            {attachments.map((a) => (
+              <Attachment
+                key={a.path}
+                name={a.name}
+                isImage={a.isImage}
+                path={a.path}
+                previewUrl={a.previewUrl}
+                onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
+                onRemove={() => removeAttachment(a.path)}
+              />
+            ))}
+          </div>
+        )}
+        {notice && (
+          <div className="composer-notice" role="status">
+            {notice}
+          </div>
+        )}
         <EditorContent editor={editor} />
         <div className="composer-row">
-          <Menu>
-            <Tooltip content="Attach files or images">
+          <Menu open={attachMenuOpen} onOpenChange={setAttachMenuOpen}>
+            <Tooltip content={attachMenuOpen ? null : "Attach files or images"}>
               <MenuTrigger asChild>
                 <Button icon size="sm" className="composer-control" aria-label="Add attachment">
                   <Icon name="plus" />
@@ -245,33 +247,29 @@ export function Composer({ home }: { home: boolean }) {
           >
             <Icon name="mic" />
           </IconButton>
-          <AnimatePresence initial={false}>
-            {running && (
-              <m.div key="stop" className="composer-action" {...POP} transition={MOTION_FAST}>
-                <IconButton size="sm" label="Stop" side="top" className="composer-stop" onClick={() => void cancel()}>
-                  <Icon name="stop" />
-                </IconButton>
-              </m.div>
-            )}
-          </AnimatePresence>
-          <AnimatePresence initial={false}>
-            {(!running || canSend) && (
-              <m.div key="send" className="composer-action" {...POP} transition={MOTION_FAST}>
-                <IconButton
-                  size="sm"
-                  label={running ? "Steer" : "Send"}
-                  tip={running ? "Steer the running turn" : "Send"}
-                  side="top"
-                  variant="primary"
-                  className="composer-send"
-                  disabled={!canSend}
-                  onClick={() => void doSend()}
-                >
-                  <Icon name="arrow-up" />
-                </IconButton>
-              </m.div>
-            )}
-          </AnimatePresence>
+          {running && (
+            <div className="composer-action">
+              <IconButton size="sm" label="Stop" side="top" className="composer-stop" onClick={() => void cancel()}>
+                <Icon name="stop" />
+              </IconButton>
+            </div>
+          )}
+          {(!running || canSend) && (
+            <div className="composer-action">
+              <IconButton
+                size="sm"
+                label={running ? "Steer" : "Send"}
+                tip={running ? "Steer the running turn" : "Send"}
+                side="top"
+                variant="primary"
+                className="composer-send"
+                disabled={!canSend}
+                onClick={() => void doSend()}
+              >
+                <Icon name="arrow-up" />
+              </IconButton>
+            </div>
+          )}
         </div>
       </div>
     </div>

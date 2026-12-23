@@ -1,15 +1,15 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { basenameOfPath, fileExt } from "@orch/protocol";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { lazyWithReload } from "../../lib/lazy";
 import { Sentry } from "../../lib/sentry";
 import { FileIcon } from "../common/FileIcon";
-import { usePalette } from "../shell/CommandPalette";
+import { usePalette } from "../shell/shellStore";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
-import { LoadingSpinner } from "../ui/Shimmer";
+import { CenterSpinner } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
 
 const TerminalView = lazyWithReload(() => import("./TerminalView").then((m) => ({ default: m.TerminalView })));
@@ -18,12 +18,6 @@ const PdfViewer = lazyWithReload(() => import("./viewers/PdfViewer").then((m) =>
 const DocxViewer = lazyWithReload(() => import("./viewers/DocxViewer").then((m) => ({ default: m.DocxViewer })));
 const XlsxViewer = lazyWithReload(() => import("./viewers/XlsxViewer").then((m) => ({ default: m.XlsxViewer })));
 const PptxViewer = lazyWithReload(() => import("./viewers/PptxViewer").then((m) => ({ default: m.PptxViewer })));
-
-const LOADING = (
-  <div className="center">
-    <LoadingSpinner size={24} label="Loading viewer" />
-  </div>
-);
 
 function tabName(tab: ArtifactTab): string {
   if (tab.kind === "terminal") return tab.label ?? "Terminal";
@@ -35,61 +29,56 @@ function TabIcon({ tab }: { tab: ArtifactTab }) {
   return <FileIcon name={tab.path ? basenameOfPath(tab.path) : `file.${tab.kind}`} />;
 }
 
-function Tabs() {
-  const tabs = useArtifactsStore((s) => s.tabs);
-  const active = useArtifactsStore(activeTabId);
-  const setActive = useArtifactsStore((s) => s.setActive);
+function TabBar({ tabs, active }: { tabs: ArtifactTab[]; active: string | null }) {
   const closeTab = useArtifactsStore((s) => s.closeTab);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
   const showPalette = usePalette((s) => s.show);
 
   return (
-    <TabsPrimitive.Root value={active ?? ""} onValueChange={setActive} asChild>
-      <TabsPrimitive.List className="tabs" aria-label="Open files and terminals">
-        {tabs.map((tab) => {
-          const name = tabName(tab);
-          return (
-            <div key={tab.id} className="tab" data-state={tab.id === active ? "active" : "inactive"} onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}>
-              <TabsPrimitive.Trigger value={tab.id} className="tab-trigger" title={tab.path ?? name}>
-                <TabIcon tab={tab} />
-                <span className="truncate">{name}</span>
-              </TabsPrimitive.Trigger>
-              <button
-                type="button"
-                className="tab-close"
-                aria-label={`Close ${name}`}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.id);
-                }}
-              >
-                <Icon name="x" />
-              </button>
-            </div>
-          );
-        })}
-        <Menu>
-          <Tooltip content="New tab" side="bottom">
-            <MenuTrigger asChild>
-              <Button icon size="sm" aria-label="New tab">
-                <Icon name="plus" />
-              </Button>
-            </MenuTrigger>
-          </Tooltip>
-          <MenuContent align="start">
-            <MenuItem onSelect={openTerminal}>
-              <Icon name="terminal" />
-              <span className="row-label">New terminal</span>
-            </MenuItem>
-            <MenuItem onSelect={() => showPalette("files")}>
-              <Icon name="files" />
-              <span className="row-label">Open file…</span>
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      </TabsPrimitive.List>
-    </TabsPrimitive.Root>
+    <TabsPrimitive.List className="tabs" aria-label="Open files and terminals">
+      {tabs.map((tab) => {
+        const name = tabName(tab);
+        return (
+          <div key={tab.id} className="tab" data-state={tab.id === active ? "active" : "inactive"} onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}>
+            <TabsPrimitive.Trigger value={tab.id} className="tab-trigger" title={tab.path ?? name}>
+              <TabIcon tab={tab} />
+              <span className="truncate">{name}</span>
+            </TabsPrimitive.Trigger>
+            <button
+              type="button"
+              className="tab-close"
+              aria-label={`Close ${name}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTab(tab.id);
+              }}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        );
+      })}
+      <Menu>
+        <Tooltip content="New tab" side="bottom">
+          <MenuTrigger asChild>
+            <Button icon size="sm" aria-label="New tab">
+              <Icon name="plus" />
+            </Button>
+          </MenuTrigger>
+        </Tooltip>
+        <MenuContent align="start">
+          <MenuItem onSelect={openTerminal}>
+            <Icon name="terminal" />
+            <span className="row-label">New terminal</span>
+          </MenuItem>
+          <MenuItem onSelect={() => showPalette("files")}>
+            <Icon name="files" />
+            <span className="row-label">Open file…</span>
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </TabsPrimitive.List>
   );
 }
 
@@ -101,41 +90,42 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
   if (tab.kind === "docx") return <DocxViewer key={key} path={path} />;
   if (tab.kind === "xlsx") return <XlsxViewer key={key} path={path} />;
   if (tab.kind === "pptx") return <PptxViewer key={key} path={path} active={active} />;
-  return <FileViewer path={path} />;
+  return <FileViewer key={path} path={path} />;
 }
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   const [rendered, setRendered] = useState(active);
-  useEffect(() => {
-    if (active && !rendered) setRendered(true);
-  }, [active, rendered]);
-  if (!rendered && !active) return null;
+  if (active && !rendered) setRendered(true);
   const ext = tab.path ? fileExt(tab.path) || "none" : "terminal";
 
   return (
-    <div className="panel-tab" hidden={!active}>
-      <Sentry.ErrorBoundary
-        beforeCapture={(scope) => {
-          scope.setTag("artifact.kind", tab.kind);
-          scope.setTag("artifact.extension", ext);
-        }}
-        fallback={({ error, resetError }) => (
-          <div className="center">
-            <div className="fatal" role="alert">
-              <h2>Unable to render {tabName(tab)}</h2>
-              <p>{error instanceof Error ? error.message : "Failed to render artifact"}</p>
-              <Button variant="subtle" onClick={resetError}>
-                Retry
-              </Button>
-            </div>
-          </div>
+    <TabsPrimitive.Content value={tab.id} forceMount asChild>
+      <div className="panel-tab" hidden={!active}>
+        {rendered && (
+          <Sentry.ErrorBoundary
+            beforeCapture={(scope) => {
+              scope.setTag("artifact.kind", tab.kind);
+              scope.setTag("artifact.extension", ext);
+            }}
+            fallback={({ error, resetError }) => (
+              <div className="center">
+                <div className="fatal" role="alert">
+                  <h2>Unable to render {tabName(tab)}</h2>
+                  <p>{error instanceof Error ? error.message : "Failed to render artifact"}</p>
+                  <Button variant="subtle" onClick={resetError}>
+                    Retry
+                  </Button>
+                </div>
+              </div>
+            )}
+          >
+            <Suspense fallback={<CenterSpinner label="Loading viewer" />}>
+              {tab.kind === "terminal" ? <TerminalView id={tab.id} /> : tab.path && <DocumentViewer tab={tab} active={active} />}
+            </Suspense>
+          </Sentry.ErrorBoundary>
         )}
-      >
-        <Suspense fallback={LOADING}>
-          {tab.kind === "terminal" ? <TerminalView id={tab.id} /> : tab.path && <DocumentViewer tab={tab} active={active} />}
-        </Suspense>
-      </Sentry.ErrorBoundary>
-    </div>
+      </div>
+    </TabsPrimitive.Content>
   );
 }
 
@@ -162,14 +152,15 @@ function Launcher() {
 export function ArtifactPanel({ visible }: { visible: boolean }) {
   const tabs = useArtifactsStore((s) => s.tabs);
   const active = useArtifactsStore(activeTabId);
+  const setActive = useArtifactsStore((s) => s.setActive);
   const maximized = useArtifactsStore((s) => s.maximized);
   const toggleMaximized = useArtifactsStore((s) => s.toggleMaximized);
   const setPanelOpen = useArtifactsStore((s) => s.setPanelOpen);
 
   return (
-    <>
+    <TabsPrimitive.Root value={active ?? ""} onValueChange={setActive} className="col">
       <div className="bar">
-        <Tabs />
+        <TabBar tabs={tabs} active={active} />
         <IconButton size="sm" label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
           <Icon name={maximized ? "min" : "max"} />
         </IconButton>
@@ -182,6 +173,6 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
           {tabs.length === 0 ? <Launcher /> : tabs.map((tab) => <TabBody key={tab.id} tab={tab} active={visible && tab.id === active} />)}
         </div>
       </div>
-    </>
+    </TabsPrimitive.Root>
   );
 }

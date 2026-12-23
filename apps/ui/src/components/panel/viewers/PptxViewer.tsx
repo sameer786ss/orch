@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
 import { readBinaryFile } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
-import { ViewerState, ViewerToolbar, useArrowKeys, useZoom } from "./ViewerToolbar";
+import { VIEW_PADDING, ViewerState, ViewerToolbar, useArrowKeys, useContainerSize, useZoom } from "./ViewerToolbar";
 
 const DEFAULT_ASPECT = 9 / 16;
 const MAX_BASE_WIDTH = 1120;
-const VIEW_PADDING = 48;
 
 interface SlideSize {
   cx?: number;
@@ -58,34 +57,14 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
   const [error, setError] = useState<string | null>(null);
   const [slide, setSlide] = useState(0);
   const [count, setCount] = useState(0);
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const zoom = useZoom(0.4, 3, 0.15);
-  useLayoutEffect(() => {
-    zoomRef.current = zoom.zoom;
-  });
+  const ready = !loading && !error;
+  const viewport = useContainerSize(viewRef, ready && active);
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    let timer: number | undefined;
-    const commit = () => {
-      const width = Math.floor(view.clientWidth);
-      const height = Math.floor(view.clientHeight);
-      if (width <= 0 || height <= 0) return;
-      viewportRef.current = { width, height };
-      setViewport((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-    };
-    commit();
-    const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(commit, 60);
-    });
-    observer.observe(view);
-    return () => {
-      window.clearTimeout(timer);
-      observer.disconnect();
-    };
-  }, []);
+    zoomRef.current = zoom.zoom;
+    viewportRef.current = viewport;
+  }, [zoom.zoom, viewport]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -152,10 +131,10 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
   useEffect(() => {
     if (!readyRef.current) return;
     enqueue(async (viewer, canvas) => {
-      sizeCanvas(canvas, viewportRef.current, aspectRef.current, zoom.zoom);
+      sizeCanvas(canvas, viewport, aspectRef.current, zoom.zoom);
       await viewer.render(canvas);
     });
-  }, [zoom.zoom, viewport.width, viewport.height, enqueue]);
+  }, [zoom.zoom, viewport, enqueue]);
 
   const goTo = useCallback(
     (index: number) =>
@@ -164,25 +143,11 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
         await viewer.goToSlide(index, canvas);
         setSlide(viewer.getCurrentSlideIndex());
       }),
-    [enqueue]
+    [enqueue],
   );
-  const prev = useCallback(() => slide > 0 && goTo(slide - 1), [slide, goTo]);
-  const next = useCallback(() => slide < count - 1 && goTo(slide + 1), [slide, count, goTo]);
+  const prev = () => slide > 0 && goTo(slide - 1);
+  const next = () => slide < count - 1 && goTo(slide + 1);
   useArrowKeys(active && !loading, prev, next);
-
-  const ready = !loading && !error;
-
-  useEffect(() => {
-    if (!ready) return;
-    const view = viewRef.current;
-    if (!view || view.clientWidth <= 0 || view.clientHeight <= 0) return;
-    const width = Math.floor(view.clientWidth);
-    const height = Math.floor(view.clientHeight);
-    if (viewportRef.current.width !== width || viewportRef.current.height !== height) {
-      viewportRef.current = { width, height };
-      setViewport({ width, height });
-    }
-  }, [ready, active]);
 
   return (
     <>

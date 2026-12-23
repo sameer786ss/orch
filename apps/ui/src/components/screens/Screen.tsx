@@ -1,6 +1,4 @@
 import type { ReactNode } from "react";
-import * as m from "motion/react-m";
-import { MOTION_SMOOTH } from "../../lib/motion";
 import { EmberField } from "../common/Backdrops";
 
 export function Screen({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
@@ -8,12 +6,12 @@ export function Screen({ title, subtitle, children }: { title: string; subtitle:
     <div className="screen">
       <EmberField className="screen-field" />
       <main className="screen-body">
-        <m.div className="screen-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={MOTION_SMOOTH}>
+        <div className="screen-content">
           <img src="/icon.png" alt="Orch" className="screen-logo" />
           <h1>{title}</h1>
           <p>{subtitle}</p>
           <div className="screen-actions">{children}</div>
-        </m.div>
+        </div>
       </main>
     </div>
   );

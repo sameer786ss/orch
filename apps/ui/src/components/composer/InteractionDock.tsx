@@ -1,24 +1,21 @@
 import { useEffect, useState } from "react";
 import type { ApprovalDecision, InteractionDto } from "@orch/api-client";
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
-import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
-import { MOD } from "../shell/CommandPalette";
+import { hasOpenOverlay } from "../../lib/utils";
+import { MOD } from "../shell/shellStore";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
-import { useOverlayStore } from "../ui/overlay";
 import { LoadingSpinner } from "../ui/Shimmer";
 
-const CARD = { initial: { opacity: 0, y: 4 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -4 } };
-const isEditable = (el: EventTarget | null) => el instanceof HTMLElement && Boolean(el.closest("input, textarea, [contenteditable='true']"));
+const isEditable = (el: EventTarget | null) =>
+  el instanceof HTMLElement && Boolean(el.closest("input, textarea, [contenteditable='true']"));
 
 function useHotkey(enabled: boolean, test: (e: KeyboardEvent) => boolean, run: (e: KeyboardEvent) => void) {
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (useOverlayStore.getState().count > 0 || !test(e)) return;
+      if (hasOpenOverlay() || !test(e)) return;
       e.preventDefault();
       run(e);
     };
@@ -30,10 +27,6 @@ function useHotkey(enabled: boolean, test: (e: KeyboardEvent) => boolean, run: (
 function ApprovalCard({ interaction, primary }: { interaction: Extract<InteractionDto, { kind: "approval" }>; primary: boolean }) {
   const respond = useChatStore((s) => s.respondInteraction);
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);
-
-  useEffect(() => {
-    setBusy(null);
-  }, [interaction.id]);
 
   const act = async (decision: ApprovalDecision) => {
     if (busy) return;
@@ -48,7 +41,7 @@ function ApprovalCard({ interaction, primary }: { interaction: Extract<Interacti
   useHotkey(primary && !busy, (e) => e.key === "Enter" && (e.metaKey || e.ctrlKey), () => void act("allow_once"));
 
   return (
-    <m.div className="attn" data-kind="approval" role="region" aria-label="Command approval" {...CARD} transition={MOTION_FAST}>
+    <div className="attn" data-kind="approval" role="region" aria-label="Command approval">
       <div className="attn-head">
         <span className="attn-icon" aria-hidden="true">
           <Icon name="terminal" />
@@ -93,7 +86,7 @@ function ApprovalCard({ interaction, primary }: { interaction: Extract<Interacti
           {primary && <kbd>{MOD}↵</kbd>}
         </Button>
       </div>
-    </m.div>
+    </div>
   );
 }
 
@@ -101,11 +94,6 @@ function QuestionCard({ interaction, primary }: { interaction: Extract<Interacti
   const respond = useChatStore((s) => s.respondInteraction);
   const [answer, setAnswer] = useState("");
   const [pending, setPending] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAnswer("");
-    setPending(null);
-  }, [interaction.id]);
 
   const submit = async (value: string) => {
     const trimmed = value.trim();
@@ -126,7 +114,7 @@ function QuestionCard({ interaction, primary }: { interaction: Extract<Interacti
   );
 
   return (
-    <m.div className="attn" data-kind="question" role="region" aria-label="Question" {...CARD} transition={MOTION_FAST}>
+    <div className="attn" data-kind="question" role="region" aria-label="Question">
       <div className="attn-head">
         <span className="attn-icon" aria-hidden="true">
           <Icon name="comment" />
@@ -140,7 +128,14 @@ function QuestionCard({ interaction, primary }: { interaction: Extract<Interacti
       {options.length > 0 && (
         <div className="attn-options">
           {options.map((option, index) => (
-            <button key={option} type="button" disabled={pending !== null} className="attn-option" data-selected={pending === option || undefined} onClick={() => void submit(option)}>
+            <button
+              key={option}
+              type="button"
+              disabled={pending !== null}
+              className="attn-option"
+              data-selected={pending === option || undefined}
+              onClick={() => void submit(option)}
+            >
               <kbd>{index + 1}</kbd>
               <span className="row-label">{option}</span>
               {pending === option ? <LoadingSpinner /> : <Icon name="arrow-r" className="attn-arrow" />}
@@ -170,7 +165,7 @@ function QuestionCard({ interaction, primary }: { interaction: Extract<Interacti
           </Button>
         </form>
       )}
-    </m.div>
+    </div>
   );
 }
 
@@ -178,15 +173,13 @@ export function InteractionDock({ interactions }: { interactions: InteractionDto
   if (interactions.length === 0) return null;
   return (
     <div className="attn-dock">
-      <AnimatePresence initial={false}>
-        {interactions.map((interaction, i) =>
-          interaction.kind === "approval" ? (
-            <ApprovalCard key={interaction.id} interaction={interaction} primary={i === 0} />
-          ) : (
-            <QuestionCard key={interaction.id} interaction={interaction} primary={i === 0} />
-          ),
-        )}
-      </AnimatePresence>
+      {interactions.map((interaction, i) =>
+        interaction.kind === "approval" ? (
+          <ApprovalCard key={interaction.id} interaction={interaction} primary={i === 0} />
+        ) : (
+          <QuestionCard key={interaction.id} interaction={interaction} primary={i === 0} />
+        ),
+      )}
     </div>
   );
 }

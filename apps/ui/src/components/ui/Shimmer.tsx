@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../lib/utils";
 
-export function ShimmerText({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx("shimmer-text", className)}>{children}</span>;
+export function ShimmerText({ children }: { children: ReactNode }) {
+  return <span className="shimmer-text">{children}</span>;
 }
 
 export function Orbit({ className }: { className?: string }) {
@@ -32,5 +32,13 @@ export function LoadingSpinner({ size, label, className }: { size?: number; labe
       <circle className="loading-spinner-track" cx="12" cy="12" r="9.5" strokeWidth="2.25" />
       <circle cx="12" cy="12" r="9.5" strokeWidth="2.25" strokeLinecap="round" strokeDasharray="60" strokeDashoffset="44" />
     </svg>
+  );
+}
+
+export function CenterSpinner({ label }: { label?: string }) {
+  return (
+    <div className="center">
+      <LoadingSpinner size={24} label={label} />
+    </div>
   );
 }

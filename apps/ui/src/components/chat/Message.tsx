@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type {
   TimelineBlockDto,
   ToolDisplayDto,
@@ -7,10 +7,7 @@ import type {
   WorkedThoughtItemDto,
   WorkedToolCallItemDto,
 } from "@orch/api-client";
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import { MOTION_FAST, MOTION_SMOOTH } from "../../lib/motion";
 import {
   formatDurationSeconds,
   formatTokens,
@@ -81,14 +78,14 @@ function liveWorkLabel(items: WorkedItemDto[]): string {
   return "Working";
 }
 
-function useAutoOpen(live: boolean, expanded = false) {
+function useAutoOpen(live: boolean) {
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const wasLive = useRef(live);
-  useEffect(() => {
-    if (wasLive.current && !live) setToggled(null);
-    wasLive.current = live;
-  }, [live]);
-  return [toggled ?? (live || expanded), setToggled] as const;
+  const [prevLive, setPrevLive] = useState(live);
+  if (prevLive !== live) {
+    setPrevLive(live);
+    if (prevLive && !live) setToggled(null);
+  }
+  return [toggled ?? live, setToggled] as const;
 }
 
 function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto }) {
@@ -120,7 +117,7 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
   );
 }
 
-const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
+function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
   const [open, setOpen] = useState(false);
   const { display, status } = item;
   const live = status === "running" || status === "waiting_approval";
@@ -131,12 +128,13 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
     observeMutations: true,
   });
   const cssStatus = status === "error" || status === "denied" ? "error" : status === "completed" ? "completed" : "running";
+  const labelText = live ? display.activeLabel : display.label || item.toolName;
 
   if (!hasOutput) {
     return (
       <div className="step" data-status={cssStatus}>
         <div className="step-head">
-          <span>{live ? display.activeLabel : display.label || item.toolName}</span>
+          <span>{labelText}</span>
           <ToolTarget toolName={item.toolName} info={display} />
           {cssStatus === "error" && <Icon name="alert" aria-label="Tool call failed" />}
         </div>
@@ -146,55 +144,36 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
 
   return (
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step" data-status={cssStatus}>
-      <CollapsiblePrimitive.Trigger asChild>
-        <div
-          className="step-head"
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.target !== e.currentTarget) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setOpen(!open);
-            }
-          }}
+      <div className="step-head">
+        <CollapsiblePrimitive.Trigger type="button" className="step-toggle">
+          <span>{labelText}</span>
+        </CollapsiblePrimitive.Trigger>
+        <ToolTarget toolName={item.toolName} info={display} />
+        {cssStatus === "error" && <Icon name="alert" aria-label="Tool call failed" />}
+        <button
+          type="button"
+          className="step-toggle-chev"
+          aria-expanded={open}
+          aria-label={open ? "Hide tool output" : "Show tool output"}
+          onClick={() => setOpen((v) => !v)}
         >
-          <span>{live ? display.activeLabel : display.label || item.toolName}</span>
-          <ToolTarget toolName={item.toolName} info={display} />
-          {cssStatus === "error" && <Icon name="alert" aria-label="Tool call failed" />}
           <Icon name="chev-r" className="step-chevron chevron" />
-        </div>
-      </CollapsiblePrimitive.Trigger>
-      <AnimatePresence initial={false}>
-        {open && (
-          <CollapsiblePrimitive.Content forceMount asChild>
-            <m.div
-              className="step-body collapse-body"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_SMOOTH}
-            >
-              <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
-                {output}
-              </pre>
-            </m.div>
-          </CollapsiblePrimitive.Content>
-        )}
-      </AnimatePresence>
+        </button>
+      </div>
+      <CollapsiblePrimitive.Content className="step-body collapse-body">
+        <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
+          {output}
+        </pre>
+      </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
-});
+}
 
-const ThinkingStep = memo(function ThinkingStep({
-  item,
-}: {
-  item: WorkedThoughtItemDto;
-}) {
+function ThinkingStep({ item }: { item: WorkedThoughtItemDto }) {
   const { live, ms } = serverElapsed(item.startedAt, item.finishedAt, item.durationMs);
-  const [open, setOpen] = useAutoOpen(live, false);
+  const [open, setOpen] = useAutoOpen(live);
   const scroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
-  const liveMs = useLiveDurationMs(live, ms);
+  const liveMs = useLiveDurationMs(live, item.startedAt, ms);
   const dur = formatDurationSeconds(liveMs, live);
 
   const label = live
@@ -211,28 +190,16 @@ const ThinkingStep = memo(function ThinkingStep({
         <span className="disclosure-label">{label}</span>
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <AnimatePresence initial={false}>
-        {open && (
-          <CollapsiblePrimitive.Content forceMount asChild>
-            <m.div
-              className="collapse-body"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_SMOOTH}
-            >
-              <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
-                <Markdown streaming={live}>{item.text.trim()}</Markdown>
-              </div>
-            </m.div>
-          </CollapsiblePrimitive.Content>
-        )}
-      </AnimatePresence>
+      <CollapsiblePrimitive.Content className="collapse-body">
+        <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
+          <Markdown streaming={live}>{item.text.trim()}</Markdown>
+        </div>
+      </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
-});
+}
 
-export const WorkedBlockView = memo(function WorkedBlockView({
+export function WorkedBlockView({
   block,
   stopped = false,
 }: {
@@ -240,10 +207,10 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   stopped?: boolean;
 }) {
   const { live, ms } = serverElapsed(block.startedAt, block.finishedAt, block.durationMs);
-  const [autoOpen, setOpen] = useAutoOpen(live, false);
+  const [autoOpen, setOpen] = useAutoOpen(live);
   const open = block.items.length > 0 && autoOpen;
   const stepsScroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
-  const liveMs = useLiveDurationMs(live, ms);
+  const liveMs = useLiveDurationMs(live, block.startedAt, ms);
   const dur = formatDurationSeconds(liveMs, live);
   const stepSummary =
     !live && block.items.length > 0
@@ -281,41 +248,29 @@ export const WorkedBlockView = memo(function WorkedBlockView({
         <span className="disclosure-label truncate">{label}</span>
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <AnimatePresence initial={false}>
-        {open && (
-          <CollapsiblePrimitive.Content forceMount asChild>
-            <m.div
-              className="collapse-body"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_SMOOTH}
-            >
-              <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
-                {block.items.map((item) =>
-                  item.type === "thought" ? (
-                    <ThinkingStep key={item.id} item={item} />
-                  ) : (
-                    <ToolStep key={item.id} item={item} />
-                  ),
-                )}
-              </div>
-            </m.div>
-          </CollapsiblePrimitive.Content>
-        )}
-      </AnimatePresence>
+      <CollapsiblePrimitive.Content className="collapse-body">
+        <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
+          {block.items.map((item) =>
+            item.type === "thought" ? (
+              <ThinkingStep key={item.id} item={item} />
+            ) : (
+              <ToolStep key={item.id} item={item} />
+            ),
+          )}
+        </div>
+      </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
-});
+}
 
-export const CompactionBlockView = memo(function CompactionBlockView({
+export function CompactionBlockView({
   block,
 }: {
   block: Extract<TimelineBlockDto, { kind: "compaction" }>;
 }) {
   const [open, setOpen] = useState(false);
   const { live, ms } = serverElapsed(block.startedAt, block.finishedAt, block.durationMs);
-  const liveMs = useLiveDurationMs(live, ms);
+  const liveMs = useLiveDurationMs(live, block.startedAt, ms);
   const dur = formatDurationSeconds(liveMs, live);
 
   const label =
@@ -342,26 +297,14 @@ export const CompactionBlockView = memo(function CompactionBlockView({
         <span className="disclosure-label truncate">{label}</span>
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <AnimatePresence initial={false}>
-        {open && (
-          <CollapsiblePrimitive.Content forceMount asChild>
-            <m.div
-              className="collapse-body"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_SMOOTH}
-            >
-              <div className="thinking">
-                <Markdown>{block.summary.trim()}</Markdown>
-              </div>
-            </m.div>
-          </CollapsiblePrimitive.Content>
-        )}
-      </AnimatePresence>
+      <CollapsiblePrimitive.Content className="collapse-body">
+        <div className="thinking">
+          <Markdown>{block.summary.trim()}</Markdown>
+        </div>
+      </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
-});
+}
 
 function formatMessageTime(ts?: number | null): string | null {
   if (!ts) return null;
@@ -394,7 +337,7 @@ export function CopyAction({
   );
 }
 
-export const UserBlockView = memo(function UserBlockView({
+export function UserBlockView({
   block,
 }: {
   block: Extract<TimelineBlockDto, { kind: "user" }>;
@@ -403,10 +346,11 @@ export const UserBlockView = memo(function UserBlockView({
   const [expanded, setExpanded] = useState(false);
   const [hasOverflow, setHasOverflow] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
+  const maybeLong = block.text.length > 180 || block.text.includes("\n");
 
   useLayoutEffect(() => {
     const el = textRef.current;
-    if (!el || expanded) return;
+    if (!el || expanded || !maybeLong) return;
     const measure = () => {
       const next = el.scrollHeight > el.clientHeight + 1;
       setHasOverflow((prev) => (prev === next ? prev : next));
@@ -415,15 +359,10 @@ export const UserBlockView = memo(function UserBlockView({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [block.text, expanded]);
+  }, [block.text, expanded, maybeLong]);
 
   return (
-    <m.div
-      className="msg-user"
-      initial={{ opacity: 0, y: 5 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={MOTION_FAST}
-    >
+    <div className="msg-user">
       {files.length > 0 && (
         <div className="msg-files">
           {files.map((f, i) => (
@@ -458,25 +397,18 @@ export const UserBlockView = memo(function UserBlockView({
         </div>
       )}
       <CopyAction text={block.text || undefined} startedAt={block.startedAt} label="Copy prompt" />
-    </m.div>
+    </div>
   );
-});
+}
 
-export const ResponseBlockView = memo(function ResponseBlockView({
+export function ResponseBlockView({
   block,
 }: {
   block: Extract<TimelineBlockDto, { kind: "response" }>;
 }) {
-  const streaming = block.finishedAt == null;
-
   return (
-    <m.div
-      data-streaming={streaming || undefined}
-      initial={streaming ? { opacity: 0, y: 4 } : false}
-      animate={{ opacity: 1, y: 0 }}
-      transition={MOTION_FAST}
-    >
-      <Markdown streaming={streaming}>{block.text}</Markdown>
-    </m.div>
+    <div className="msg-response">
+      <Markdown streaming={block.finishedAt == null}>{block.text}</Markdown>
+    </div>
   );
-});
+}

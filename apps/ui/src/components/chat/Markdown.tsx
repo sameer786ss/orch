@@ -1,4 +1,4 @@
-import { isValidElement, memo, type ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
 import {
   AUDIO_EXTENSIONS,
   BINARY_EXTENSIONS,
@@ -16,7 +16,7 @@ import { useArtifactsStore } from "../../lib/artifacts";
 import { useWorkspaceImageUrl } from "../../lib/images";
 import { runtime } from "../../lib/runtime";
 import { orchCodePlugin } from "../../lib/shiki";
-import { createMentionRegex, looksLikePath } from "../../lib/utils";
+import { createMentionRegex, isSafeExternalHref, looksLikePath } from "../../lib/utils";
 import { FileChip } from "../common/FileChip";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -62,15 +62,6 @@ function isWorkspaceLink(href: string): boolean {
   const dot = clean.lastIndexOf(".");
   if (dot <= 0) return false;
   return WORKSPACE_FILE_EXTENSIONS.has(clean.slice(dot + 1).toLowerCase());
-}
-
-function isSafeExternalHref(href: string): boolean {
-  try {
-    const parsed = new URL(href);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:";
-  } catch {
-    return false;
-  }
 }
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif|bmp|ico|avif);/i;
@@ -176,7 +167,7 @@ const SHIKI_THEME: ["github-dark", "github-dark"] = ["github-dark", "github-dark
 const STREAMDOWN_CONTROLS = { code: { copy: true, download: false }, table: false } as const;
 const STREAMING_ANIMATED = { animation: "fadeIn", duration: 150, sep: "word" } as const;
 
-export const Markdown = memo(function Markdown({
+export function Markdown({
   children,
   streaming = false,
 }: {
@@ -202,4 +193,4 @@ export const Markdown = memo(function Markdown({
       </Streamdown>
     </div>
   );
-});
+}

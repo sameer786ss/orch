@@ -3,21 +3,11 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { readBinaryFile } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
-import { ViewerState, ViewerToolbar, useArrowKeys, useZoom } from "./ViewerToolbar";
+import { ViewerState, ViewerToolbar, computeFitScale, useArrowKeys, useContainerSize, useZoom } from "./ViewerToolbar";
 
 if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
-const VIEW_PADDING = 48;
-
 type RenderTask = ReturnType<pdfjs.PDFPageProxy["render"]>;
-
-function quietly(fn: () => unknown) {
-  try {
-    void fn();
-  } catch {
-    return;
-  }
-}
 
 export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   const viewRef = useRef<HTMLDivElement>(null);
@@ -29,28 +19,9 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(0);
-  const [viewportWidth, setViewportWidth] = useState(0);
   const zoom = useZoom(0.25, 4, 0.15);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    let timer: number | undefined;
-    const commit = () => {
-      const width = Math.floor(view.clientWidth);
-      if (width > 0) setViewportWidth((prev) => (prev === width ? prev : width));
-    };
-    commit();
-    const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(commit, 60);
-    });
-    observer.observe(view);
-    return () => {
-      window.clearTimeout(timer);
-      observer.disconnect();
-    };
-  }, []);
+  const ready = !loading && !error;
+  const { width: viewportWidth } = useContainerSize(viewRef, ready && active);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,9 +55,11 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       const doc = docRef.current;
       renderRef.current = null;
       docRef.current = null;
-      if (activeRender) quietly(() => activeRender.cancel());
-      if (doc) quietly(() => doc.cleanup());
-      if (task) quietly(() => task?.destroy());
+      try {
+        activeRender?.cancel();
+      } catch {}
+      void doc?.cleanup().catch(() => undefined);
+      void task?.destroy().catch(() => undefined);
     };
   }, [path]);
 
@@ -98,7 +71,9 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
     while (renderRef.current) {
       const previous = renderRef.current;
       renderRef.current = null;
-      quietly(() => previous.cancel());
+      try {
+        previous.cancel();
+      } catch {}
       await previous.promise.catch(() => undefined);
     }
     if (gen !== renderGenRef.current || docRef.current !== doc) return;
@@ -108,10 +83,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       const measuredWidth = containerWidth > 0 ? containerWidth : Math.floor(viewRef.current?.clientWidth ?? 0);
       const ratio = window.devicePixelRatio || 1;
       const base = pdfPage.getViewport({ scale: 1 });
-      const maxFitScale =
-        measuredWidth > VIEW_PADDING && base.width > 0
-          ? Math.max(0.1, (measuredWidth - VIEW_PADDING) / base.width)
-          : 1;
+      const maxFitScale = computeFitScale(measuredWidth, base.width);
       const fitScale = Math.min(1, maxFitScale);
       const scale = Math.min(maxFitScale, fitScale * zoomScale);
       const viewport = pdfPage.getViewport({ scale: scale * ratio });
@@ -119,9 +91,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       canvas.height = Math.floor(viewport.height);
       canvas.style.width = `${Math.floor(base.width * scale)}px`;
       canvas.style.height = `${Math.floor(base.height * scale)}px`;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      const task = pdfPage.render({ canvasContext: ctx, canvas, viewport });
+      const task = pdfPage.render({ canvas, viewport });
       renderRef.current = task;
       try {
         await task.promise;
@@ -135,20 +105,13 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
     }
   }, []);
 
-  const ready = !loading && !error;
-
   useEffect(() => {
     if (!ready || pages <= 0) return;
-    const liveWidth = Math.floor(viewRef.current?.clientWidth ?? 0);
-    if (liveWidth > 0 && liveWidth !== viewportWidth) {
-      setViewportWidth(liveWidth);
-      return;
-    }
-    void render(page, zoom.zoom, liveWidth || viewportWidth);
+    void render(page, zoom.zoom, viewportWidth);
   }, [ready, pages, page, zoom.zoom, viewportWidth, active, render]);
 
-  const prev = useCallback(() => setPage((p) => Math.max(1, p - 1)), []);
-  const next = useCallback(() => setPage((p) => (pages ? Math.min(pages, p + 1) : 1)), [pages]);
+  const prev = () => setPage((p) => Math.max(1, p - 1));
+  const next = () => setPage((p) => (pages ? Math.min(pages, p + 1) : 1));
   useArrowKeys(active, prev, next);
 
   return (

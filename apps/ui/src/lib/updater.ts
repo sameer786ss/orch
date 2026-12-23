@@ -42,3 +42,26 @@ export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((s
     },
   };
 });
+
+export function updaterSummary(
+  status: UpdaterStatusSnapshot["status"],
+  version: string,
+  percent: number,
+): string {
+  switch (status) {
+    case "readyToRestart":
+      return `Version ${version} is ready`;
+    case "manualUpdate":
+    case "available":
+      return `Version ${version} is available`;
+    case "downloading":
+    case "installing":
+      return `Downloading ${version} · ${percent}%`;
+    case "failed":
+      return "Update failed";
+    case "checking":
+      return "Checking for updates…";
+    default:
+      return "Up to date";
+  }
+}

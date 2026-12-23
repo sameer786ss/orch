@@ -55,7 +55,6 @@ const PATHS = {
   code: d("m5.6 4.4-3.6 3.6 3.6 3.6M10.4 4.4 14 8l-3.6 3.6"),
   book: d("M2.7 3.2h3.5A1.8 1.8 0 0 1 8 5v8.3a1.5 1.5 0 0 0-1.5-1.5H2.7ZM13.3 3.2H9.8A1.8 1.8 0 0 0 8 5v8.3a1.5 1.5 0 0 1 1.5-1.5h3.8Z"),
   cpu: <><rect x="4" y="4" width="8" height="8" rx="1.6" />{d("M6.4 1.9V4M9.6 1.9V4M6.4 12v2.1M9.6 12v2.1M1.9 6.4H4M1.9 9.6H4M12 6.4h2.1M12 9.6h2.1")}</>,
-  compress: d("m4.2 2.6 3.8 3.4 3.8-3.4M4.2 13.4 8 10l3.8 3.4M2.6 8h10.8"),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

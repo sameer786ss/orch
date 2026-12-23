@@ -6,32 +6,39 @@ import { runtime } from "../../lib/runtime";
 import { errorMessage, newId } from "../../lib/transport";
 import { useCurrentWorkspace } from "../../lib/workspaces";
 
-const TERMINAL_FONT_FAMILY =
-  'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';
-
-const THEME = {
-  background: "#151413",
-  foreground: "#d6d3d1",
-  cursor: "#e7e5e4",
-  cursorAccent: "#151413",
-  selectionBackground: "rgba(255, 255, 255, 0.16)",
-  black: "#171616",
-  red: "#f87171",
-  green: "#4ade80",
-  yellow: "#f5b942",
-  blue: "#60a5fa",
-  magenta: "#c084fc",
-  cyan: "#38bdf8",
-  white: "#d6d3d1",
-  brightBlack: "#706b68",
-  brightRed: "#fca5a5",
-  brightGreen: "#86efac",
-  brightYellow: "#fcd34d",
-  brightBlue: "#93c5fd",
-  brightMagenta: "#d8b4fe",
-  brightCyan: "#7dd3fc",
-  brightWhite: "#f6f4f3",
-};
+function readTerminalTheme() {
+  const styles = getComputedStyle(document.documentElement);
+  const bg = styles.getPropertyValue("--code-bg").trim() || "#151413";
+  const fg = styles.getPropertyValue("--code-fg").trim() || "#d6d3d1";
+  const mono = styles.getPropertyValue("--mono").trim();
+  return {
+    fontFamily:
+      mono || 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, monospace',
+    theme: {
+      background: bg,
+      foreground: fg,
+      cursor: "#e7e5e4",
+      cursorAccent: bg,
+      selectionBackground: "rgba(255, 255, 255, 0.16)",
+      black: "#171616",
+      red: "#f87171",
+      green: "#4ade80",
+      yellow: "#f5b942",
+      blue: "#60a5fa",
+      magenta: "#c084fc",
+      cyan: "#38bdf8",
+      white: fg,
+      brightBlack: "#706b68",
+      brightRed: "#fca5a5",
+      brightGreen: "#86efac",
+      brightYellow: "#fcd34d",
+      brightBlue: "#93c5fd",
+      brightMagenta: "#d8b4fe",
+      brightCyan: "#7dd3fc",
+      brightWhite: "#f6f4f3",
+    },
+  };
+}
 
 export function TerminalView({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -43,6 +50,7 @@ export function TerminalView({ id }: { id: string }) {
     const container = ref.current;
     if (!container) return;
     const sessionId = `${id}:${newId()}`;
+    const { fontFamily, theme } = readTerminalTheme();
     let disposed = false;
     let opened = false;
     const pendingInput: string[] = [];
@@ -50,14 +58,14 @@ export function TerminalView({ id }: { id: string }) {
 
     const term = new Terminal({
       fontSize: 13,
-      fontFamily: TERMINAL_FONT_FAMILY,
+      fontFamily,
       lineHeight: 1.2,
       cursorStyle: "bar",
       cursorWidth: 2,
       cursorInactiveStyle: "outline",
       cursorBlink: true,
       scrollback: 5000,
-      theme: THEME,
+      theme,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -106,12 +114,11 @@ export function TerminalView({ id }: { id: string }) {
 
     let cols = term.cols;
     let rows = term.rows;
-    let raf = 0;
-    let ptyResizeTimer: number | undefined;
+    let resizeTimer: number | undefined;
     const observer = new ResizeObserver(() => {
       if (disposed) return;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
         if (disposed || !safeFit()) return;
         if (term.cols === cols && term.rows === rows) return;
         cols = term.cols;
@@ -120,12 +127,8 @@ export function TerminalView({ id }: { id: string }) {
           pendingResize = { cols, rows };
           return;
         }
-        window.clearTimeout(ptyResizeTimer);
-        ptyResizeTimer = window.setTimeout(() => {
-          if (disposed) return;
-          void runtime.terminalResize(sessionId, cols, rows).catch(() => undefined);
-        }, 80);
-      });
+        void runtime.terminalResize(sessionId, cols, rows).catch(() => undefined);
+      }, 60);
     });
     observer.observe(container);
 
@@ -133,8 +136,7 @@ export function TerminalView({ id }: { id: string }) {
       disposed = true;
       pendingInput.length = 0;
       pendingResize = null;
-      cancelAnimationFrame(raf);
-      window.clearTimeout(ptyResizeTimer);
+      window.clearTimeout(resizeTimer);
       input.dispose();
       observer.disconnect();
       if (opened) void runtime.terminalClose(sessionId).catch(() => undefined);

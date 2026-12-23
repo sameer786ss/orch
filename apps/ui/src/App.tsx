@@ -1,5 +1,4 @@
-import { Suspense, useEffect, type ReactNode } from "react";
-import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuthStore } from "./lib/auth";
 import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
@@ -8,16 +7,16 @@ import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
 import { useUpdaterStore } from "./lib/updater";
 import { Button } from "./components/ui/Button";
-import { LoadingSpinner } from "./components/ui/Shimmer";
+import { CenterSpinner } from "./components/ui/Shimmer";
 import { TooltipProvider } from "./components/ui/Tooltip";
-import { CloudWorkspaceDialog } from "./components/composer/WorkspacePicker";
-import { CommandPalette } from "./components/shell/CommandPalette";
-import { SettingsDialog } from "./components/shell/SettingsDialog";
-import { useShell } from "./components/shell/shellStore";
+import { useSettings, useShell } from "./components/shell/shellStore";
 import { TitleBar } from "./components/shell/TitleBar";
 
 const Frame = lazyWithReload(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
 const SignIn = lazyWithReload(() => import("./components/screens/SignIn").then((m) => ({ default: m.SignIn })));
+const SettingsDialog = lazyWithReload(() =>
+  import("./components/shell/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
 
 function Shell() {
   useCloudEvents();
@@ -28,21 +27,12 @@ function Shell() {
       });
     });
   }, []);
+
   return (
     <div className="app">
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<CenterSpinner label="Loading Orch" />}>
         <Frame />
       </Suspense>
-      <CommandPalette />
-      <CloudWorkspaceDialog />
-    </div>
-  );
-}
-
-function Loading() {
-  return (
-    <div className="center">
-      <LoadingSpinner size={24} label="Loading Orch" />
     </div>
   );
 }
@@ -87,6 +77,11 @@ function Root() {
   const initializeAuth = useAuthStore((s) => s.initialize);
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const startUpdater = useUpdaterStore((s) => s.start);
+  const settingsOpen = useSettings((s) => s.open);
+  const [settingsMounted, setSettingsMounted] = useState(settingsOpen);
+  if (settingsOpen && !settingsMounted) setSettingsMounted(true);
+
+  const updaterStartedRef = useRef(false);
   const autoRedirectWebSignIn =
     runtime.kind === "web" && authStatus === "signedOut" && !authError && !manualSignOut;
 
@@ -101,33 +96,34 @@ function Root() {
   }, [autoRedirectWebSignIn, signInWithGoogle]);
 
   useEffect(() => {
-    if (runtime.supportsUpdater && authStatus !== "loading" && import.meta.env.PROD) {
+    if (runtime.supportsUpdater && authStatus !== "loading" && import.meta.env.PROD && !updaterStartedRef.current) {
+      updaterStartedRef.current = true;
       void startUpdater();
     }
   }, [authStatus, startUpdater]);
 
+  const isShell = authStatus === "signedIn";
   let screen: ReactNode;
-  if (authStatus === "loading" || autoRedirectWebSignIn) screen = <Window><Loading /></Window>;
-  else if (authStatus === "signedOut") {
+  if (authStatus === "loading" || autoRedirectWebSignIn) {
+    screen = <CenterSpinner label="Loading Orch" />;
+  } else if (authStatus === "signedOut") {
     screen = (
-      <Window>
-        <Suspense fallback={<Loading />}>
-          <SignIn />
-        </Suspense>
-      </Window>
+      <Suspense fallback={<CenterSpinner label="Loading Orch" />}>
+        <SignIn />
+      </Suspense>
     );
   } else {
-    screen = (
-      <Window shell>
-        <Shell />
-      </Window>
-    );
+    screen = <Shell />;
   }
 
   return (
     <>
-      {screen}
-      <SettingsDialog />
+      <Window shell={isShell}>{screen}</Window>
+      {settingsMounted && (
+        <Suspense fallback={null}>
+          <SettingsDialog />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -139,13 +135,9 @@ export default function App() {
         <Fatal error={error} resetErrorBoundary={resetError} />
       )}
     >
-      <MotionConfig reducedMotion="user">
-        <LazyMotion features={domAnimation} strict>
-          <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
-            <Root />
-          </TooltipProvider>
-        </LazyMotion>
-      </MotionConfig>
+      <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
+        <Root />
+      </TooltipProvider>
     </Sentry.ErrorBoundary>
   );
 }

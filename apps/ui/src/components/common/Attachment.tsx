@@ -1,4 +1,3 @@
-import { memo } from "react";
 import { useWorkspaceImageUrl } from "../../lib/images";
 import { Icon } from "../ui/Icon";
 import { FileIcon } from "./FileIcon";
@@ -12,7 +11,7 @@ interface AttachmentProps {
   onRemove?: () => void;
 }
 
-export const Attachment = memo(function Attachment({
+export function Attachment({
   name,
   isImage,
   path,
@@ -24,39 +23,36 @@ export const Attachment = memo(function Attachment({
     isImage && !previewUrl && path && !path.startsWith("web:") ? path : null,
   );
   const src = previewUrl ?? workspaceSrc;
+  const title = path && !path.startsWith("web:") ? path : name;
 
-  return (
-    <div
-      className="attach"
-      title={path && !path.startsWith("web:") ? path : name}
-      role={onOpen ? "button" : undefined}
-      tabIndex={onOpen ? 0 : undefined}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (!onOpen || event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
-    >
+  const content = (
+    <>
       <span className="attach-thumb">
         {isImage && src ? <img src={src} alt={name} /> : <FileIcon name={name} />}
       </span>
       <span className="truncate">{name}</span>
+    </>
+  );
+
+  return (
+    <div className="attach" title={title}>
+      {onOpen ? (
+        <button type="button" className="attach-main" onClick={onOpen}>
+          {content}
+        </button>
+      ) : (
+        <span className="attach-main">{content}</span>
+      )}
       {onRemove && (
         <button
           type="button"
           className="attach-remove"
           aria-label={`Remove ${name}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRemove();
-          }}
+          onClick={onRemove}
         >
           <Icon name="x" />
         </button>
       )}
     </div>
   );
-});
+}

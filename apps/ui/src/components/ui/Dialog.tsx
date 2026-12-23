@@ -1,91 +1,102 @@
-import type { ReactNode } from "react";
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
-import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
-import { MOTION_DIALOG, MOTION_FAST } from "../../lib/motion";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "../../lib/utils";
 import { Alert } from "./Alert";
 import { Button, IconButton } from "./Button";
-import { Icon, type IconName } from "./Icon";
+import { Icon } from "./Icon";
 import { LoadingSpinner } from "./Shimmer";
-import { OverlayPresence } from "./overlay";
 
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   subtitle?: string;
-  icon?: IconName;
   bare?: boolean;
   className?: string;
-  onOpenAutoFocus?: (event: Event) => void;
+  role?: "dialog" | "alertdialog";
+  closedBy?: "any" | "closerequest" | "none";
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
   children: ReactNode;
 }
 
-const POP = { initial: { opacity: 0, scale: 0.97, y: 8 }, animate: { opacity: 1, scale: 1, y: 0 }, exit: { opacity: 0, scale: 0.98, y: 4 } };
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  subtitle,
+  bare = false,
+  className,
+  role,
+  closedBy = "any",
+  ariaLabelledBy,
+  ariaDescribedBy,
+  children,
+}: DialogProps) {
+  const [rendered, setRendered] = useState(open);
+  if (open && !rendered) setRendered(true);
 
-function Scrim() {
-  return <m.div className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={MOTION_FAST} />;
-}
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const labelledBy = ariaLabelledBy ?? titleId;
 
-export function Dialog({ open, onOpenChange, title, subtitle, icon, bare = false, className, onOpenAutoFocus, children }: DialogProps) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !rendered) return;
+    if (open) {
+      if (!el.open) el.showModal();
+    } else if (el.open) {
+      el.close();
+    }
+  }, [open, rendered]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (open || !rendered || !el) return;
+    let cancelled = false;
+    void Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {
+      if (!cancelled) setRendered(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, rendered]);
+
+  if (!rendered) return null;
+
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <AnimatePresence>
-        {open && (
-          <DialogPrimitive.Portal key="dialog-portal" forceMount>
-            <DialogPrimitive.Overlay asChild forceMount>
-              <Scrim />
-            </DialogPrimitive.Overlay>
-            <div className="dialog-wrap">
-              <DialogPrimitive.Content
-                asChild
-                forceMount
-                aria-describedby={undefined}
-                onOpenAutoFocus={(event) => {
-                  onOpenAutoFocus?.(event);
-                  if (event.defaultPrevented) return;
-                  const host = event.currentTarget as HTMLElement | null;
-                  const active = document.activeElement;
-                  if (host && active && host.contains(active) && active !== host) return;
-                  event.preventDefault();
-                  host?.focus();
-                }}
-              >
-                <m.div tabIndex={-1} className={cx("dialog", className)} {...POP} transition={MOTION_DIALOG}>
-                  <OverlayPresence />
-                  {bare ? (
-                    <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-                  ) : (
-                    <div className="dialog-head">
-                      {icon && (
-                        <span className="dialog-icon" aria-hidden="true">
-                          <Icon name={icon} />
-                        </span>
-                      )}
-                      <div className="dialog-titles">
-                        <DialogPrimitive.Title>{title}</DialogPrimitive.Title>
-                        {subtitle && <p className="dialog-sub">{subtitle}</p>}
-                      </div>
-                      <DialogPrimitive.Close asChild>
-                        <IconButton label="Close" size="sm">
-                          <Icon name="x" />
-                        </IconButton>
-                      </DialogPrimitive.Close>
-                    </div>
-                  )}
-                  {children}
-                </m.div>
-              </DialogPrimitive.Content>
-            </div>
-          </DialogPrimitive.Portal>
-        )}
-      </AnimatePresence>
-    </DialogPrimitive.Root>
+    <dialog
+      ref={ref}
+      role={role}
+      className={cx("dialog", className)}
+      closedby={closedBy}
+      aria-labelledby={labelledBy}
+      aria-describedby={ariaDescribedBy}
+      onCancel={(e) => {
+        if (closedBy === "none") e.preventDefault();
+      }}
+      onClose={() => {
+        if (open) onOpenChange(false);
+      }}
+    >
+      {bare ? (
+        <h2 id={titleId} className="sr-only">
+          {title}
+        </h2>
+      ) : (
+        <div className="dialog-head">
+          <div className="dialog-titles">
+            <h2 id={titleId}>{title}</h2>
+            {subtitle && <p className="dialog-sub">{subtitle}</p>}
+          </div>
+          <IconButton label="Close" size="sm" onClick={() => onOpenChange(false)}>
+            <Icon name="x" />
+          </IconButton>
+        </div>
+      )}
+      {children}
+    </dialog>
   );
 }
-
-export const DialogClose = DialogPrimitive.Close;
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -93,8 +104,6 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel?: string;
-  cancelLabel?: string;
-  variant?: "danger" | "primary";
   pending?: boolean;
   error?: string | null;
   onConfirm: () => void | Promise<void>;
@@ -106,63 +115,50 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
-  variant = "danger",
   pending = false,
   error,
   onConfirm,
 }: ConfirmDialogProps) {
+  const titleId = useId();
+  const descId = useId();
+
   return (
-    <AlertDialogPrimitive.Root open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <AnimatePresence>
-        {open && (
-          <AlertDialogPrimitive.Portal key="alert-dialog-portal" forceMount>
-            <AlertDialogPrimitive.Overlay asChild forceMount>
-              <Scrim />
-            </AlertDialogPrimitive.Overlay>
-            <div className="dialog-wrap">
-              <AlertDialogPrimitive.Content asChild forceMount onEscapeKeyDown={pending ? (e) => e.preventDefault() : undefined}>
-                <m.div className="dialog" data-size="sm" {...POP} transition={MOTION_DIALOG}>
-                  <OverlayPresence />
-                  <div className="dialog-head">
-                    <span className="dialog-icon" data-tone={variant} aria-hidden="true">
-                      <Icon name={variant === "danger" ? "alert" : "check"} />
-                    </span>
-                    <div className="dialog-titles">
-                      <AlertDialogPrimitive.Title>{title}</AlertDialogPrimitive.Title>
-                    </div>
-                  </div>
-                  <div className="dialog-body">
-                    <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
-                    {error && <Alert message={error} />}
-                  </div>
-                  <div className="dialog-foot">
-                    <AlertDialogPrimitive.Cancel asChild>
-                      <Button size="sm" variant="ghost" disabled={pending}>
-                        {cancelLabel}
-                      </Button>
-                    </AlertDialogPrimitive.Cancel>
-                    <AlertDialogPrimitive.Action asChild>
-                      <Button
-                        size="sm"
-                        variant={variant}
-                        disabled={pending}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void onConfirm();
-                        }}
-                      >
-                        {pending && <LoadingSpinner />}
-                        <span>{confirmLabel}</span>
-                      </Button>
-                    </AlertDialogPrimitive.Action>
-                  </div>
-                </m.div>
-              </AlertDialogPrimitive.Content>
-            </div>
-          </AlertDialogPrimitive.Portal>
-        )}
-      </AnimatePresence>
-    </AlertDialogPrimitive.Root>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending) onOpenChange(next);
+      }}
+      title={title}
+      bare
+      role="alertdialog"
+      closedBy={pending ? "none" : "closerequest"}
+      ariaLabelledBy={titleId}
+      ariaDescribedBy={descId}
+      className="dialog-sm"
+    >
+      <div className="dialog-head">
+        <span className="dialog-icon" data-tone="danger" aria-hidden="true">
+          <Icon name="alert" />
+        </span>
+        <div className="dialog-titles">
+          <h2 id={titleId}>{title}</h2>
+        </div>
+      </div>
+      <div className="dialog-body">
+        <p id={descId} className="dialog-copy">
+          {description}
+        </p>
+        {error && <Alert message={error} />}
+      </div>
+      <div className="dialog-foot">
+        <Button size="sm" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="danger" disabled={pending} onClick={() => void onConfirm()}>
+          {pending && <LoadingSpinner />}
+          <span>{confirmLabel}</span>
+        </Button>
+      </div>
+    </Dialog>
   );
 }

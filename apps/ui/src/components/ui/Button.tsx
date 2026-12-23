@@ -1,5 +1,4 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Slot } from "radix-ui";
 import { cx } from "../../lib/utils";
 import { Tooltip, type TooltipSide } from "./Tooltip";
 
@@ -12,14 +11,21 @@ export interface ButtonProps extends ComponentProps<"button"> {
   icon?: boolean;
   block?: boolean;
   active?: boolean;
-  asChild?: boolean;
 }
 
-export function Button({ variant, size, icon, block, active, asChild, className, type = "button", ...props }: ButtonProps) {
-  const Comp = asChild ? Slot.Root : "button";
+export function Button({
+  variant,
+  size,
+  icon,
+  block,
+  active,
+  className,
+  type = "button",
+  ...props
+}: ButtonProps) {
   return (
-    <Comp
-      type={asChild ? undefined : type}
+    <button
+      type={type}
       className={cx("btn", className)}
       data-variant={variant}
       data-size={size}

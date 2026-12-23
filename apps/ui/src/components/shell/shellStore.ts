@@ -3,7 +3,11 @@ import { create } from "zustand";
 import { runtime, type RuntimeAppView } from "../../lib/runtime";
 
 type ViewportClass = "compact" | "expanded";
-export type Theme = "dark" | "light";
+export type Theme = "system" | "dark" | "light";
+export type SettingsTab = "account" | "workspaces" | "usage" | "rules" | "notifications" | "appearance" | "about";
+export type PaletteMode = "all" | "files";
+
+export const MOD = runtime.isMac ? "⌘" : "Ctrl+";
 
 const THEME_KEY = "orch.theme";
 const COMPACT_MQ = "(max-width: 640px)";
@@ -11,6 +15,14 @@ const COMPACT_MQ = "(max-width: 640px)";
 function pref<T extends string>(key: string, values: readonly T[], initial: T): T {
   const value = localStorage.getItem(key);
   return values.includes(value as T) ? (value as T) : initial;
+}
+
+function applyTheme(theme: Theme): void {
+  if (theme === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = theme;
+  }
 }
 
 interface ShellStore {
@@ -26,8 +38,8 @@ interface ShellStore {
 }
 
 const initialViewport: ViewportClass = window.matchMedia(COMPACT_MQ).matches ? "compact" : "expanded";
-const initialTheme = pref<Theme>(THEME_KEY, ["dark", "light"], "dark");
-document.documentElement.dataset.theme = initialTheme;
+const initialTheme = pref<Theme>(THEME_KEY, ["system", "dark", "light"], "system");
+applyTheme(initialTheme);
 
 export const useShell = create<ShellStore>((set) => ({
   sidebarOpen: initialViewport !== "compact",
@@ -44,9 +56,51 @@ export const useShell = create<ShellStore>((set) => ({
     set((prev) => (prev.viewportClass === viewportClass ? prev : { viewportClass, sidebarOpen: viewportClass !== "compact" })),
   setTheme: (theme) => {
     localStorage.setItem(THEME_KEY, theme);
-    document.documentElement.dataset.theme = theme;
+    applyTheme(theme);
     set({ theme });
   },
+}));
+
+export const useSettings = create<{
+  open: boolean;
+  tab: SettingsTab;
+  show: (tab: SettingsTab) => void;
+  setOpen: (open: boolean) => void;
+  setTab: (tab: SettingsTab) => void;
+}>((set) => ({
+  open: false,
+  tab: "account",
+  show: (tab) => set({ open: true, tab }),
+  setOpen: (open) => set({ open }),
+  setTab: (tab) => set({ tab }),
+}));
+
+export const usePalette = create<{
+  open: boolean;
+  mode: PaletteMode;
+  show: (mode: PaletteMode) => void;
+  setOpen: (open: boolean) => void;
+}>((set) => ({
+  open: false,
+  mode: "all",
+  show: (mode) => set({ open: true, mode }),
+  setOpen: (open) => set({ open }),
+}));
+
+export const useCloudDialog = create<{
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}>((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+}));
+
+export const useDeleteThread = create<{
+  threadId: string | null;
+  request: (threadId: string | null) => void;
+}>((set) => ({
+  threadId: null,
+  request: (threadId) => set({ threadId }),
 }));
 
 export function showChat() {
