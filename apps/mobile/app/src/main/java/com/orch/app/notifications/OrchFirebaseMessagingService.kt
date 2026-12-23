@@ -1,14 +1,18 @@
 package com.orch.app.notifications
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.text.style.TypefaceSpan
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.text.buildSpannedString
+import androidx.core.text.inSpans
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.orch.app.MainActivity
@@ -21,8 +25,12 @@ import com.orch.app.protocol.model.PushPlatform
 import com.orch.app.protocol.model.PushRegisterRequest
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+
+@Serializable
+private data class ProgressStep(val title: String, val status: String)
 
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
     @Deprecated("Deprecated in FirebaseMessagingService")
@@ -51,6 +59,33 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         val interactionId = data["interactionId"] ?: ""
         val notificationManager = getSystemService(NotificationManager::class.java) ?: return
 
+        if (type == "run_progress") {
+            if (threadId.isBlank()) return
+            val steps = data["stepsJson"]?.let { raw ->
+                runCatching {
+                    OrchJson.decodeFromString(ListSerializer(ProgressStep.serializer()), raw)
+                }.onFailure { err ->
+                    OrchSentry.captureError(err, area = "notifications", action = "decode_progress")
+                }.getOrNull()
+            }.orEmpty()
+            if (steps.isEmpty()) {
+                notificationManager.cancel(progressTag(threadId), NOTIF_ID_PROGRESS)
+            } else {
+                notificationManager.notify(
+                    progressTag(threadId),
+                    NOTIF_ID_PROGRESS,
+                    progressNotification(
+                        threadId = threadId,
+                        title = data["title"].orEmpty(),
+                        workspaceLabel = data["workspaceLabel"].orEmpty(),
+                        statusTitle = data["statusTitle"].orEmpty(),
+                        steps = steps
+                    )
+                )
+            }
+            return
+        }
+
         if (type == "interaction_resolved") {
             if (interactionId.isNotBlank()) {
                 notificationManager.cancel(interactionTag(interactionId), NOTIF_ID_INTERACTION)
@@ -68,7 +103,9 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
             if (kind == "approval") {
                 val title = data["title"] ?: "Orch · Command approval"
-                val command = data["body"] ?: "Run command"
+                val command = buildSpannedString {
+                    inSpans(TypefaceSpan("monospace")) { append(data["body"] ?: "Run command") }
+                }
                 val builder = NotificationCompat.Builder(this, OrchApplication.CHANNEL_INTERACTIONS)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(accentColor)
@@ -168,6 +205,10 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
         if (type == "run_finished") {
             val status = data["status"] ?: "completed"
+            if (threadId.isNotBlank()) {
+                notificationManager.cancel(progressTag(threadId), NOTIF_ID_PROGRESS)
+            }
+            if (status == "cancelled") return
             val title = data["title"] ?: if (status == "failed") "Orch · Run failed" else "Orch · Completed"
             val body = data["body"] ?: if (status == "failed") "Tap to view details" else "Task finished"
             val tag = if (threadId.isNotBlank()) "run:$threadId" else "run:${System.currentTimeMillis()}"
@@ -184,6 +225,48 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 .setContentIntent(openThreadIntent(threadId, encodedTag))
             notificationManager.notify(tag, NOTIF_ID_RUN, builder.build())
         }
+    }
+
+    private fun progressNotification(
+        threadId: String,
+        title: String,
+        workspaceLabel: String,
+        statusTitle: String,
+        steps: List<ProgressStep>
+    ): Notification {
+        val accent = ContextCompat.getColor(this, R.color.orch_accent)
+        val failure = ContextCompat.getColor(this, R.color.orch_error)
+        val done = steps.count { it.status == STEP_COMPLETED }
+        val headline = steps.firstOrNull { it.status == STEP_IN_PROGRESS }?.title
+            ?: statusTitle.takeIf { it.isNotBlank() }
+            ?: steps.last().title
+        val style = NotificationCompat.ProgressStyle()
+            .setStyledByProgress(true)
+            .setProgressSegments(
+                steps.map { step ->
+                    NotificationCompat.ProgressStyle.Segment(1).setColor(if (step.status == STEP_FAILED) failure else accent)
+                }
+            )
+            .setProgress(done)
+        val builder = NotificationCompat.Builder(this, OrchApplication.CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(accent)
+            .setContentTitle(title.ifBlank { "Orch run" })
+            .setContentText("$headline · $done of ${steps.size} done")
+            .setSubText(workspaceLabel.takeIf { it.isNotBlank() })
+            .setShortCriticalText("$done/${steps.size}")
+            .setStyle(style)
+            .setOngoing(true)
+            .setRequestPromotedOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(PROGRESS_TIMEOUT_MS)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(openThreadIntent(threadId, "progress:${Uri.encode(threadId)}"))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+            builder.setProgress(steps.size, done, false)
+        }
+        return builder.build()
     }
 
     private fun openThreadIntent(threadId: String, uniqueKey: String): PendingIntent {
@@ -251,9 +334,16 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
     private fun interactionTag(interactionId: String): String = "int:$interactionId"
 
+    private fun progressTag(threadId: String): String = "progress:$threadId"
+
     companion object {
         const val EXTRA_THREAD_ID = "orch_thread_id"
         const val NOTIF_ID_INTERACTION = 1
         const val NOTIF_ID_RUN = 2
+        const val NOTIF_ID_PROGRESS = 3
+        private const val STEP_COMPLETED = "completed"
+        private const val STEP_IN_PROGRESS = "in_progress"
+        private const val STEP_FAILED = "failed"
+        private const val PROGRESS_TIMEOUT_MS = 60 * 60 * 1000L
     }
 }

@@ -1,6 +1,7 @@
 package com.orch.app
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -14,26 +15,28 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
-import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
@@ -43,13 +46,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
+import com.orch.app.data.OrchPreferences
 import com.orch.app.notifications.OrchFirebaseMessagingService
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
-import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.update.UpdateDialog
+import com.orch.app.ui.theme.ThemeMode
+import com.orch.app.update.UpdateSheet
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
 import io.sentry.protocol.User
@@ -62,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private val connectorCallbacks = Channel<Uri>(Channel.BUFFERED)
     private val openThreadRequests = Channel<String>(Channel.BUFFERED)
     private lateinit var authManager: AuthManager
+    private lateinit var preferences: OrchPreferences
     private val webBaseUrl = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
     private val callbackHost = requireNotNull(OrchConstants.DEFAULT_WEB_APP_URL.toUri().host?.takeIf { it.isNotBlank() })
 
@@ -127,19 +132,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
+        preferences = OrchPreferences(applicationContext)
         if (savedInstanceState == null) {
             requestNotificationPermissionIfNeeded()
             handleIntentThread(intent)
         }
         setContent {
-            OrchTheme {
+            val themeMode by preferences.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.System)
+            val darkTheme = when (themeMode) {
+                ThemeMode.System -> isSystemInDarkTheme()
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            DisposableEffect(darkTheme) {
+                val barStyle = if (darkTheme) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                onDispose {}
+            }
+            OrchTheme(darkTheme = darkTheme) {
                 AppRoot(
                     authManager = authManager,
+                    themeMode = themeMode,
+                    onThemeModeChange = ::applyThemeMode,
                     connectorCallbacks = remember { connectorCallbacks.receiveAsFlow() },
                     openThreadRequests = remember { openThreadRequests.receiveAsFlow() },
                     onClearPendingEvents = ::drainPendingEvents,
@@ -152,6 +175,17 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun applyThemeMode(mode: ThemeMode) {
+        lifecycleScope.launch { preferences.setThemeMode(mode) }
+        getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+            when (mode) {
+                ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
+            }
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -214,6 +248,8 @@ private class UserViewModelScope : ViewModel() {
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     connectorCallbacks: Flow<Uri>,
     openThreadRequests: Flow<String>,
     onClearPendingEvents: () -> Unit,
@@ -231,7 +267,7 @@ private fun AppRoot(
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
-    val lastUser = remember { androidx.compose.runtime.mutableStateOf(user) }
+    val lastUser = remember { mutableStateOf(user) }
 
     LaunchedEffect(user) {
         if (user != null) {
@@ -260,7 +296,7 @@ private fun AppRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(OrchTheme.colors.background)
     ) {
         AnimatedContent(
             targetState = stage,
@@ -293,6 +329,8 @@ private fun AppRoot(
                             userName = current.displayName,
                             userEmail = current.email,
                             userPhotoUrl = current.photoUrl,
+                            themeMode = themeMode,
+                            onThemeModeChange = onThemeModeChange,
                             connectorCallbacks = connectorCallbacks,
                             openThreadRequests = openThreadRequests,
                             onLaunchOAuth = onLaunchOAuth
@@ -303,10 +341,10 @@ private fun AppRoot(
         }
     }
 
-    UpdateDialog(
+    UpdateSheet(
         state = update,
         onDownload = updates::startDownload,
-        onRestart = updates::install,
+        onInstall = updates::install,
         onRetry = updates::retry,
         onLater = updates::later
     )
@@ -318,13 +356,13 @@ private fun OrchSplashScreen() {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(OrchTheme.colors.background)
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_orch_logo),
             contentDescription = stringResource(R.string.app_name),
             contentScale = ContentScale.Fit,
-            modifier = Modifier.size(OrchDimens.BrandLogoSize)
+            modifier = Modifier.size(72.dp)
         )
     }
 }

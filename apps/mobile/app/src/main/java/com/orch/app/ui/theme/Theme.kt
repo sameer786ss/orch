@@ -1,106 +1,183 @@
 package com.orch.app.ui.theme
 
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
 
-@Immutable
-data class OrchAdaptiveInfo(
-    val isMediumOrWider: Boolean = false,
-    val isExpandedLayout: Boolean = false,
-) {
-    val horizontalMargin: Dp
-        get() = if (isMediumOrWider) 24.dp else 16.dp
-}
+enum class ThemeMode(val key: String, val label: String) {
+    System("system", "System"),
+    Light("light", "Light"),
+    Dark("dark", "Dark");
 
-val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
-
-@Composable
-fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
-    val sizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
-    val isMediumOrWider = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
-    val isExpandedWidth = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
-    val isMediumOrTallerHeight = sizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
-    return remember(isMediumOrWider, isExpandedWidth, isMediumOrTallerHeight) {
-        OrchAdaptiveInfo(
-            isMediumOrWider = isMediumOrWider,
-            isExpandedLayout = isExpandedWidth && isMediumOrTallerHeight
-        )
+    companion object {
+        fun fromKey(key: String?): ThemeMode = entries.firstOrNull { it.key == key } ?: System
     }
 }
 
-object OrchDimens {
-    val ScreenPadding = 16.dp
-    val SectionGap = 16.dp
-    val ItemGap = 8.dp
-    val TightGap = 4.dp
-    val CardPaddingH = 16.dp
-    val CardPaddingV = 12.dp
-    val ButtonHeight = 48.dp
-    val CompactButtonHeight = 40.dp
-    val TouchTarget = 48.dp
-    val TopBarHeight = 64.dp
-    val BrandLogoSize = 72.dp
-    val AvatarLarge = 44.dp
-    val ContentMaxWidth = 720.dp
-    val SupportingPaneWidth = 380.dp
+@Immutable
+data class OrchAdaptiveInfo(
+    val isExpandedLayout: Boolean = false,
+)
+
+val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
+
+val LocalOrchColors = staticCompositionLocalOf { DarkOrchColors }
+
+object OrchTheme {
+    val colors: OrchColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalOrchColors.current
 }
 
-private val OrchColorScheme = darkColorScheme(
-    primary = OrchAccent,
-    onPrimary = OrchBackground,
-    primaryContainer = OrchSurfaceElevated,
-    onPrimaryContainer = OrchTextPrimary,
-    secondary = OrchAccentGlow,
-    onSecondary = OrchBackground,
-    secondaryContainer = OrchSurfaceRaised,
-    onSecondaryContainer = OrchTextPrimary,
-    tertiary = OrchSuccess,
-    onTertiary = OrchBackground,
-    background = OrchBackground,
-    onBackground = OrchTextPrimary,
-    surface = OrchBackground,
-    onSurface = OrchTextPrimary,
-    surfaceVariant = OrchSurface,
-    onSurfaceVariant = OrchTextSecondary,
-    surfaceTint = Color.Transparent,
-    inverseSurface = OrchTextPrimary,
-    inverseOnSurface = OrchBackground,
-    inversePrimary = OrchAccent,
-    surfaceContainerLowest = OrchSurfaceLowest,
-    surfaceContainerLow = OrchSurface,
-    surfaceContainer = OrchSurface,
-    surfaceContainerHigh = OrchSurfaceElevated,
-    surfaceContainerHighest = OrchSurfaceRaised,
-    outline = OrchBorder,
-    outlineVariant = OrchBorderSubtle,
-    scrim = OrchSurfaceLowest,
-    error = OrchError,
-    onError = OrchBackground,
-    errorContainer = OrchErrorContainer,
-    onErrorContainer = OrchOnErrorContainer
+object OrchDimens {
+    val ContentMaxWidth = 720.dp
+    val SupportingPaneWidth = 400.dp
+    val BarHeight = 60.dp
+}
+
+object OrchShapes {
+    val Sheet = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val Bubble = RoundedCornerShape(22.dp)
+    val Code = RoundedCornerShape(18.dp)
+    val Tile = RoundedCornerShape(14.dp)
+    val Menu = RoundedCornerShape(24.dp)
+    val SegmentOuter = 28.dp
+    val SegmentInner = 8.dp
+}
+
+@Composable
+private fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
+    val sizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
+    val isExpandedWidth = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isMediumOrTallerHeight = sizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+    return remember(isExpandedWidth, isMediumOrTallerHeight) {
+        OrchAdaptiveInfo(isExpandedLayout = isExpandedWidth && isMediumOrTallerHeight)
+    }
+}
+
+private val OrchMaterialShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    largeIncreased = RoundedCornerShape(22.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp)
 )
+
+private fun OrchColors.toColorScheme(): ColorScheme = if (isDark) {
+    darkColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = accentContainer,
+        onPrimaryContainer = accentInk,
+        inversePrimary = accentInk,
+        secondary = text,
+        onSecondary = background,
+        secondaryContainer = containerHigh,
+        onSecondaryContainer = text,
+        tertiary = success,
+        onTertiary = background,
+        tertiaryContainer = containerHigh,
+        onTertiaryContainer = success,
+        background = background,
+        onBackground = text,
+        surface = background,
+        onSurface = text,
+        surfaceVariant = container,
+        onSurfaceVariant = textSecondary,
+        surfaceTint = Color.Transparent,
+        inverseSurface = inverse,
+        inverseOnSurface = onInverse,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = error,
+        outline = outline,
+        outlineVariant = containerHigh,
+        scrim = Color.Black,
+        surfaceBright = containerHigh,
+        surfaceContainer = container,
+        surfaceContainerHigh = containerHigh,
+        surfaceContainerHighest = containerHighest,
+        surfaceContainerLow = container,
+        surfaceContainerLowest = background,
+        surfaceDim = background
+    )
+} else {
+    lightColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = accentContainer,
+        onPrimaryContainer = accentInk,
+        inversePrimary = accentInk,
+        secondary = text,
+        onSecondary = background,
+        secondaryContainer = containerHigh,
+        onSecondaryContainer = text,
+        tertiary = success,
+        onTertiary = background,
+        tertiaryContainer = containerHigh,
+        onTertiaryContainer = success,
+        background = background,
+        onBackground = text,
+        surface = background,
+        onSurface = text,
+        surfaceVariant = container,
+        onSurfaceVariant = textSecondary,
+        surfaceTint = Color.Transparent,
+        inverseSurface = inverse,
+        inverseOnSurface = onInverse,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = error,
+        outline = outline,
+        outlineVariant = containerHigh,
+        scrim = Color.Black,
+        surfaceBright = sheet,
+        surfaceContainer = container,
+        surfaceContainerHigh = containerHigh,
+        surfaceContainerHighest = containerHighest,
+        surfaceContainerLow = container,
+        surfaceContainerLowest = background,
+        surfaceDim = container
+    )
+}
 
 @Composable
 fun OrchTheme(
+    darkTheme: Boolean,
     content: @Composable () -> Unit
 ) {
+    val colors = if (darkTheme) DarkOrchColors else LightOrchColors
+    val colorScheme = remember(colors) { colors.toColorScheme() }
     val adaptiveInfo = rememberOrchAdaptiveInfo()
     CompositionLocalProvider(
-        LocalOrchAdaptiveInfo provides adaptiveInfo
+        LocalOrchAdaptiveInfo provides adaptiveInfo,
+        LocalOrchColors provides colors
     ) {
-        MaterialTheme(
-            colorScheme = OrchColorScheme,
-            typography = Typography,
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = OrchMaterialShapes,
+            typography = OrchTypography,
             content = content
         )
     }

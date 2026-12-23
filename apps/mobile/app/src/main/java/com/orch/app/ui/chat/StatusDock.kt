@@ -1,9 +1,7 @@
 package com.orch.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,9 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,140 +24,118 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.model.TaskStepStatus
 import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.components.OrchContextRing
+import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.icons.Symbol
+import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchTheme
 
 @Composable
-fun StatusDock(
+fun TaskSegment(
     status: ThreadStatus,
-    resetKey: Any? = null,
+    shape: Shape,
     modifier: Modifier = Modifier,
+    resetKey: Any? = null,
 ) {
     val steps = status.steps
     if (steps.isEmpty()) return
-
+    val colors = OrchTheme.colors
     var expanded by rememberSaveable(resetKey) { mutableStateOf(false) }
     val activeStep = steps.firstOrNull { it.status == TaskStepStatus.IN_PROGRESS }
     val failedStep = steps.firstOrNull { it.status == TaskStepStatus.FAILED }
-    val completedCount = steps.count { it.status == TaskStepStatus.COMPLETED }
-    val summaryText = activeStep?.title
+    val completed = steps.count { it.status == TaskStepStatus.COMPLETED }
+    val summary = activeStep?.title
         ?: status.title?.takeIf { it.isNotBlank() }
         ?: failedStep?.title
         ?: steps.last().title
-
-    val headStatus = when {
-        activeStep != null -> TaskStepStatus.IN_PROGRESS
-        failedStep != null -> TaskStepStatus.FAILED
-        completedCount == steps.size -> TaskStepStatus.COMPLETED
-        else -> TaskStepStatus.PENDING
-    }
-
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        label = "statusDockChevron",
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "taskChevron"
     )
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(),
+    Surface(
+        shape = shape,
+        color = colors.container,
+        contentColor = colors.text,
+        modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = if (expanded) "Collapse task status" else "Expand task status",
-                ) { expanded = !expanded }
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .semantics {
-                    contentDescription = "$summaryText, $completedCount of ${steps.size} steps completed"
-                },
-        ) {
-            StepStatusGlyph(status = headStatus)
-            Text(
-                text = summaryText,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (activeStep != null) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (activeStep != null) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "$completedCount/${steps.size}",
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 14.dp,
-                modifier = Modifier.rotate(chevronRotation),
-            )
-        }
-
-        AnimatedVisibility(visible = expanded) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) "Collapse steps" else "Expand steps"
+                    ) { expanded = !expanded }
+                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 13.dp)
+                    .semantics { contentDescription = "$summary, $completed of ${steps.size} steps done" }
+            ) {
+                OrchContextRing(
+                    ratio = completed.toFloat() / steps.size,
+                    color = if (failedStep != null) colors.error else colors.accent,
+                    warnAt = 2f
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "$completed/${steps.size}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textTertiary
+                )
+                Symbol(
+                    glyph = Symbols.ExpandLess,
+                    contentDescription = null,
+                    size = 18.dp,
+                    tint = colors.textTertiary,
+                    modifier = Modifier.rotate(rotation)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 168.dp)
+                        .heightIn(max = 220.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
                 ) {
                     steps.forEach { step ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            StepStatusGlyph(status = step.status)
+                            StepGlyph(step.status)
                             Text(
                                 text = step.title,
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (step.status == TaskStepStatus.IN_PROGRESS) {
-                                        FontWeight.Medium
-                                    } else {
-                                        FontWeight.Normal
-                                    },
-                                    textDecoration = if (step.status == TaskStepStatus.COMPLETED) {
-                                        TextDecoration.LineThrough
-                                    } else {
-                                        TextDecoration.None
-                                    },
+                                    fontWeight = if (step.status == TaskStepStatus.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal
                                 ),
                                 color = when (step.status) {
-                                    TaskStepStatus.IN_PROGRESS -> MaterialTheme.colorScheme.onSurface
-                                    TaskStepStatus.FAILED -> MaterialTheme.colorScheme.error
-                                    TaskStepStatus.COMPLETED -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                    TaskStepStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    TaskStepStatus.IN_PROGRESS -> colors.text
+                                    TaskStepStatus.FAILED -> colors.error
+                                    TaskStepStatus.COMPLETED -> colors.textTertiary
+                                    TaskStepStatus.PENDING -> colors.textSecondary
                                 },
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -171,35 +146,14 @@ fun StatusDock(
 }
 
 @Composable
-private fun StepStatusGlyph(status: TaskStepStatus) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(16.dp),
-    ) {
+private fun StepGlyph(status: TaskStepStatus) {
+    val colors = OrchTheme.colors
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
         when (status) {
-            TaskStepStatus.COMPLETED -> Codicon(
-                glyph = Codicons.Check,
-                contentDescription = "Completed",
-                tint = MaterialTheme.colorScheme.tertiary,
-                size = 14.dp,
-            )
-            TaskStepStatus.IN_PROGRESS -> CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.75.dp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            TaskStepStatus.FAILED -> Codicon(
-                glyph = Codicons.Warning,
-                contentDescription = "Failed",
-                tint = MaterialTheme.colorScheme.error,
-                size = 14.dp,
-            )
-            TaskStepStatus.PENDING -> {
-                val dotColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                Canvas(modifier = Modifier.size(6.dp)) {
-                    drawCircle(color = dotColor, style = Stroke(width = 1.5.dp.toPx()))
-                }
-            }
+            TaskStepStatus.COMPLETED -> Symbol(Symbols.CheckCircle, contentDescription = "Done", size = 18.dp, tint = colors.success, filled = true)
+            TaskStepStatus.IN_PROGRESS -> OrchLoader(size = 16.dp, color = colors.accent)
+            TaskStepStatus.FAILED -> Symbol(Symbols.Warning, contentDescription = "Failed", size = 18.dp, tint = colors.error)
+            TaskStepStatus.PENDING -> Symbol(Symbols.RadioButtonUnchecked, contentDescription = "Pending", size = 18.dp, tint = colors.textTertiary)
         }
     }
 }

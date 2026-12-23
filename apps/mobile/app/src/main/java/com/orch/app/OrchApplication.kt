@@ -6,8 +6,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.graphics.ImageDecoder
 import androidx.core.net.toUri
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -20,6 +18,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
 import coil3.size.Dimension
 import coil3.svg.SvgDecoder
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchNetwork
 import io.sentry.android.core.SentryAndroid
@@ -72,13 +72,23 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
         ).apply {
             description = "Completed and failed background tasks"
         }
+        val progress = NotificationChannel(
+            CHANNEL_PROGRESS,
+            "Live progress",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Step-by-step progress of running tasks"
+            setShowBadge(false)
+        }
         manager.createNotificationChannel(interactions)
         manager.createNotificationChannel(runs)
+        manager.createNotificationChannel(progress)
     }
 
     companion object {
         const val CHANNEL_INTERACTIONS = "orch_interactions"
         const val CHANNEL_RUNS = "orch_runs"
+        const val CHANNEL_PROGRESS = "orch_progress"
         private val firebaseLock = Any()
 
         fun ensureFirebaseApp(context: Context) {
@@ -157,8 +167,7 @@ private class NativeAnimatedImageDecoder(
             if (header.rangeEquals(0, WEBP_RIFF) && header.rangeEquals(8, WEBP_VP8X) && header.request(21)) {
                 val vp8xHeader = ByteArray(21)
                 header.readFully(vp8xHeader)
-                // VP8X flags byte is at offset 20; bit 1 (0x02) marks animated WebP.
-                return (vp8xHeader[20].toInt() and 0x02) != 0
+                return (vp8xHeader[20].toInt() and VP8X_ANIMATION_FLAG) != 0
             }
             return false
         }
@@ -168,6 +177,7 @@ private class NativeAnimatedImageDecoder(
             val GIF_HEADER_87A = "GIF87a".encodeUtf8()
             val WEBP_RIFF = "RIFF".encodeUtf8()
             val WEBP_VP8X = "WEBPVP8X".encodeUtf8()
+            const val VP8X_ANIMATION_FLAG = 0x02
         }
     }
 }

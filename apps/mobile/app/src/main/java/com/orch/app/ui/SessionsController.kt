@@ -2,7 +2,7 @@ package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.model.RunStatus
+import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
@@ -15,9 +15,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 fun sessionUpdatedMillis(iso: String?): Long =
     iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
-
-fun ThreadSummary.isRunning(): Boolean =
-    activeRunStatus == RunStatus.RUNNING || activeRunStatus == RunStatus.WAITING_INTERACTION
 
 class SessionsController(
     private val scope: CoroutineScope,
@@ -52,6 +49,16 @@ class SessionsController(
             val updated = (state.sessions.filterNot { it.id == thread.id } + thread)
                 .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
             state.copy(sessions = updated, sessionsFailed = false)
+        }
+    }
+
+    fun applyTaskStatus(threadId: String, status: ThreadStatus?) {
+        workspaceState.update { state ->
+            val index = state.sessions.indexOfFirst { it.id == threadId }
+            if (index < 0) return@update state
+            val updated = state.sessions[index].copy(taskStatus = status)
+            if (refreshing) mutatedDuringRefresh[threadId] = updated
+            state.copy(sessions = state.sessions.toMutableList().also { it[index] = updated })
         }
     }
 

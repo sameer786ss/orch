@@ -218,6 +218,7 @@ async function main() {
     onInteractionResolved: (userId, interaction) =>
       push.notifyInteractionResolved(userId, interaction),
     onRunFinished: (userId, thread, run) => push.notifyRunFinished(userId, thread, run),
+    onStatusUpdated: (userId, thread, status) => push.notifyRunProgress(userId, thread, status),
     onError: (err, context) => {
       pinoLogger.error({ err, context }, "orch harness error");
       Sentry.withScope((scope) => {

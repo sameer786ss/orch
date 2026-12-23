@@ -3,7 +3,6 @@ package com.orch.app.ui.chat
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,13 +16,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -34,12 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.chat.ChatRow
@@ -54,70 +53,87 @@ import com.orch.app.protocol.TimelineBlock
 import com.orch.app.protocol.WorkedItem
 import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.WorkedToolCallStatus
-import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
+import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchNotice
 import com.orch.app.ui.components.formatTokenCount
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
-import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.icons.Symbol
+import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+private val Whitespace = Regex("\\s+")
+private const val USER_PROMPT_COLLAPSED_LINES = 6
+private const val MAX_FILE_CHIPS = 3
+private val WriteToolNames = setOf("write_file", "replace_file_content", "multi_replace_file_content")
+
+@Immutable
+data class ChangedFile(val path: String, val name: String)
+
+fun changedFiles(items: List<WorkedItem>): List<ChangedFile> =
+    items.asSequence()
+        .filterIsInstance<WorkedItem.ToolCall>()
+        .filter { call ->
+            call.toolName in WriteToolNames &&
+                call.isError != true &&
+                call.status != WorkedToolCallStatus.ERROR &&
+                call.status != WorkedToolCallStatus.DENIED
+        }
+        .mapNotNull { call ->
+            val path = call.display.fullPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            ChangedFile(path = path, name = call.display.filename ?: path.substringAfterLast('/'))
+        }
+        .distinctBy { it.path }
+        .toList()
+
+fun isWriteTool(toolName: String): Boolean = toolName in WriteToolNames
+
 @Composable
 fun ChatRowView(
     row: ChatRow,
     onOpenWork: (WorkRow) -> Unit,
+    onOpenFile: (String) -> Unit,
 ) {
     when (row) {
-        is UserRow -> UserBubble(row)
-        is WorkRow -> WorkBlock(row, onOpenWork)
+        is UserRow -> UserMessage(row)
+        is WorkRow -> WorkLine(row, onOpenWork, onOpenFile)
         is TextRow -> SelectionContainer { ChatMarkdown(row.text) }
-        is CompactionRow -> CompactionBanner(row.block)
-        is PendingRow -> ActiveStatusRow(
-            label = row.label,
-            modifier = Modifier
-                .heightIn(min = 32.dp)
-                .padding(vertical = 4.dp)
-        )
-        is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
-        is CopyRow -> CopyAction(row.text, ts = row.ts)
+        is CompactionRow -> CompactionLine(row.block)
+        is PendingRow -> ActiveStatusRow(label = row.label, modifier = Modifier.heightIn(min = 32.dp))
+        is NoticeRow -> OrchNotice(text = row.text, isError = row.isError)
+        is CopyRow -> TurnActions(row.text, ts = row.ts)
     }
 }
 
 @Composable
 internal fun ActiveStatusRow(
     label: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accent: Boolean = false
 ) {
+    val colors = OrchTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(14.dp),
-            strokeWidth = 1.5.dp
-        )
+        OrchLoader(size = 16.dp, color = colors.accent)
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = "tnum"
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
+            color = if (accent) colors.accentInk else colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
-private val Whitespace = Regex("\\s+")
-private const val USER_PROMPT_COLLAPSED_LINES = 6
-
-private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.ui.unit.Dp) =
+private fun Modifier.maxWidthFraction(fraction: Float, maxCap: Dp) =
     layout { measurable, constraints ->
         val maxPx = (constraints.maxWidth * fraction).toInt().coerceAtMost(maxCap.roundToPx())
         val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = maxPx))
@@ -128,159 +144,93 @@ private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UserBubble(
-    row: UserRow,
-) {
+private fun UserMessage(row: UserRow) {
+    val colors = OrchTheme.colors
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
         if (row.attachments.isNotEmpty()) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                row.attachments.forEach { attachment ->
-                    AttachmentChip(attachment)
-                }
+                row.attachments.forEach { attachment -> SentAttachment(attachment) }
             }
         }
         if (row.text.isNotBlank()) {
             var expanded by rememberSaveable(row.key) { mutableStateOf(false) }
-            var hasOverflow by remember(row.key, row.text) { mutableStateOf(false) }
+            var overflowing by remember(row.key, row.text) { mutableStateOf(false) }
             Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = OrchShapes.Bubble,
+                color = colors.containerHigh,
+                contentColor = colors.text,
                 modifier = Modifier
-                    .maxWidthFraction(0.82f, 460.dp)
-                    .animateContentSize()
+                    .maxWidthFraction(0.84f, 480.dp)
+                    .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = row.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
-                            overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { result ->
-                                if (!expanded) {
-                                    hasOverflow = result.hasVisualOverflow
-                                }
-                            }
-                        )
-                    }
-                    if (hasOverflow || expanded) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .minimumInteractiveComponentSize()
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .clickable(role = Role.Button) { expanded = !expanded }
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (expanded) "Show less" else "Show more",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Codicon(
-                                glyph = Codicons.ChevronDown,
-                                contentDescription = if (expanded) "Collapse prompt" else "Expand prompt",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp,
-                                modifier = Modifier.rotate(if (expanded) 180f else 0f)
-                            )
-                        }
-                    }
+                SelectionContainer {
+                    Text(
+                        text = row.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result -> if (!expanded) overflowing = result.hasVisualOverflow },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
             }
-        }
-        if (row.text.isNotBlank() || row.ts != null) {
-            CopyAction(
-                text = row.text,
-                ts = row.ts,
-                contentDescription = "Copy prompt",
-                clipLabel = "prompt",
-                alignEnd = true
-            )
+            if (overflowing || expanded) {
+                Text(
+                    text = if (expanded) "Show less" else "Show more",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AttachmentChip(
-    attachment: AttachmentInput,
-) {
-    val imageModel = attachment.dataUrl
-    val normalizedMime = attachment.mime.trim().lowercase(Locale.ROOT)
-    val isImage = normalizedMime.startsWith("image/")
-    val imageDescription = remember(attachment) {
-        listOfNotNull(attachment.name, attachment.mime.takeIf { it.isNotBlank() }).joinToString(", ")
-    }
-    when {
-        isImage -> Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.size(72.dp)
+private fun SentAttachment(attachment: AttachmentInput) {
+    val colors = OrchTheme.colors
+    val mime = attachment.mime.trim().lowercase(Locale.ROOT)
+    if (mime.startsWith("image/")) {
+        AsyncImage(
+            model = attachment.dataUrl,
+            contentDescription = attachment.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(16.dp))
+        )
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = colors.container,
+            contentColor = colors.text
         ) {
-            AsyncImage(
-                model = imageModel,
-                contentDescription = imageDescription,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        else -> {
-            val detailLabel = remember(normalizedMime) {
-                normalizedMime
-                    .substringAfter('/', "")
-                    .substringBefore(';')
-                    .trim()
-                    .takeIf { it.isNotEmpty() && it != "octet-stream" }
-                    ?.uppercase(Locale.ROOT)
-            }
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .padding(start = 10.dp, end = 14.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    FileIcon(
-                        name = attachment.name,
-                        size = 15.dp
-                    )
-                    Text(
-                        text = attachment.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 200.dp)
-                    )
-                    if (detailLabel != null) {
-                        Text(
-                            text = detailLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
+                FileIcon(name = attachment.name, size = 16.dp)
+                Text(
+                    text = attachment.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 200.dp)
+                )
             }
         }
     }
@@ -296,11 +246,11 @@ internal fun liveWorkStatus(items: List<WorkedItem>): String {
                 .replace(Whitespace, " ")
                 .trim()
             val prefix = if (item.status == WorkedToolCallStatus.WAITING_APPROVAL) {
-                "Waiting approval: ${item.display.label}"
+                "Waiting for approval"
             } else {
                 item.display.activeLabel
             }
-            return if (target.isNotEmpty()) "$prefix $target" else prefix
+            return if (target.isNotEmpty() && item.status != WorkedToolCallStatus.WAITING_APPROVAL) "$prefix $target" else prefix
         }
         if (item is WorkedItem.Thought && item.finishedAt == null) {
             return "Thinking"
@@ -309,136 +259,173 @@ internal fun liveWorkStatus(items: List<WorkedItem>): String {
     return "Working"
 }
 
-@Composable
-private fun WorkBlock(
-    row: WorkRow,
-    onOpenWork: (WorkRow) -> Unit
-) {
-    val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
-    val dur = formatDurationSeconds(liveMs, live = row.live)
-    val stepCount = if (row.items.isNotEmpty()) "${row.items.size} ${if (row.items.size == 1) "step" else "steps"}" else null
-    val title = when {
-        row.live -> {
-            val status = liveWorkStatus(row.items)
-            listOfNotNull(status, dur, stepCount).joinToString(" · ")
-        }
-        row.stopped -> listOfNotNull("Stopped", dur, stepCount).joinToString(" · ")
-        else -> listOfNotNull(if (dur != null) "Worked for $dur" else "Worked", stepCount).joinToString(" · ")
-    }
+internal fun stepCountLabel(count: Int): String? =
+    if (count > 0) "$count ${if (count == 1) "step" else "steps"}" else null
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkLine(
+    row: WorkRow,
+    onOpenWork: (WorkRow) -> Unit,
+    onOpenFile: (String) -> Unit
+) {
+    val colors = OrchTheme.colors
+    val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
+    val duration = formatDurationSeconds(liveMs, live = row.live)
+    val steps = stepCountLabel(row.items.size)
+    val title = when {
+        row.live -> listOfNotNull(liveWorkStatus(row.items), duration, steps).joinToString(" · ")
+        row.stopped -> listOfNotNull("Stopped", duration, steps).joinToString(" · ")
+        else -> listOfNotNull(if (duration != null) "Worked for $duration" else "Worked", steps).joinToString(" · ")
+    }
+    val files = remember(row.items) { changedFiles(row.items) }
     val hasItems = row.items.isNotEmpty()
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(MaterialTheme.shapes.extraSmall)
-            .then(
-                if (hasItems) {
-                    Modifier.clickable(role = Role.Button) { onOpenWork(row) }
-                } else {
-                    Modifier
-                }
-            )
-            .padding(vertical = 4.dp)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        if (row.live) {
-            ActiveStatusRow(
-                label = title,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-        } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .then(if (hasItems) Modifier.clickable(role = Role.Button) { onOpenWork(row) } else Modifier)
+                .padding(vertical = 4.dp)
+        ) {
+            if (row.live) {
+                OrchLoader(size = 16.dp, color = colors.accent)
+            } else {
+                Symbol(
+                    glyph = if (row.stopped) Symbols.Stop else Symbols.Checklist,
+                    contentDescription = null,
+                    size = 18.dp,
+                    tint = colors.textSecondary
+                )
+            }
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
+            if (hasItems) {
+                Symbol(
+                    glyph = Symbols.ChevronRight,
+                    contentDescription = "View activity",
+                    size = 18.dp,
+                    tint = colors.textTertiary,
+                    autoMirror = true
+                )
+            }
         }
-        if (hasItems) {
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = "View activity details",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                autoMirror = true
+        if (!row.live && files.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                files.take(MAX_FILE_CHIPS).forEach { file ->
+                    FileChip(name = file.name, onClick = { onOpenFile(file.path) })
+                }
+                if (files.size > MAX_FILE_CHIPS) {
+                    FileChip(name = "+${files.size - MAX_FILE_CHIPS}", showIcon = false, onClick = { onOpenWork(row) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FileChip(
+    name: String,
+    onClick: () -> Unit,
+    showIcon: Boolean = true
+) {
+    val colors = OrchTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = colors.container,
+        contentColor = colors.text
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .padding(start = if (showIcon) 9.dp else 12.dp, end = 12.dp)
+        ) {
+            if (showIcon) FileIcon(name = name, size = 16.dp)
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp)
             )
         }
     }
 }
 
 @Composable
-private fun CompactionBanner(block: TimelineBlock.Compaction) {
+private fun CompactionLine(block: TimelineBlock.Compaction) {
+    val colors = OrchTheme.colors
     val live = block.status == "running"
     val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
-    val dur = formatDurationSeconds(liveMs, live = live)
-    val label = when {
-        live ->
-            if (dur != null) "Compacting context (${block.thresholdPct}%) · $dur"
-            else "Compacting context (${block.thresholdPct}%)"
-        block.status == "failed" -> "Context compaction failed"
-        else -> buildString {
-            append("Context compacted (${formatTokenCount(block.tokensBefore)} → ${formatTokenCount(block.tokensAfter ?: 0L)})")
-            if (dur != null) append(" · $dur")
-        }
-    }
+    val duration = formatDurationSeconds(liveMs, live = live)
     if (live) {
         ActiveStatusRow(
-            label = label,
-            modifier = Modifier
-                .heightIn(min = 32.dp)
-                .padding(vertical = 4.dp)
+            label = listOfNotNull("Compacting context", duration).joinToString(" · "),
+            modifier = Modifier.heightIn(min = 32.dp)
         )
         return
     }
-    val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
-    if (summary == null) {
-        OrchBanner(text = label, isError = block.status == "failed")
+    if (block.status == "failed") {
+        OrchNotice(text = "Context compaction failed", isError = true)
         return
     }
+    val label = buildString {
+        append("Context compacted · ${formatTokenCount(block.tokensBefore)} → ${formatTokenCount(block.tokensAfter ?: 0L)}")
+        if (duration != null) append(" · $duration")
+    }
+    val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
     var expanded by rememberSaveable(block.id) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .heightIn(min = 32.dp)
-                .clip(MaterialTheme.shapes.extraSmall)
-                .clickable(role = Role.Button) { expanded = !expanded }
+                .clip(RoundedCornerShape(10.dp))
+                .then(if (summary != null) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
                 .padding(vertical = 4.dp)
         ) {
+            Symbol(glyph = Symbols.Compress, contentDescription = null, size = 18.dp, tint = colors.textSecondary)
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = if (block.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
-            Codicon(
-                glyph = if (expanded) Codicons.ChevronDown else Codicons.ChevronRight,
-                contentDescription = if (expanded) "Collapse summary" else "Expand summary",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                autoMirror = !expanded
-            )
+            if (summary != null) {
+                Symbol(
+                    glyph = if (expanded) Symbols.ExpandLess else Symbols.ExpandMore,
+                    contentDescription = if (expanded) "Hide summary" else "Show summary",
+                    size = 18.dp,
+                    tint = colors.textTertiary
+                )
+            }
         }
-        AnimatedVisibility(visible = expanded) {
-            SelectionContainer {
-                Box(modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
-                    ChatMarkdown(
-                        text = summary,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        compact = true
-                    )
+        if (summary != null) {
+            AnimatedVisibility(visible = expanded) {
+                SelectionContainer {
+                    Box(modifier = Modifier.padding(start = 26.dp, top = 4.dp, bottom = 4.dp)) {
+                        ChatMarkdown(text = summary, color = colors.textSecondary, compact = true)
+                    }
                 }
             }
         }
@@ -452,60 +439,33 @@ private fun formatMessageTime(ts: Long?): String? {
 }
 
 @Composable
-private fun CopyAction(
-    text: String,
-    ts: Long? = null,
-    contentDescription: String = "Copy response",
-    clipLabel: String = "response",
-    alignEnd: Boolean = false
-) {
+private fun TurnActions(text: String, ts: Long?) {
+    val colors = OrchTheme.colors
     val locale = Locale.getDefault()
-    val timeText = remember(ts, locale) { formatMessageTime(ts) }
-    val hasCopy = text.isNotBlank()
-    if (!hasCopy && timeText == null) return
-
-    val copyButtonSize = 32.dp
-    val copyIconSize = 16.dp
-    val copyIconInset = (copyButtonSize - copyIconSize) / 2
-
+    val time = remember(ts, locale) { formatMessageTime(ts) }
+    if (text.isBlank() && time == null) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(
-            space = 0.dp,
-            alignment = if (alignEnd) Alignment.End else Alignment.Start
-        ),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (hasCopy) {
-                    Modifier.offset(x = if (alignEnd) copyIconInset else -copyIconInset)
-                } else {
-                    Modifier
-                }
-            )
+            .offset(x = (-8).dp)
     ) {
-        if (alignEnd && timeText != null) {
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-            )
-        }
-        if (hasCopy) {
+        if (text.isNotBlank()) {
             OrchCopyButton(
                 text = text,
-                clipLabel = clipLabel,
-                contentDescription = contentDescription,
-                iconSize = copyIconSize,
-                buttonSize = copyButtonSize,
-                defaultTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                clipLabel = "response",
+                contentDescription = "Copy response",
+                size = 34.dp,
+                iconSize = 18.dp
             )
         }
-        if (!alignEnd && timeText != null) {
+        if (time != null) {
             Text(
-                text = timeText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                text = time,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.textTertiary,
+                modifier = Modifier.padding(start = if (text.isNotBlank()) 0.dp else 8.dp)
             )
         }
     }

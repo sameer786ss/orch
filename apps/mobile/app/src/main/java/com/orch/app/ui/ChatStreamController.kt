@@ -676,6 +676,7 @@ class ChatStreamController(
                 }
             }
             is UserEvent.StatusUpdated -> {
+                sessionsController.applyTaskStatus(ev.threadId, ev.status)
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
                     state.copy(

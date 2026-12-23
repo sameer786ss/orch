@@ -10,133 +10,141 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.orch.app.R
 
+private const val DisplayWidth = 108f
+
 @OptIn(ExperimentalTextApi::class)
-private fun variableFont(resId: Int, weight: FontWeight) = Font(
-    resId,
-    weight,
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight))
+private fun monaSans(weight: Int) = Font(
+    R.font.mona_sans,
+    FontWeight(weight),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight))
 )
 
-val HubotSansFontFamily = FontFamily(
-    variableFont(R.font.hubot_sans, FontWeight.Normal),
-    variableFont(R.font.hubot_sans, FontWeight.Medium),
-    variableFont(R.font.hubot_sans, FontWeight.SemiBold),
-    variableFont(R.font.hubot_sans, FontWeight.Bold),
-    variableFont(R.font.hubot_sans, FontWeight.ExtraBold)
+@OptIn(ExperimentalTextApi::class)
+private fun hubotSans(weight: Int) = Font(
+    R.font.hubot_sans,
+    FontWeight(weight),
+    variationSettings = FontVariation.Settings(
+        FontVariation.weight(weight),
+        FontVariation.width(DisplayWidth)
+    )
 )
 
-val MonaSansFontFamily = FontFamily(
-    variableFont(R.font.mona_sans, FontWeight.Normal),
-    variableFont(R.font.mona_sans, FontWeight.Medium),
-    variableFont(R.font.mona_sans, FontWeight.SemiBold),
-    variableFont(R.font.mona_sans, FontWeight.Bold),
-    variableFont(R.font.mona_sans, FontWeight.ExtraBold)
+val MonaSans = FontFamily(
+    monaSans(400),
+    monaSans(500),
+    monaSans(600),
+    monaSans(700)
 )
 
-val Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 57.sp,
-        lineHeight = 64.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    displayMedium = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 45.sp,
-        lineHeight = 52.sp,
-        letterSpacing = (-0.25).sp
-    ),
+val HubotSans = FontFamily(
+    hubotSans(600),
+    hubotSans(700),
+    hubotSans(800)
+)
+
+val MonaspaceNeon = FontFamily(
+    Font(R.font.monaspace_neon_regular, FontWeight.Normal),
+    Font(R.font.monaspace_neon_semibold, FontWeight.SemiBold)
+)
+
+val OrchTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = (-0.5).sp
+        fontFamily = HubotSans,
+        fontWeight = FontWeight(700),
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 40.sp,
-        letterSpacing = (-0.4).sp
+        fontFamily = HubotSans,
+        fontWeight = FontWeight(800),
+        fontSize = 40.sp,
+        lineHeight = 43.sp,
+        letterSpacing = (-1.2).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
+        fontFamily = HubotSans,
+        fontWeight = FontWeight(700),
+        fontSize = 32.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.25).sp
+        letterSpacing = (-0.64).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.15).sp
+        fontFamily = HubotSans,
+        fontWeight = FontWeight(700),
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.22).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 28.sp,
+        fontFamily = MonaSans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = HubotSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp
+        lineHeight = 21.sp,
+        letterSpacing = 0.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = HubotSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
+        fontSize = 17.sp,
+        lineHeight = 23.sp,
+        letterSpacing = 0.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp
+        lineHeight = 25.sp,
+        letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.2.sp
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.25.sp
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
+        letterSpacing = 0.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.25.sp
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = MonaSansFontFamily,
+        fontFamily = MonaSans,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
+        fontSize = 12.5.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.sp
     )
+)
+
+val CodeTextStyle = TextStyle(
+    fontFamily = MonaspaceNeon,
+    fontWeight = FontWeight.Normal,
+    fontSize = 12.5.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.sp
 )

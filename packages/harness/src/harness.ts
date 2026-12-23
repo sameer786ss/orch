@@ -16,6 +16,7 @@ import {
   type SteerRunRequestDto,
   type ThinkingLevel,
   type ThreadSnapshotResponseDto,
+  type ThreadStatusDto,
   type ThreadSummaryDto,
   type TimelineBlockDto,
   type WorkedItemDto,
@@ -88,6 +89,11 @@ export interface OrchHarnessDeps {
     userId: string,
     thread: StoredThreadRecord,
     run: RunInfoDto,
+  ) => Promise<void>;
+  onStatusUpdated?: (
+    userId: string,
+    thread: StoredThreadRecord,
+    status: ThreadStatusDto | null,
   ) => Promise<void>;
   onError?: (err: unknown, context: string) => void;
 }
@@ -1057,6 +1063,9 @@ export class OrchHarness {
                 threadId,
                 status: nextStatus,
               });
+              void this.deps.onStatusUpdated
+                ?.(userId, currentThread, nextStatus)
+                .catch(() => undefined);
               toolResultPayload = { status: nextStatus };
             } else if (composioToolNames.has(toolName) && composioMetaSessionId) {
               toolResultPayload = await this.deps.gateway.executeComposioMetaTool(

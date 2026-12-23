@@ -1,286 +1,423 @@
 package com.orch.app.ui.chat
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
-import com.orch.app.ui.components.OrchPrimaryButton
-import com.orch.app.ui.components.OrchSecondaryButton
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchWarning
+import com.orch.app.ui.components.OrchButton
+import com.orch.app.ui.components.OrchButtonStyle
+import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchMenuItem
+import com.orch.app.ui.icons.Symbol
+import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTheme
 
 @Composable
-internal fun InteractionDock(
-    interactions: List<Interaction>,
-    submittingInteractions: Set<String>,
-    onApproveTool: ((String, ApprovalDecision) -> Unit)?,
-    onRespondQuestion: ((String, String) -> Unit)?,
-    modifier: Modifier = Modifier,
+fun InteractionSegment(
+    interaction: Interaction,
+    submitting: Boolean,
+    workspaceName: String,
+    shape: Shape,
+    onApprove: (String, ApprovalDecision) -> Unit,
+    onRespond: (String, String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    if (interactions.isEmpty()) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(max = 300.dp)
-            .verticalScroll(rememberScrollState()),
+    val colors = OrchTheme.colors
+    Surface(
+        shape = shape,
+        color = colors.container,
+        contentColor = colors.text,
+        modifier = modifier.fillMaxWidth()
     ) {
-        interactions.forEachIndexed { index, interaction ->
-            if (index > 0) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-            when (interaction) {
-                is Interaction.Approval -> if (onApproveTool != null) {
-                    DockedApprovalCard(
-                        interaction = interaction,
-                        submitting = interaction.id in submittingInteractions,
-                        onApprove = onApproveTool,
-                    )
-                }
-                is Interaction.Question -> if (onRespondQuestion != null) {
-                    DockedQuestionCard(
-                        interaction = interaction,
-                        submitting = interaction.id in submittingInteractions,
-                        onRespond = onRespondQuestion,
-                    )
-                }
-            }
+        when (interaction) {
+            is Interaction.Approval -> ApprovalContent(interaction, submitting, workspaceName, onApprove)
+            is Interaction.Question -> QuestionContent(interaction, submitting, onRespond)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DockedApprovalCard(
+private fun SegmentHeader(glyph: String, label: String, trailing: String? = null) {
+    val colors = OrchTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Symbol(glyph = glyph, contentDescription = null, size = 18.dp, tint = colors.accentInk, filled = true)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textSecondary
+        )
+        Spacer(Modifier.weight(1f))
+        if (trailing != null) {
+            Text(
+                text = trailing,
+                style = CodeTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                color = colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.StartEllipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApprovalContent(
     interaction: Interaction.Approval,
     submitting: Boolean,
-    onApprove: (interactionId: String, decision: ApprovalDecision) -> Unit,
+    workspaceName: String,
+    onApprove: (String, ApprovalDecision) -> Unit
 ) {
-    val cwd = interaction.cwd.trim().takeIf { it.isNotEmpty() }
-
+    val colors = OrchTheme.colors
+    var menuOpen by remember(interaction.id) { mutableStateOf(false) }
+    val chevron by animateFloatAsState(
+        targetValue = if (menuOpen) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "approvalMenu"
+    )
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 14.dp, top = 16.dp, bottom = 14.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Codicon(
-                glyph = Codicons.Terminal,
-                contentDescription = null,
-                tint = OrchWarning,
-                size = 16.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Run command",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (cwd != null) {
-                    Text(
-                        text = cwd,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
+        SegmentHeader(
+            glyph = Symbols.Terminal,
+            label = "Run command",
+            trailing = interaction.cwd.trim().takeIf { it.isNotEmpty() }
+        )
+        Text(
+            text = "Allow Orch to run this?",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
+        )
         Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(16.dp),
+            color = colors.containerHigh,
+            contentColor = colors.text,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 140.dp),
+                .heightIn(max = 140.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 SelectionContainer {
-                    Text(
-                        text = interaction.command,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Text(text = interaction.command, style = CodeTextStyle.copy(lineHeight = MaterialTheme.typography.bodySmall.lineHeight))
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+        ) {
+            OrchButton(
+                text = "Deny",
+                onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
+                style = OrchButtonStyle.Tonal,
+                enabled = !submitting,
+                modifier = Modifier.weight(1f)
+            )
+            Box(modifier = Modifier.weight(1.5f)) {
+                SplitButtonLayout(
+                    leadingButton = {
+                        SplitButtonDefaults.LeadingButton(
+                            onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
+                            enabled = !submitting,
+                            shapes = SplitButtonDefaults.leadingButtonShapesFor(ApprovalButtonHeight),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accent,
+                                contentColor = colors.onAccent,
+                                disabledContainerColor = colors.accent.copy(alpha = 0.5f),
+                                disabledContentColor = colors.onAccent
+                            ),
+                            elevation = null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = ApprovalButtonHeight)
+                        ) {
+                            if (submitting) {
+                                OrchLoader(size = 18.dp, color = colors.onAccent)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(text = "Allow once", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    },
+                    trailingButton = {
+                        SplitButtonDefaults.TrailingButton(
+                            checked = menuOpen,
+                            onCheckedChange = { menuOpen = it },
+                            enabled = !submitting,
+                            shapes = SplitButtonDefaults.trailingButtonShapesFor(ApprovalButtonHeight),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accent,
+                                contentColor = colors.onAccent,
+                                disabledContainerColor = colors.accent.copy(alpha = 0.5f),
+                                disabledContentColor = colors.onAccent
+                            ),
+                            elevation = null,
+                            modifier = Modifier.heightIn(min = ApprovalButtonHeight)
+                        ) {
+                            Symbol(
+                                glyph = Symbols.ExpandMore,
+                                contentDescription = "More ways to allow",
+                                size = 22.dp,
+                                modifier = Modifier.rotate(chevron)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    shape = OrchShapes.Menu,
+                    containerColor = colors.menu,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp
+                ) {
+                    OrchMenuItem(
+                        glyph = Symbols.Check,
+                        title = "Allow once",
+                        detail = "Only this command, this time",
+                        modifier = Modifier.width(300.dp),
+                        onClick = {
+                            menuOpen = false
+                            onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE)
+                        }
+                    )
+                    OrchMenuItem(
+                        glyph = Symbols.Terminal,
+                        title = "Always allow this command",
+                        detail = interaction.command.lineSequence().firstOrNull()?.trim().orEmpty(),
+                        monoDetail = true,
+                        modifier = Modifier.width(300.dp),
+                        onClick = {
+                            menuOpen = false
+                            onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND)
+                        }
+                    )
+                    OrchMenuItem(
+                        glyph = Symbols.DeployedCode,
+                        title = "Always allow in $workspaceName",
+                        detail = "Any command in this workspace",
+                        modifier = Modifier.width(300.dp),
+                        onClick = {
+                            menuOpen = false
+                            onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_WORKSPACE)
+                        }
                     )
                 }
             }
         }
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            OrchPrimaryButton(
-                text = "Allow once",
-                compact = true,
-                enabled = !submitting,
-                loading = submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
-            )
-            OrchSecondaryButton(
-                text = "Deny",
-                compact = true,
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
-            )
-            OrchSecondaryButton(
-                text = "Allow everywhere",
-                compact = true,
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND) },
-            )
-            OrchSecondaryButton(
-                text = "Allow workspace",
-                compact = true,
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_WORKSPACE) },
-            )
-        }
     }
 }
 
+private val ApprovalButtonHeight = 48.dp
+
 @Composable
-private fun DockedQuestionCard(
+private fun QuestionContent(
     interaction: Interaction.Question,
     submitting: Boolean,
-    onRespond: (interactionId: String, answer: String) -> Unit,
+    onRespond: (String, String) -> Unit
 ) {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val answerState = key(interaction.id) { rememberTextFieldState() }
-    val canSubmit = !submitting && answerState.text.isNotBlank()
+    val colors = OrchTheme.colors
+    val keyboard = LocalSoftwareKeyboardController.current
     val hasOptions = interaction.options.isNotEmpty()
-    val showFreeText = interaction.allowFreeText || !hasOptions
+    val allowCustom = interaction.allowFreeText || !hasOptions
+    var selected by rememberSaveable(interaction.id) { mutableStateOf<String?>(null) }
+    var custom by rememberSaveable(interaction.id) { mutableStateOf(!hasOptions) }
+    val answerState = key(interaction.id) { rememberTextFieldState() }
+    val answer = if (custom) answerState.text.toString().trim() else selected.orEmpty()
+    val canSend = !submitting && answer.isNotEmpty()
 
-    fun submitAsk() {
-        val custom = answerState.text.toString().trim()
-        if (!submitting && custom.isNotEmpty()) {
-            keyboardController?.hide()
-            onRespond(interaction.id, custom)
-        }
+    fun send() {
+        if (!canSend) return
+        keyboard?.hide()
+        onRespond(interaction.id, answer)
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp)
     ) {
+        Box(modifier = Modifier.padding(horizontal = 2.dp)) {
+            SegmentHeader(glyph = Symbols.Help, label = "Orch is asking")
+        }
         Text(
             text = interaction.question,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
         )
-
-        if (hasOptions) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                interaction.options.forEach { opt ->
-                    OutlinedCard(
-                        onClick = {
-                            keyboardController?.hide()
-                            onRespond(interaction.id, opt)
-                        },
-                        enabled = !submitting,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = OrchDimens.TouchTarget),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = opt,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
+        interaction.options.forEach { option ->
+            val isSelected = !custom && selected == option
+            OptionRow(
+                selected = isSelected,
+                enabled = !submitting,
+                onClick = {
+                    custom = false
+                    selected = option
                 }
+            ) {
+                Text(text = option, style = MaterialTheme.typography.bodyMedium)
             }
         }
-
-        if (showFreeText) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OutlinedTextField(
+        if (allowCustom) {
+            if (hasOptions) {
+                OptionRow(
+                    selected = custom,
+                    enabled = !submitting,
+                    onClick = { custom = true },
+                    glyph = Symbols.Edit
+                ) {
+                    Text(
+                        text = "Something else…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (custom) colors.text else colors.textSecondary
+                    )
+                }
+            }
+            AnimatedVisibility(visible = custom) {
+                BasicTextField(
                     state = answerState,
                     enabled = !submitting,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    placeholder = {
-                        Text(if (hasOptions) "Or type a response…" else "Type your response…")
-                    },
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text),
+                    cursorBrush = SolidColor(colors.accent),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Send
                     ),
-                    onKeyboardAction = KeyboardActionHandler { if (canSubmit) submitAsk() },
-                    modifier = Modifier.weight(1f),
-                )
-                OrchPrimaryButton(
-                    text = "Submit",
-                    compact = true,
-                    enabled = canSubmit,
-                    loading = submitting,
-                    onClick = ::submitAsk,
+                    onKeyboardAction = KeyboardActionHandler { send() },
+                    decorator = { inner ->
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.containerHigh)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            if (answerState.text.isEmpty()) {
+                                Text(
+                                    text = "Type your answer",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textTertiary
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
                 )
             }
         }
+        Row(
+            horizontalArrangement = Arrangement.End,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+        ) {
+            OrchButton(
+                text = "Send answer",
+                onClick = ::send,
+                enabled = canSend,
+                loading = submitting,
+                height = 40.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun OptionRow(
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    glyph: String? = null,
+    content: @Composable () -> Unit
+) {
+    val colors = OrchTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) colors.containerHigh else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Symbol(
+            glyph = glyph ?: if (selected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
+            contentDescription = null,
+            size = 20.dp,
+            tint = if (selected) colors.accent else colors.textTertiary
+        )
+        Box(modifier = Modifier.weight(1f)) { content() }
     }
 }

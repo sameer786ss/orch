@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 
 data class WorkspaceUi(
     val workspaces: List<WorkspaceRef> = emptyList(),
+    val workspacesLoaded: Boolean = false,
     val workspacesFailed: Boolean = false,
     val activeWorkspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
     val activeWorkspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
@@ -92,12 +93,13 @@ class WorkspaceController(
     private var workspacesJob: Job? = null
     private var createWorkspaceJob: Job? = null
     private var selectionEpoch = 0L
+    private var openArtifactWorkspace: String? = null
 
     suspend fun applyWorkspaces(remote: List<WorkspaceRef>) {
         val epoch = selectionEpoch
         val savedUri = preferences.activeWorkspaceUri.first()
         if (selectionEpoch != epoch) {
-            workspaceState.update { it.copy(workspaces = remote, workspacesFailed = false) }
+            workspaceState.update { it.copy(workspaces = remote, workspacesLoaded = true, workspacesFailed = false) }
             return
         }
         val preferredUri = if (isThreadStarted()) currentWorkspaceUri() else savedUri
@@ -109,6 +111,7 @@ class WorkspaceController(
         workspaceState.update {
             it.copy(
                 workspaces = remote,
+                workspacesLoaded = true,
                 workspacesFailed = false,
                 activeWorkspaceUri = activeUri,
                 activeWorkspaceLabel = activeLabel,
@@ -157,11 +160,11 @@ class WorkspaceController(
         }
         val openState = _artifactUi.value.state
         val openRemoteWorkspace = when (openState) {
-            is ArtifactState.Ready -> openState.workspace.takeIf { !openState.sourceKey.startsWith("content://") }
-            is ArtifactState.Loading -> if (!openState.path.startsWith("content://")) _files.value.workspace else null
+            is ArtifactState.Ready -> openArtifactWorkspace.takeIf { !openState.sourceKey.startsWith("content://") }
+            is ArtifactState.Loading -> openArtifactWorkspace.takeIf { !openState.path.startsWith("content://") }
             else -> null
         }
-        if (openRemoteWorkspace != null && openRemoteWorkspace.isNotEmpty() && normalizeWorkspacePath(openRemoteWorkspace) != normTarget) {
+        if (!openRemoteWorkspace.isNullOrEmpty() && normalizeWorkspacePath(openRemoteWorkspace) != normTarget) {
             closeArtifact()
         }
     }
@@ -310,8 +313,7 @@ class WorkspaceController(
         }
     }
 
-    fun browseFiles(dir: String = "", query: String = _files.value.query) {
-        val workspace = currentWorkspaceUri()
+    fun browseFiles(workspace: String, dir: String = "", query: String = "") {
         val cleanQuery = query.trim()
         filesJob?.cancel()
         _files.update {
@@ -360,8 +362,7 @@ class WorkspaceController(
     fun browseUp() {
         val current = _files.value.currentPath.trimEnd('/')
         if (current.isEmpty()) return
-        val parent = current.substringBeforeLast('/', "")
-        browseFiles(parent, "")
+        browseFiles(_files.value.workspace, current.substringBeforeLast('/', ""), "")
     }
 
     fun onFilesChanged(workspaceUri: String, paths: List<String>) {
@@ -372,39 +373,39 @@ class WorkspaceController(
             for (path in targets) {
                 artifactLoader.invalidate(changedUri, path)
             }
-            val current = currentWorkspaceUri()
-            if (changedUri != normalizeWorkspacePath(current)) return@launch
-
             val openSourceKey = when (val state = _artifactUi.value.state) {
                 is ArtifactState.Ready -> state.sourceKey
                 is ArtifactState.Failed -> state.path
                 else -> null
             }
+            val artifactWorkspace = openArtifactWorkspace
             if (
                 openSourceKey != null &&
+                artifactWorkspace != null &&
+                normalizeWorkspacePath(artifactWorkspace) == changedUri &&
                 !openSourceKey.startsWith("content://") &&
                 targets.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
             ) {
-                openFile(openSourceKey)
+                openFile(artifactWorkspace, openSourceKey)
             }
 
-            val filesUi = _files.value
-            if (normalizeWorkspacePath(filesUi.workspace) != changedUri) {
+            if (normalizeWorkspacePath(_files.value.workspace) != changedUri) {
                 return@launch
             }
             fileRefreshJob?.cancel()
             fileRefreshJob = scope.launch {
                 delay(FILE_REFRESH_DEBOUNCE_MS)
                 val latest = _files.value
-                if (normalizeWorkspacePath(latest.workspace) == normalizeWorkspacePath(currentWorkspaceUri())) {
-                    browseFiles(latest.currentPath, latest.query)
+                if (normalizeWorkspacePath(latest.workspace) == changedUri) {
+                    browseFiles(latest.workspace, latest.currentPath, latest.query)
                 }
             }
         }
     }
 
-    fun openFile(path: String) {
-        val workspace = normalizeWorkspacePath(currentWorkspaceUri())
+    fun openFile(workspaceUri: String, path: String) {
+        val workspace = normalizeWorkspacePath(workspaceUri)
+        openArtifactWorkspace = workspaceUri
         val isLocalUri = path.startsWith("content://")
         val name = artifactDisplayName(path)
         val subtitle = if (isLocalUri) name else path
@@ -430,6 +431,7 @@ class WorkspaceController(
 
     fun closeArtifact() {
         artifactJob?.cancel()
+        openArtifactWorkspace = null
         _artifactUi.update { it.copy(state = ArtifactState.Hidden) }
     }
 
@@ -437,7 +439,7 @@ class WorkspaceController(
         if (_artifactUi.value.saving) return
         val path = state.sourceKey
         val name = state.name
-        val workspace = state.workspace.ifBlank { currentWorkspaceUri() }
+        val workspace = state.workspace.ifBlank { openArtifactWorkspace ?: currentWorkspaceUri() }
         _artifactUi.update { it.copy(saving = true) }
         saveJob = scope.launch {
             val message = try {

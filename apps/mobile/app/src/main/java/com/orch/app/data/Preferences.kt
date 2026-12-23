@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,14 @@ class OrchPreferences(context: Context) {
     val activeWorkspaceUri: Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[ACTIVE_WORKSPACE_URI]?.takeIf { value -> value.isNotBlank() } }
+
+    val themeMode: Flow<ThemeMode> = store.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { ThemeMode.fromKey(it[THEME_MODE]) }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        store.edit { it[THEME_MODE] = mode.key }
+    }
 
     suspend fun setModelId(id: String) {
         store.edit { it[MODEL] = id }
@@ -87,6 +96,7 @@ class OrchPreferences(context: Context) {
         val MODEL = stringPreferencesKey("default_model")
         val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
         val ACTIVE_WORKSPACE_URI = stringPreferencesKey("active_workspace_uri")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val PKCE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
         val PKCE_STATE = stringPreferencesKey("pkce_state")
         val PKCE_CREATED_AT = stringPreferencesKey("pkce_created_at")

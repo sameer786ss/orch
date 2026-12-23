@@ -1,4 +1,9 @@
-import type { InteractionDto, PushRegisterRequestDto, RunInfoDto } from "@orch/protocol";
+import type {
+  InteractionDto,
+  PushRegisterRequestDto,
+  RunInfoDto,
+  ThreadStatusDto,
+} from "@orch/protocol";
 import type { CloudGatewayStorage, StoredPushEndpoint, StoredThreadRecord } from "@orch/storage";
 import { getMessaging, type Message as FcmMessage } from "firebase-admin/messaging";
 import { createHash } from "node:crypto";
@@ -44,12 +49,12 @@ export class CloudPushService {
   private async dispatchToEndpoints(
     userId: string,
     buildFcm: (token: string) => FcmMessage,
-    buildWebPush: () => Record<string, unknown>,
+    buildWebPush: (() => Record<string, unknown>) | null,
   ): Promise<void> {
     const endpoints = await this.storage.listPushEndpoints(userId);
     if (endpoints.length === 0) return;
 
-    const webPayload = JSON.stringify(buildWebPush());
+    const webPayload = buildWebPush ? JSON.stringify(buildWebPush()) : null;
 
     await Promise.allSettled(
       endpoints.map(async (ep: StoredPushEndpoint) => {
@@ -61,7 +66,7 @@ export class CloudPushService {
                 await this.storage.deletePushEndpoint(ep.id);
               }
             });
-        } else if (ep.platform === "web_push" && ep.webSubscriptionJson) {
+        } else if (ep.platform === "web_push" && ep.webSubscriptionJson && webPayload) {
           await webpush
             .sendNotification(
               ep.webSubscriptionJson as webpush.PushSubscription,
@@ -161,11 +166,52 @@ export class CloudPushService {
     );
   }
 
+  async notifyRunProgress(
+    userId: string,
+    thread: StoredThreadRecord,
+    status: ThreadStatusDto | null,
+  ): Promise<void> {
+    await this.dispatchToEndpoints(
+      userId,
+      (token) => ({
+        token,
+        android: { priority: "high" },
+        data: {
+          type: "run_progress",
+          threadId: thread.id,
+          title: thread.title,
+          workspaceLabel: thread.workspaceLabel,
+          statusTitle: status?.title ?? "",
+          stepsJson: JSON.stringify(
+            (status?.steps ?? []).map((step) => ({ title: step.title, status: step.status })),
+          ),
+        },
+      }),
+      null,
+    );
+  }
+
   async notifyRunFinished(
     userId: string,
     thread: StoredThreadRecord,
     run: RunInfoDto,
   ): Promise<void> {
+    if (run.status === "cancelled") {
+      await this.dispatchToEndpoints(
+        userId,
+        (token) => ({
+          token,
+          data: {
+            type: "run_finished",
+            threadId: thread.id,
+            runId: run.id,
+            status: run.status,
+          },
+        }),
+        null,
+      );
+      return;
+    }
     if (run.status !== "completed" && run.status !== "failed") return;
 
     const title =

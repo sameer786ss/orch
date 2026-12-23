@@ -17,9 +17,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchJson
-import com.orch.app.ui.theme.OrchOfficeExcel
-import com.orch.app.ui.theme.OrchOfficePowerPoint
-import com.orch.app.ui.theme.OrchOfficeWord
+import com.orch.app.ui.theme.OfficeExcel
+import com.orch.app.ui.theme.OfficePowerPoint
+import com.orch.app.ui.theme.OfficeWord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -114,30 +114,30 @@ fun FileIcon(
     if (!isDir) {
         when (simpleExtension(name)) {
             "doc", "docx" -> {
-                Codicon(
-                    glyph = Codicons.FileText,
+                Symbol(
+                    glyph = Symbols.Description,
                     contentDescription = contentDescription,
-                    tint = OrchOfficeWord,
+                    tint = OfficeWord,
                     size = size,
                     modifier = modifier
                 )
                 return
             }
             "xls", "xlsx", "xlsm", "ods" -> {
-                Codicon(
-                    glyph = Codicons.Table,
+                Symbol(
+                    glyph = Symbols.Table,
                     contentDescription = contentDescription,
-                    tint = OrchOfficeExcel,
+                    tint = OfficeExcel,
                     size = size,
                     modifier = modifier
                 )
                 return
             }
             "ppt", "pptx" -> {
-                Codicon(
-                    glyph = Codicons.Graph,
+                Symbol(
+                    glyph = Symbols.Slideshow,
                     contentDescription = contentDescription,
-                    tint = OrchOfficePowerPoint,
+                    tint = OfficePowerPoint,
                     size = size,
                     modifier = modifier
                 )

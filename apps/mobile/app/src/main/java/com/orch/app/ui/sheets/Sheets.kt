@@ -1,11 +1,13 @@
 package com.orch.app.ui.sheets
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,22 +16,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,52 +37,76 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
+import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.FilesUi
-import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchBottomSheet
-import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchSearchBar
-import com.orch.app.ui.components.OrchSecondaryButton
-import com.orch.app.ui.components.OrchSelectableRow
+import com.orch.app.ui.chat.label
+import com.orch.app.ui.components.OrchAvatar
+import com.orch.app.ui.components.OrchConfirmSheet
+import com.orch.app.ui.components.OrchEmptyState
+import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchNotice
+import com.orch.app.ui.components.OrchRow
+import com.orch.app.ui.components.OrchRowSubtitle
+import com.orch.app.ui.components.OrchRowTitle
+import com.orch.app.ui.components.OrchSearchField
+import com.orch.app.ui.components.OrchSegmentedControl
+import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchUserAvatar
+import com.orch.app.ui.components.OrchStatusDot
+import com.orch.app.ui.components.OrchTile
+import com.orch.app.ui.components.OrchWavyProgress
 import com.orch.app.ui.components.formatTokenCount
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.FileIcon
-import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchWarning
+import com.orch.app.ui.icons.Symbol
+import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.ThemeMode
+import com.orch.app.ui.workspaces.WorkspaceGlyph
+import com.orch.app.ui.workspaces.activitySummary
+import com.orch.app.ui.workspaces.workspaceActivity
+import com.orch.app.ui.workspaces.workspaceEntries
+import com.orch.app.ui.workspaces.workspaceSubtitle
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
 fun FilesSheet(
-    repoName: String,
-    workspace: String,
+    workspaceLabel: String,
+    workspaceUri: String,
     files: FilesUi,
+    changedPaths: Set<String>,
     onBrowse: (path: String, query: String) -> Unit,
     onNavigateUp: () -> Unit,
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    OrchBottomSheet(onDismiss = onDismiss) {
+    OrchSheet(onDismiss = onDismiss) {
         FilesPanelContent(
-            repoName = repoName,
-            workspace = workspace,
+            workspaceLabel = workspaceLabel,
+            workspaceUri = workspaceUri,
             files = files,
+            changedPaths = changedPaths,
             docked = false,
             onBrowse = onBrowse,
             onNavigateUp = onNavigateUp,
@@ -99,39 +118,36 @@ fun FilesSheet(
 
 @Composable
 fun FilesPanelContent(
-    repoName: String,
-    workspace: String,
+    workspaceLabel: String,
+    workspaceUri: String,
     files: FilesUi,
-    docked: Boolean = false,
+    changedPaths: Set<String>,
+    docked: Boolean,
     onBrowse: (path: String, query: String) -> Unit,
     onNavigateUp: () -> Unit,
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val normalizedWorkspace = remember(workspace) { normalizeWorkspacePath(workspace) }
+    val colors = OrchTheme.colors
+    val normalizedWorkspace = remember(workspaceUri) { normalizeWorkspacePath(workspaceUri) }
     val searchState = key(normalizedWorkspace) { rememberTextFieldState() }
     val query = searchState.text.toString()
-    var loadedWorkspace by rememberSaveable { mutableStateOf(normalizedWorkspace) }
-    var debouncingSearch by remember(normalizedWorkspace) { mutableStateOf(false) }
+    var debouncing by remember(normalizedWorkspace) { mutableStateOf(false) }
     val latestFiles by rememberUpdatedState(files)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
+
     LaunchedEffect(normalizedWorkspace, query) {
-        val currentFiles = latestFiles
-        val currentFilesWorkspace = normalizeWorkspacePath(currentFiles.workspace)
-        val workspaceChanged = loadedWorkspace != normalizedWorkspace ||
-            (currentFilesWorkspace.isNotEmpty() && currentFilesWorkspace != normalizedWorkspace)
-        if (loadedWorkspace != normalizedWorkspace) {
-            loadedWorkspace = normalizedWorkspace
-        }
+        val current = latestFiles
+        val sameWorkspace = normalizeWorkspacePath(current.workspace) == normalizedWorkspace
         if (query.isNotEmpty()) {
-            debouncingSearch = true
+            debouncing = true
             delay(250)
-            debouncingSearch = false
-            latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, query)
+            debouncing = false
+            latestOnBrowse(if (sameWorkspace) current.currentPath else "", query)
         } else {
-            debouncingSearch = false
-            if (workspaceChanged || currentFilesWorkspace != normalizedWorkspace || currentFiles.treeEntries.isEmpty()) {
-                latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, "")
+            debouncing = false
+            if (!sameWorkspace || current.treeEntries.isEmpty() || current.query.isNotEmpty()) {
+                latestOnBrowse(if (sameWorkspace) current.currentPath else "", "")
             }
         }
     }
@@ -140,186 +156,100 @@ fun FilesPanelContent(
         onNavigateUp()
     }
 
-    val currentLocation = when {
-        query.isNotBlank() -> "Searching $repoName"
-        files.currentPath.isEmpty() -> repoName
-        else -> "$repoName/${files.currentPath}"
+    val segments = remember(files.currentPath) {
+        files.currentPath.trim('/').split('/').filter { it.isNotEmpty() }
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         OrchSheetHeader(
             title = "Files",
-            subtitle = currentLocation,
+            subtitle = "$workspaceLabel · cloud sandbox",
             onClose = onDismiss
         )
-        Column(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (docked) Modifier.weight(1f) else Modifier)
-                .padding(OrchDimens.ScreenPadding)
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
         ) {
-            OrchSearchBar(
-                state = searchState,
-                placeholder = "Search files"
+            Crumb(label = workspaceLabel, current = segments.isEmpty() && query.isBlank(), onClick = { onBrowse("", "") })
+            segments.forEachIndexed { index, segment ->
+                Symbol(Symbols.ChevronRight, contentDescription = null, size = 16.dp, tint = colors.textTertiary, autoMirror = true)
+                Crumb(
+                    label = segment,
+                    current = index == segments.lastIndex && query.isBlank(),
+                    onClick = { onBrowse(segments.take(index + 1).joinToString("/"), "") }
+                )
+            }
+        }
+        OrchSearchField(
+            state = searchState,
+            placeholder = "Search files",
+            containerColor = colors.sheetContainer,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp)
+        )
+        if (files.treeTruncated && query.isBlank()) {
+            Text(
+                text = "Showing the first entries in this folder",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textTertiary,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
             )
-            if (query.isBlank() && (files.currentPath.isNotEmpty() || files.treeTruncated)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = OrchDimens.TightGap)
-                ) {
-                    if (files.currentPath.isNotEmpty()) {
-                        TextButton(
-                            onClick = onNavigateUp,
-                            shape = MaterialTheme.shapes.small,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Codicon(
-                                glyph = Codicons.ArrowLeft,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                size = 15.dp,
-                                autoMirror = true
-                            )
-                            Text(
-                                text = "Parent folder",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 6.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (files.treeTruncated) {
-                        Text(
-                            text = "Truncated",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = OrchWarning
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (docked) Modifier.weight(1f) else Modifier.heightIn(min = 240.dp, max = 460.dp))
+        ) {
+            val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
+            when {
+                files.loading || debouncing -> Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    OrchLoader(size = 36.dp, color = colors.accent)
+                }
+                files.error != null -> OrchEmptyState(
+                    title = files.error,
+                    glyph = Symbols.Warning,
+                    isError = true,
+                    actionLabel = "Retry",
+                    onAction = { onBrowse(files.currentPath, query) }
+                )
+                isEmpty -> OrchEmptyState(
+                    title = if (query.isNotBlank()) "No files match \"$query\"" else "This folder is empty",
+                    glyph = Symbols.FolderOpen
+                )
+                query.isNotBlank() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(files.searchEntries, key = { it.path }) { entry ->
+                        val name = entry.path.substringAfterLast('/').ifEmpty { entry.path }
+                        FileRow(
+                            name = name,
+                            detail = entry.path,
+                            isDir = false,
+                            changed = normalizeFilePath(entry.path) in changedPaths,
+                            onClick = {
+                                if (!docked) onDismiss()
+                                onOpen(entry.path)
+                            }
                         )
                     }
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (docked) Modifier.weight(1f)
-                        else Modifier.weight(1f, fill = false).heightIn(min = 220.dp, max = 440.dp)
-                    )
-                    .padding(top = OrchDimens.TightGap)
-            ) {
-                val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
-                when {
-                    files.loading || debouncingSearch -> Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) { CircularProgressIndicator() }
-                    files.error != null -> OrchEmptyMessage(
-                        text = files.error,
-                        isError = true,
-                        actionLabel = "Retry",
-                        onAction = { onBrowse(files.currentPath, query) }
-                    )
-                    isEmpty -> OrchEmptyMessage(text = if (query.isNotBlank()) "No files found" else "Empty folder")
-                    query.isNotBlank() -> LazyColumn {
-                        items(files.searchEntries, key = { it.path }) { entry ->
-                            val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
-                            Surface(
-                                onClick = {
+                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(files.treeEntries, key = { "${it.isDir}:${it.path}" }) { entry ->
+                        FileRow(
+                            name = entry.name,
+                            detail = null,
+                            isDir = entry.isDir,
+                            changed = !entry.isDir && normalizeFilePath(entry.path) in changedPaths,
+                            onClick = {
+                                if (entry.isDir) {
+                                    onBrowse(entry.path, "")
+                                } else {
                                     if (!docked) onDismiss()
                                     onOpen(entry.path)
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                color = Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = OrchDimens.TouchTarget)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
-                                ) {
-                                    FileIcon(
-                                        name = fileName,
-                                        isDir = false,
-                                        size = 18.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = fileName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = entry.path,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                 }
                             }
-                        }
-                    }
-                    else -> LazyColumn {
-                        items(files.treeEntries, key = { "${it.isDir}:${it.path}" }) { entry ->
-                            Surface(
-                                onClick = {
-                                    if (entry.isDir) {
-                                        onBrowse(entry.path, "")
-                                    } else {
-                                        if (!docked) onDismiss()
-                                        onOpen(entry.path)
-                                    }
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                color = Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = OrchDimens.TouchTarget)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
-                                ) {
-                                    FileIcon(
-                                        name = entry.name,
-                                        isDir = entry.isDir,
-                                        size = 18.dp
-                                    )
-                                    Text(
-                                        text = entry.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (entry.isDir) {
-                                        Codicon(
-                                            glyph = Codicons.ChevronRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            size = 16.dp,
-                                            autoMirror = true
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -327,7 +257,71 @@ fun FilesPanelContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Crumb(label: String, current: Boolean, onClick: () -> Unit) {
+    val colors = OrchTheme.colors
+    Surface(
+        onClick = onClick,
+        enabled = !current,
+        shape = RoundedCornerShape(16.dp),
+        color = if (current) colors.inverse else colors.sheetContainer,
+        contentColor = if (current) colors.onInverse else colors.text
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun FileRow(
+    name: String,
+    detail: String?,
+    isDir: Boolean,
+    changed: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = OrchTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 6.dp)
+    ) {
+        FileIcon(name = name, isDir = isDir, size = 22.dp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis
+                )
+            }
+        }
+        if (changed) {
+            Text(text = "changed", style = MaterialTheme.typography.labelSmall, color = colors.accentInk)
+        }
+        if (isDir) {
+            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+        }
+    }
+}
+
 @Composable
 fun ModelSheet(
     models: List<ModelOption>,
@@ -337,69 +331,434 @@ fun ModelSheet(
     onSelectThinkingEffort: (ThinkingLevel) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = OrchTheme.colors
     val selectedModel = models.firstOrNull { it.id == selectedId }
-    OrchBottomSheet(onDismiss = onDismiss) {
-        OrchSheetHeader(
-            title = "Select model",
-            onClose = onDismiss
-        )
+    OrchSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(title = "Model", subtitle = "Applies from your next message", onClose = onDismiss)
         Column(
             modifier = Modifier
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(OrchDimens.ScreenPadding)
+                .padding(bottom = 12.dp)
         ) {
             if (models.isEmpty()) {
-                Box(
+                Box(modifier = Modifier.height(160.dp)) {
+                    OrchEmptyState(title = "No models available", glyph = Symbols.Memory)
+                }
+            }
+            models.forEach { model ->
+                val isSelected = model.id == selectedId
+                Surface(
+                    onClick = { onSelectModel(model.id) },
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (isSelected) colors.sheetContainer else colors.sheet,
+                    contentColor = colors.text,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 32.dp)
+                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                        .semantics {
+                            this.selected = isSelected
+                            role = Role.RadioButton
+                        }
                 ) {
-                    OrchEmptyMessage(text = "No models available")
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    models.forEach { model ->
-                        val selected = model.id == selectedId
-                        OrchSelectableRow(
-                            title = model.name,
-                            subtitle = if (model.contextWindow > 0L) {
-                                "${formatTokenCount(model.contextWindow, compactWhole = true)} context"
-                            } else {
-                                null
-                            },
-                            selected = selected,
-                            onClick = { onSelectModel(model.id) },
-                            leading = null
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = modelDetails(model),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSelected) {
+                            Symbol(Symbols.Check, contentDescription = null, size = 22.dp, tint = colors.accent)
+                        }
                     }
                 }
             }
-            if (selectedModel != null && selectedModel.thinkingLevels.isNotEmpty()) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
+            if (selectedModel != null && selectedModel.thinkingLevels.size > 1) {
+                Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 10.dp)) {
+                    Text(text = "Thinking effort", style = MaterialTheme.typography.titleMedium, color = colors.text)
                     Text(
-                        text = "Thinking effort",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "How long Orch thinks before it acts",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                        verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        selectedModel.thinkingLevels.forEach { effort ->
-                            FilterChip(
-                                selected = effort == thinkingEffort,
-                                onClick = { onSelectThinkingEffort(effort) },
-                                label = {
-                                    Text(text = effort.value.replaceFirstChar { it.titlecase(Locale.ROOT) })
-                                }
-                            )
+                }
+                OrchSegmentedControl(
+                    options = selectedModel.thinkingLevels,
+                    selected = thinkingEffort,
+                    label = { it.label() },
+                    onSelect = onSelectThinkingEffort,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun modelDetails(model: ModelOption): String = buildList {
+    if (model.contextWindow > 0L) add("${formatTokenCount(model.contextWindow, compactWhole = true)} context")
+    if (model.vision) add("Vision")
+    if (model.reasoning) add("Reasoning")
+}.joinToString(" · ")
+
+@Composable
+fun AccountSheet(
+    name: String?,
+    email: String?,
+    photoUrl: String?,
+    budgetUi: BudgetUi,
+    themeMode: ThemeMode,
+    connectedConnectors: Int,
+    onRetryBudget: () -> Unit,
+    onOpenConnectors: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = OrchTheme.colors
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    val displayName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
+    val displayEmail = email?.trim()?.takeIf { it.isNotEmpty() }
+    val webBase = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
+
+    OrchSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(
+            title = displayName,
+            subtitle = displayEmail,
+            onClose = onDismiss,
+            leading = {
+                OrchAvatar(photoUrl = photoUrl, fallbackLabel = name ?: displayEmail, size = 56.dp)
+            }
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            UsageBlock(budgetUi = budgetUi, onRetry = onRetryBudget)
+            Spacer(Modifier.height(8.dp))
+            SettingsRow(
+                glyph = Symbols.Extension,
+                title = "Connectors",
+                value = if (connectedConnectors > 0) "$connectedConnectors on" else null,
+                onClick = onOpenConnectors
+            )
+            SettingsRow(
+                glyph = Symbols.Notifications,
+                title = "Notifications",
+                value = "Approvals, live progress",
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            )
+            SettingsRow(
+                glyph = Symbols.Palette,
+                title = "Appearance",
+                value = themeMode.label,
+                onClick = onOpenAppearance
+            )
+            SettingsRow(
+                glyph = Symbols.Logout,
+                title = "Sign out",
+                destructive = true,
+                showChevron = false,
+                onClick = { confirmSignOut = true }
+            )
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = "Orch ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textTertiary
+                )
+                FooterLink(label = "Terms", onClick = { openExternalUri(uriHandler, "$webBase/terms", area = "account", action = "open_terms") })
+                FooterLink(label = "Privacy", onClick = { openExternalUri(uriHandler, "$webBase/privacy", area = "account", action = "open_privacy") })
+            }
+        }
+    }
+
+    if (confirmSignOut) {
+        OrchConfirmSheet(
+            title = "Sign out?",
+            body = "You'll need to sign in again to see your workspaces and runs.",
+            confirmLabel = "Sign out",
+            glyph = Symbols.Logout,
+            onConfirm = {
+                confirmSignOut = false
+                onSignOut()
+            },
+            onDismiss = { confirmSignOut = false }
+        )
+    }
+}
+
+@Composable
+private fun FooterLink(label: String, onClick: () -> Unit) {
+    Text(
+        text = "  ·  $label",
+        style = MaterialTheme.typography.labelSmall,
+        color = OrchTheme.colors.textTertiary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp)
+    )
+}
+
+private fun resetDateLabel(monthStart: String): String? = runCatching {
+    LocalDate.parse(monthStart.take(10))
+        .plusMonths(1)
+        .format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
+}.getOrNull()
+
+@Composable
+private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
+    val colors = OrchTheme.colors
+    val budget = budgetUi.budget
+    Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 6.dp)) {
+        if (budgetUi.error != null) {
+            OrchNotice(text = budgetUi.error, isError = true, actionLabel = "Retry", onAction = onRetry)
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(
+            text = if (budgetUi.loading && budget != null) "Refreshing usage…" else "Usage this month",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textSecondary
+        )
+        if (budget == null) {
+            if (budgetUi.loading) {
+                Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.height(64.dp)) {
+                    OrchLoader(size = 28.dp, color = colors.accent)
+                }
+            }
+            return@Column
+        }
+        val spent = budget.spentUsd.coerceAtLeast(0.0)
+        val limit = budget.limitUsd.coerceAtLeast(0.0)
+        val ratio = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
+        val nearLimit = budget.exceeded || (limit > 0 && ratio > 0.9f)
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+        ) {
+            Text(
+                text = String.format(Locale.US, "$%.2f", spent),
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = MaterialTheme.typography.headlineMedium.fontSize * 1.2f),
+                color = if (nearLimit) colors.error else colors.text
+            )
+            if (limit > 0) {
+                Text(
+                    text = String.format(Locale.US, "of $%.2f", limit),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+        }
+        if (limit > 0) {
+            OrchWavyProgress(progress = ratio, color = if (nearLimit) colors.error else colors.accent)
+        }
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+        ) {
+            Text(
+                text = if (limit > 0) String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)) else "No monthly limit",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (nearLimit) colors.error else colors.textSecondary
+            )
+            resetDateLabel(budget.monthStart)?.let { reset ->
+                Text(text = "Resets $reset", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+            }
+        }
+        if (budget.exceeded) {
+            Spacer(Modifier.height(10.dp))
+            OrchNotice(text = "Monthly usage limit reached. New runs start next period.", isError = true)
+        }
+    }
+}
+
+@Composable
+internal fun SettingsRow(
+    glyph: String,
+    title: String,
+    onClick: () -> Unit,
+    value: String? = null,
+    destructive: Boolean = false,
+    showChevron: Boolean = true
+) {
+    val colors = OrchTheme.colors
+    val tint = if (destructive) colors.error else colors.textSecondary
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 24.dp)
+    ) {
+        Symbol(glyph = glyph, contentDescription = null, size = 22.dp, tint = tint)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (destructive) colors.error else colors.text,
+            modifier = Modifier.weight(1f)
+        )
+        if (value != null) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+        }
+    }
+}
+
+@Composable
+fun AppearanceSheet(
+    mode: ThemeMode,
+    onSelect: (ThemeMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = OrchTheme.colors
+    OrchSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(title = "Appearance", onClose = onDismiss)
+        ThemeMode.entries.forEach { option ->
+            val isSelected = option == mode
+            OrchRow(
+                onClick = { onSelect(option) },
+                minHeight = 58.dp,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                leading = {
+                    Symbol(
+                        glyph = when (option) {
+                            ThemeMode.System -> Symbols.Contrast
+                            ThemeMode.Light -> Symbols.LightMode
+                            ThemeMode.Dark -> Symbols.DarkMode
+                        },
+                        contentDescription = null,
+                        size = 22.dp,
+                        tint = colors.textSecondary
+                    )
+                },
+                trailing = {
+                    Symbol(
+                        glyph = if (isSelected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else null,
+                        size = 22.dp,
+                        tint = if (isSelected) colors.accent else colors.textTertiary
+                    )
+                }
+            ) {
+                OrchRowTitle(text = option.label)
+                if (option == ThemeMode.System) {
+                    OrchRowSubtitle(text = "Match your device")
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun WorkspacePickerSheet(
+    workspaces: List<WorkspaceRef>,
+    sessions: List<ThreadSummary>,
+    selectedUri: String?,
+    includeAll: Boolean,
+    title: String,
+    subtitle: String,
+    onSelect: (String?) -> Unit,
+    onNewWorkspace: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = OrchTheme.colors
+    val entries = remember(workspaces) { workspaceEntries(workspaces) }
+    val activity = remember(sessions, entries) { workspaceActivity(sessions, entries) }
+    val searchState = rememberTextFieldState()
+    val query = searchState.text.toString().trim()
+    val filtered = remember(entries, query) {
+        if (query.isEmpty()) entries else entries.filter {
+            it.label.contains(query, ignoreCase = true) || (it.repoUrl?.contains(query, ignoreCase = true) == true)
+        }
+    }
+    val selectedKey = remember(selectedUri) { selectedUri?.let { normalizeWorkspacePath(it) } }
+    OrchSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(title = title, subtitle = subtitle, onClose = onDismiss)
+        if (entries.size > 5) {
+            OrchSearchField(
+                state = searchState,
+                placeholder = "Search workspaces",
+                containerColor = colors.sheetContainer,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp)
+            )
+        }
+        LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
+            if (includeAll && query.isEmpty()) {
+                item(key = "all") {
+                    PickerRow(
+                        title = "All workspaces",
+                        subtitle = if (sessions.size == 1) "1 run" else "${sessions.size} runs",
+                        selected = selectedKey == null,
+                        waiting = false,
+                        running = false,
+                        icon = { WorkspaceGlyph(entry = null) },
+                        onClick = { onSelect(null) }
+                    )
+                }
+            }
+            items(filtered, key = { it.key }) { entry ->
+                val stats = activity[entry.key]
+                PickerRow(
+                    title = entry.label,
+                    subtitle = "${workspaceSubtitle(entry)} · ${activitySummary(stats)}",
+                    selected = selectedKey == entry.key || (!includeAll && selectedKey == null && entry.isDefault),
+                    waiting = (stats?.waiting ?: 0) > 0,
+                    running = (stats?.running ?: 0) > 0,
+                    icon = { WorkspaceGlyph(entry = entry) },
+                    onClick = { onSelect(entry.uri) }
+                )
+            }
+            item(key = "new") {
+                OrchRow(
+                    onClick = onNewWorkspace,
+                    minHeight = 58.dp,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                    leading = {
+                        OrchTile(color = colors.accentContainer, contentColor = colors.accentInk) {
+                            Symbol(Symbols.Add, contentDescription = null, size = 22.dp)
                         }
                     }
+                ) {
+                    OrchRowTitle(text = "New workspace", color = colors.accentInk)
                 }
             }
         }
@@ -407,195 +766,83 @@ fun ModelSheet(
 }
 
 @Composable
-fun AccountSheet(
-    name: String?,
-    email: String?,
-    photoUrl: String? = null,
-    budgetUi: BudgetUi,
-    onRetryBudget: () -> Unit,
-    onSignOut: () -> Unit,
+private fun PickerRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    waiting: Boolean,
+    running: Boolean,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    val colors = OrchTheme.colors
+    OrchRow(
+        onClick = onClick,
+        minHeight = 62.dp,
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+        leading = {
+            OrchTile(color = colors.sheetContainer) { icon() }
+        },
+        trailing = {
+            when {
+                waiting -> OrchStatusDot()
+                running -> OrchLoader(size = 16.dp)
+            }
+            if (selected) {
+                Symbol(Symbols.Check, contentDescription = "Selected", size = 22.dp, tint = colors.accent)
+            }
+        }
+    ) {
+        OrchRowTitle(text = title)
+        OrchRowSubtitle(text = subtitle)
+    }
+}
+
+@Composable
+fun UsageSheet(
+    promptTokens: Long,
+    contextWindow: Long,
+    ratio: Float,
+    compacting: Boolean,
     onDismiss: () -> Unit
 ) {
-    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
-    val displayName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
-    val displayEmail = email?.trim()?.takeIf { it.isNotEmpty() }
-
-    OrchBottomSheet(onDismiss = onDismiss) {
-        OrchSheetHeader(
-            title = "Account",
-            onClose = onDismiss
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.SectionGap),
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(OrchDimens.ScreenPadding)
-        ) {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH),
-                    modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-                ) {
-                    OrchUserAvatar(
-                        photoUrl = photoUrl,
-                        fallbackLabel = name?.takeIf { it.isNotBlank() } ?: displayEmail,
-                        size = OrchDimens.AvatarLarge,
-                        initialStyle = MaterialTheme.typography.titleLarge
-                    )
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        displayEmail?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (budgetUi.error != null) {
-                OrchBanner(
-                    text = budgetUi.error,
-                    isError = true,
-                    actionLabel = "Retry",
-                    onAction = onRetryBudget
+    val colors = OrchTheme.colors
+    val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
+    OrchSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(title = "Context", onClose = onDismiss)
+        Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = formatTokenCount(promptTokens),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = if (ratio >= threshold) colors.error else colors.text
                 )
-            }
-
-            val budget = budgetUi.budget
-            if (budgetUi.loading && budget == null) {
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OrchDimens.CardPaddingH, vertical = 20.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .semantics { contentDescription = "Loading usage" },
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-            } else if (budget != null) {
-                val spent = budget.spentUsd.coerceAtLeast(0.0)
-                val limit = budget.limitUsd.coerceAtLeast(0.0)
-                val ratio = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
-                val nearLimit = budget.exceeded || (limit > 0 && ratio > 0.9f)
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (budgetUi.loading) "Refreshing usage…" else "Usage this month",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (limit > 0) {
-                                    String.format(Locale.US, "$%.2f / $%.2f", spent, limit)
-                                } else {
-                                    String.format(Locale.US, "$%.2f", spent)
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { ratio },
-                            color = if (nearLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (budget.monthStart.isNotBlank()) {
-                                Text(
-                                    text = "Period start ${budget.monthStart}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Spacer(Modifier.size(0.dp))
-                            }
-                            if (limit > 0) {
-                                Text(
-                                    text = String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = if (nearLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (budget.exceeded) {
-                            OrchBanner(
-                                text = "Monthly usage limit reached.",
-                                isError = true
-                            )
-                        }
-                    }
+                if (contextWindow > 0L) {
+                    Text(
+                        text = "of ${formatTokenCount(contextWindow, compactWhole = true)} tokens",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
                 }
             }
-
-            OrchSecondaryButton(
-                text = "Sign out",
-                onClick = { confirmSignOut = true },
-                icon = Codicons.SignOut,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text(
-                text = "Orch ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    if (confirmSignOut) {
-        OrchAlertDialog(
-            title = "Sign out?",
-            onDismiss = { confirmSignOut = false },
-            confirmLabel = "Sign out",
-            destructive = true,
-            onConfirm = {
-                confirmSignOut = false
-                onSignOut()
+            if (contextWindow > 0L) {
+                Spacer(Modifier.height(14.dp))
+                OrchWavyProgress(progress = ratio, color = if (ratio >= threshold) colors.error else colors.accent)
             }
-        ) {
+            Spacer(Modifier.height(14.dp))
             Text(
-                text = "You will need to sign in again to access your workspaces and chats.",
+                text = if (compacting) {
+                    "Compacting now. Older turns are summarized so the run can keep going."
+                } else {
+                    "Orch summarizes older turns automatically at ${OrchConstants.COMPACTION_THRESHOLD_PCT}%. Your messages and files are kept."
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.textSecondary,
+                textAlign = TextAlign.Start
             )
         }
     }

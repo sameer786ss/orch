@@ -2,7 +2,10 @@ package com.orch.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,28 +13,44 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.orch.app.chat.WorkRow
 import com.orch.app.data.ArtifactState
+import com.orch.app.data.normalizeFilePath
+import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.ui.chat.ChatScreen
+import com.orch.app.ui.chat.ComposerRequest
 import com.orch.app.ui.chat.WorkPanelContent
 import com.orch.app.ui.chat.WorkSheet
-import com.orch.app.ui.components.ArtifactModalBottomSheet
+import com.orch.app.ui.chat.changedFiles
 import com.orch.app.ui.components.ArtifactPanelContent
+import com.orch.app.ui.components.ArtifactSheet
+import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.connectors.ConnectorsScreen
+import com.orch.app.ui.home.LaunchAction
+import com.orch.app.ui.home.UserIdentity
+import com.orch.app.ui.runs.RunsScreen
+import com.orch.app.ui.runs.SearchScreen
+import com.orch.app.ui.runs.displayTitle
 import com.orch.app.ui.sheets.AccountSheet
+import com.orch.app.ui.sheets.AppearanceSheet
 import com.orch.app.ui.sheets.AttachmentSheet
 import com.orch.app.ui.sheets.FilesPanelContent
 import com.orch.app.ui.sheets.FilesSheet
@@ -39,85 +58,174 @@ import com.orch.app.ui.sheets.ModelSheet
 import com.orch.app.ui.sheets.NewWorkspaceSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
+import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.ThemeMode
+import com.orch.app.ui.workspaces.WorkspaceEntry
+import com.orch.app.ui.workspaces.WorkspaceScreen
+import com.orch.app.ui.workspaces.WorkspacesScreen
+import com.orch.app.ui.workspaces.findEntry
+import com.orch.app.ui.workspaces.sessionsInWorkspace
+import com.orch.app.ui.workspaces.workspaceEntries
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-internal enum class Sheet { None, Attach, NewWorkspace, Work, Files, Terminal, Models, Account }
+internal enum class Sheet { None, Attach, NewWorkspace, Work, Files, Terminal, Models, Account, Appearance, WorkspacePicker }
+
+private enum class DockedPanel { Artifact, Files, Terminal, Work }
+
+private data class ToolsTarget(val uri: String, val label: String, val isChat: Boolean)
 
 @Composable
-internal fun HomeHost(
+internal fun RunsHost(
     vm: OrchViewModel,
-    userName: String?,
-    userEmail: String?,
-    userPhotoUrl: String?,
+    user: UserIdentity,
     snackbarHostState: SnackbarHostState?,
-    onNewChatInWorkspace: (workspaceUri: String) -> Unit,
+    onOpenRun: (String) -> Unit,
     onNewWorkspace: () -> Unit,
-    onConnectors: () -> Unit,
-    onOpen: (String) -> Unit,
+    onSearch: () -> Unit,
+    onAccount: () -> Unit,
+    onLaunch: (LaunchAction) -> Unit
+) {
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    RunsScreen(
+        workspaces = workspace.workspaces,
+        workspacesLoaded = workspace.workspacesLoaded,
+        sessions = workspace.sessions,
+        loadFailed = workspace.workspacesFailed || workspace.sessionsFailed,
+        launchWorkspaceLabel = workspace.activeWorkspaceLabel,
+        user = user,
+        snackbarHostState = snackbarHostState,
+        onRetry = vm::retryBootstrapIfNeeded,
+        onOpenRun = onOpenRun,
+        onDeleteRun = vm.chatController::deleteThread,
+        onSelectWorkspace = vm.workspaceController::selectWorkspace,
+        onNewWorkspace = onNewWorkspace,
+        onSearch = onSearch,
+        onAccount = onAccount,
+        onLaunch = onLaunch
+    )
+}
+
+@Composable
+internal fun WorkspacesHost(
+    vm: OrchViewModel,
+    user: UserIdentity,
+    snackbarHostState: SnackbarHostState?,
+    onOpenWorkspace: (String) -> Unit,
+    onNewWorkspace: (String?) -> Unit,
+    onSearch: () -> Unit,
     onAccount: () -> Unit
 ) {
-    val workspaceUi by vm.workspace.collectAsStateWithLifecycle()
-    val activeThreadId by remember(vm) {
-        vm.chat.map { it.threadId }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.threadId)
-    val connectedCount by remember(vm) {
-        vm.connectors.map { state -> state.items.count { it.connected } }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.connectors.value.items.count { it.connected })
-
-    HomeScreen(
-        workspaces = workspaceUi.workspaces,
-        workspacesFailed = workspaceUi.workspacesFailed,
-        deletingWorkspaceUri = workspaceUi.deletingWorkspaceUri,
-        sessions = workspaceUi.sessions,
-        loadFailed = workspaceUi.sessionsFailed,
-        onRetry = vm::retryBootstrapIfNeeded,
-        activeId = activeThreadId,
-        userName = userName,
-        userEmail = userEmail,
-        userPhotoUrl = userPhotoUrl,
-        connectedConnectorCount = connectedCount,
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    WorkspacesScreen(
+        workspaces = workspace.workspaces,
+        sessions = workspace.sessions,
+        deletingWorkspaceUri = workspace.deletingWorkspaceUri,
+        loadFailed = workspace.workspacesFailed,
+        user = user,
         snackbarHostState = snackbarHostState,
-        onNewChatInWorkspace = onNewChatInWorkspace,
-        onNewWorkspace = onNewWorkspace,
+        onRetry = vm::retryBootstrapIfNeeded,
+        onOpenWorkspace = onOpenWorkspace,
         onDeleteWorkspace = vm.workspaceController::deleteWorkspace,
-        onConnectors = onConnectors,
-        onOpen = onOpen,
-        onDeleteThread = vm.chatController::deleteThread,
+        onNewWorkspace = onNewWorkspace,
+        onSearch = onSearch,
         onAccount = onAccount
     )
 }
 
 @Composable
-private fun rememberConnectorIcons(vm: OrchViewModel): Map<String, String> {
-    val initialIcons = remember(vm) {
-        vm.connectors.value.items.mapNotNull { item ->
-            item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                item.definition.slug.lowercase() to it
+internal fun ConnectorsHost(
+    vm: OrchViewModel,
+    user: UserIdentity,
+    snackbarHostState: SnackbarHostState?,
+    launchOAuth: (String) -> Unit,
+    onAccount: () -> Unit
+) {
+    val connectors by vm.connectors.collectAsStateWithLifecycle()
+    ConnectorsScreen(
+        connectors = connectors,
+        user = user,
+        snackbarHostState = snackbarHostState,
+        onRefresh = { vm.connectorsController.loadConnectors(force = true) },
+        onConnect = { slug -> vm.connectorsController.connectConnector(slug, launchOAuth) },
+        onDisconnect = vm.connectorsController::disconnectConnector,
+        onAccount = onAccount
+    )
+}
+
+@Composable
+internal fun SearchHost(
+    vm: OrchViewModel,
+    onBack: () -> Unit,
+    onOpenRun: (String) -> Unit,
+    onOpenWorkspace: (String) -> Unit
+) {
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    SearchScreen(
+        workspaces = workspace.workspaces,
+        sessions = workspace.sessions,
+        onBack = onBack,
+        onOpenRun = onOpenRun,
+        onOpenWorkspace = onOpenWorkspace
+    )
+}
+
+@Composable
+internal fun WorkspaceRouteHost(
+    vm: OrchViewModel,
+    uri: String,
+    snackbarHostState: SnackbarHostState?,
+    onBack: () -> Unit,
+    onOpenRun: (String) -> Unit,
+    onOpenFiles: (WorkspaceEntry) -> Unit,
+    onOpenTerminal: (WorkspaceEntry) -> Unit,
+    onLaunch: (String, LaunchAction) -> Unit
+) {
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    val entries = remember(workspace.workspaces) { workspaceEntries(workspace.workspaces) }
+    val entry = remember(entries, uri) { entries.findEntry(uri) }
+    if (entry == null) {
+        if (workspace.workspacesLoaded) {
+            LaunchedEffect(uri) { onBack() }
+        } else {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                OrchLoader(size = 44.dp, color = OrchTheme.colors.accent)
             }
-        }.toMap()
+        }
+        return
     }
-    val connectorIcons by remember(vm) {
-        vm.connectors.map { state ->
-            state.items.mapNotNull { item ->
-                item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    item.definition.slug.lowercase() to it
-                }
-            }.toMap()
-        }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = initialIcons)
-    return connectorIcons
+    val sessions = remember(workspace.sessions, entries, entry.key) {
+        sessionsInWorkspace(workspace.sessions, entries, entry.key)
+    }
+    WorkspaceScreen(
+        entry = entry,
+        sessions = sessions,
+        deleting = workspace.deletingWorkspaceUri?.let { normalizeWorkspacePath(it) == entry.key } == true,
+        snackbarHostState = snackbarHostState,
+        onBack = onBack,
+        onOpenRun = onOpenRun,
+        onDeleteRun = vm.chatController::deleteThread,
+        onOpenFiles = { onOpenFiles(entry) },
+        onOpenTerminal = { onOpenTerminal(entry) },
+        onLaunch = { action -> onLaunch(entry.uri, action) },
+        onDelete = { vm.workspaceController.deleteWorkspace(entry.uri) }
+    )
 }
 
 @Composable
 internal fun ChatPaneHost(
     vm: OrchViewModel,
+    user: UserIdentity,
+    composerRequests: Flow<ComposerRequest>,
     snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
+    onPickWorkspace: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenWork: (WorkRow) -> Unit
@@ -126,35 +234,46 @@ internal fun ChatPaneHost(
     val attachments by vm.attachments.collectAsStateWithLifecycle()
     val submittingInteractions by vm.chatController.submittingInteractions.collectAsStateWithLifecycle()
     val modelUi by vm.modelUi.collectAsStateWithLifecycle()
-    val initialTitle = remember(vm) {
-        val tid = vm.chat.value.threadId
-        vm.workspace.value.sessions.firstOrNull { it.id == tid }?.title ?: "New chat"
-    }
     val title by remember(vm) {
         combine(
             vm.workspace.map { it.sessions }.distinctUntilChanged(),
-            vm.chat.map { it.threadId }.distinctUntilChanged(),
+            vm.chat.map { it.threadId }.distinctUntilChanged()
         ) { sessions, threadId ->
-            sessions.firstOrNull { it.id == threadId }?.title ?: "New chat"
+            threadId?.let { id -> sessions.firstOrNull { it.id == id }?.displayTitle() } ?: "New run"
         }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = initialTitle)
+    }.collectAsStateWithLifecycle(initialValue = "New run")
+    val workspaceRepo by remember(vm) {
+        combine(
+            vm.workspace.map { it.workspaces }.distinctUntilChanged(),
+            vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
+        ) { workspaces, key ->
+            workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == key }?.repoUrl
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
 
     ChatScreen(
         title = title,
         chat = chat,
+        userName = user.name,
+        workspaceRepo = workspaceRepo,
         attachments = attachments,
-        submittingInteractions = submittingInteractions,
         models = modelUi.models,
         selectedModelId = modelUi.selectedModelId,
+        thinkingEffort = modelUi.thinkingEffort,
+        submittingInteractions = submittingInteractions,
+        composerRequests = composerRequests,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onSend = vm.chatController::send,
         onStop = vm.chatController::stop,
         onAttach = onAttach,
         onPickModel = onPickModel,
+        onSelectEffort = vm.chatController::selectThinkingEffort,
+        onPickWorkspace = onPickWorkspace,
         onOpenFiles = onOpenFiles,
         onOpenTerminal = onOpenTerminal,
         onOpenWork = onOpenWork,
+        onOpenFile = { path -> vm.workspaceController.openFile(chat.workspaceUri, path) },
         onApproveTool = vm.chatController::respondApproval,
         onRespondQuestion = vm.chatController::respondQuestion,
         onRemoveAttachment = vm.chatController::removeAttachment,
@@ -169,88 +288,125 @@ internal fun ChatPaneHost(
 }
 
 @Composable
+private fun rememberConnectorIcons(vm: OrchViewModel): Map<String, String> {
+    val icons by remember(vm) {
+        vm.connectors.map { state ->
+            state.items.mapNotNull { item ->
+                item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let { item.definition.slug.lowercase() to it }
+            }.toMap()
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    return icons
+}
+
+@Composable
+private fun rememberChangedPaths(vm: OrchViewModel): Set<String> {
+    val paths by remember(vm) {
+        vm.chat.map { state ->
+            state.rows.filterIsInstance<WorkRow>().flatMapTo(HashSet()) { row ->
+                changedFiles(row.items).map { normalizeFilePath(it.path) }
+            }
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
+    return paths
+}
+
+@Composable
+private fun rememberWorkRow(vm: OrchViewModel, key: String?): State<WorkRow?> =
+    remember(vm, key) {
+        vm.chat.map { state -> key?.let { k -> state.rows.firstOrNull { it.key == k } as? WorkRow } }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = key?.let { k -> vm.chat.value.rows.firstOrNull { it.key == k } as? WorkRow })
+
+@Composable
+private fun rememberToolsTarget(vm: OrchViewModel, toolsWorkspaceUri: String?): ToolsTarget {
+    val chatWorkspace by remember(vm) {
+        vm.chat.map { it.workspaceUri to it.workspaceName }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to vm.chat.value.workspaceName)
+    val workspaces by remember(vm) {
+        vm.workspace.map { it.workspaces }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.workspaces)
+    return remember(toolsWorkspaceUri, chatWorkspace, workspaces) {
+        val entry = toolsWorkspaceUri?.let { workspaceEntries(workspaces).findEntry(it) }
+        if (entry != null) {
+            ToolsTarget(uri = entry.uri, label = entry.label, isChat = false)
+        } else {
+            ToolsTarget(uri = chatWorkspace.first, label = chatWorkspace.second, isChat = true)
+        }
+    }
+}
+
+@Composable
 internal fun DockedInspectorHost(
     vm: OrchViewModel,
     sheet: Sheet,
     selectedWorkKey: String?,
+    onMention: ((String) -> Unit)?,
     onDismissSheet: () -> Unit
 ) {
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
-    val activeWorkRow by remember(vm, selectedWorkKey) {
-        vm.chat.map { state ->
-            selectedWorkKey?.let { key -> state.rows.firstOrNull { it.key == key } as? WorkRow }
-        }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = selectedWorkKey?.let { key ->
-            vm.chat.value.rows.firstOrNull { it.key == key } as? WorkRow
-        }
-    )
-    val hasDockedInspector = artifactUi.state !is ArtifactState.Hidden ||
-        sheet == Sheet.Files ||
-        sheet == Sheet.Terminal ||
-        (sheet == Sheet.Work && activeWorkRow != null)
-
-    BackHandler(enabled = hasDockedInspector) {
-        if (artifactUi.state !is ArtifactState.Hidden) {
-            vm.workspaceController.closeArtifact()
-        } else {
-            onDismissSheet()
-        }
+    val workRow by rememberWorkRow(vm, selectedWorkKey)
+    val panel = when {
+        artifactUi.state !is ArtifactState.Hidden -> DockedPanel.Artifact
+        sheet == Sheet.Files -> DockedPanel.Files
+        sheet == Sheet.Terminal -> DockedPanel.Terminal
+        sheet == Sheet.Work && workRow != null -> DockedPanel.Work
+        else -> null
     }
 
-    if (!hasDockedInspector) return
-
-    val workspaceMeta by remember(vm) {
-        vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
-
-    VerticalDivider()
-    val panelKey = when {
-        artifactUi.state !is ArtifactState.Hidden -> "artifact"
-        sheet == Sheet.Files -> "files"
-        sheet == Sheet.Terminal -> "terminal"
-        else -> "work"
+    BackHandler(enabled = panel != null) {
+        if (panel == DockedPanel.Artifact) vm.workspaceController.closeArtifact() else onDismissSheet()
     }
 
-    Box(
-        modifier = Modifier
-            .width(OrchDimens.SupportingPaneWidth)
-            .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-    ) {
-        AnimatedContent(
-            targetState = panelKey,
-            label = "dockedInspectorPanel"
-        ) { target ->
-            when (target) {
-                "artifact" -> {
-                    ArtifactPanelContent(
-                        state = artifactUi.state,
-                        saving = artifactUi.saving,
-                        onSave = vm.workspaceController::saveArtifact,
-                        onDismiss = vm.workspaceController::closeArtifact
-                    )
-                }
-                "files" -> {
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = panel,
+        transitionSpec = {
+            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using
+                SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() }
+        },
+        label = "dockedPanel"
+    ) { current ->
+        if (current == null) return@AnimatedContent
+        Box(
+            modifier = Modifier
+                .width(OrchDimens.SupportingPaneWidth)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                .padding(end = 10.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(OrchTheme.colors.container)
+        ) {
+            when (current) {
+                DockedPanel.Artifact -> ArtifactPanelContent(
+                    state = artifactUi.state,
+                    saving = artifactUi.saving,
+                    docked = true,
+                    onSave = vm.workspaceController::saveArtifact,
+                    onMention = onMention,
+                    onDismiss = vm.workspaceController::closeArtifact
+                )
+                DockedPanel.Files -> {
+                    val tools = rememberToolsTarget(vm, null)
                     val files by vm.files.collectAsStateWithLifecycle()
                     FilesPanelContent(
-                        repoName = workspaceMeta.first,
-                        workspace = workspaceMeta.second,
+                        workspaceLabel = tools.label,
+                        workspaceUri = tools.uri,
                         files = files,
+                        changedPaths = rememberChangedPaths(vm),
                         docked = true,
-                        onBrowse = vm.workspaceController::browseFiles,
+                        onBrowse = { path, query -> vm.workspaceController.browseFiles(tools.uri, path, query) },
                         onNavigateUp = vm.workspaceController::browseUp,
-                        onOpen = vm.workspaceController::openFile,
+                        onOpen = { path -> vm.workspaceController.openFile(tools.uri, path) },
                         onDismiss = onDismissSheet
                     )
                 }
-                "terminal" -> {
+                DockedPanel.Terminal -> {
+                    val tools = rememberToolsTarget(vm, null)
                     val terminal by vm.terminalState.collectAsStateWithLifecycle()
                     TerminalPanelContent(
-                        repoName = workspaceMeta.first,
-                        workspace = workspaceMeta.second,
+                        workspaceLabel = tools.label,
+                        workspaceUri = tools.uri,
                         terminal = terminal,
                         onConnect = vm.workspaceController::connectTerminal,
                         onResize = vm.workspaceController::resizeTerminal,
@@ -260,13 +416,14 @@ internal fun DockedInspectorHost(
                         onDismiss = onDismissSheet
                     )
                 }
-                else -> {
-                    val workRow = activeWorkRow ?: return@AnimatedContent
+                DockedPanel.Work -> {
+                    val row = workRow ?: return@Box
+                    val chatWorkspace = vm.chat.value.workspaceUri
                     WorkPanelContent(
-                        row = workRow,
+                        row = row,
                         connectorIcons = rememberConnectorIcons(vm),
                         docked = true,
-                        onOpenFile = vm.workspaceController::openFile,
+                        onOpenFile = { path -> vm.workspaceController.openFile(chatWorkspace, path) },
                         onDismiss = onDismissSheet
                     )
                 }
@@ -278,104 +435,120 @@ internal fun DockedInspectorHost(
 @Composable
 internal fun SheetsHost(
     vm: OrchViewModel,
-    isExpanded: Boolean,
     sheet: Sheet,
+    docked: Boolean,
     selectedWorkKey: String?,
-    userName: String?,
-    userEmail: String?,
-    userPhotoUrl: String?,
+    toolsWorkspaceUri: String?,
+    newWorkspaceUrl: String?,
+    user: UserIdentity,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onSheetChange: (Sheet) -> Unit,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
-    onWorkspaceCreated: () -> Unit,
+    onMentionFile: () -> Unit,
+    onOpenConnectors: () -> Unit,
+    onNewWorkspace: () -> Unit,
+    onWorkspaceCreated: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val dismiss = { onSheetChange(Sheet.None) }
     when (sheet) {
         Sheet.None -> Unit
+        Sheet.Attach -> {
+            val connected by remember(vm) {
+                vm.connectors.map { state -> state.items.filter { it.connected }.map { it.definition.name } }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = emptyList())
+            AttachmentSheet(
+                connectedConnectors = connected,
+                onPickImages = onPickImages,
+                onPickFiles = onPickFiles,
+                onMentionFile = onMentionFile,
+                onOpenConnectors = onOpenConnectors,
+                onDismiss = dismiss
+            )
+        }
         Sheet.NewWorkspace -> {
             val workspace by vm.workspace.collectAsStateWithLifecycle()
             NewWorkspaceSheet(
+                initialRepoUrl = newWorkspaceUrl,
                 workspaceBusy = workspace.workspaceBusy,
                 workspaceError = workspace.workspaceError,
                 onCreateWorkspace = { label, repoUrl, initGit ->
                     vm.workspaceController.createWorkspace(label, repoUrl, initGit) {
                         onSheetChange(Sheet.None)
-                        onWorkspaceCreated()
+                        onWorkspaceCreated(vm.workspace.value.activeWorkspaceUri)
                     }
                 },
                 onClearError = vm.workspaceController::clearWorkspaceError,
                 onDismiss = {
                     vm.workspaceController.cancelCreateWorkspace()
-                    onSheetChange(Sheet.None)
+                    dismiss()
                 }
             )
         }
-        Sheet.Attach -> AttachmentSheet(
-            onPickImages = onPickImages,
-            onPickFiles = onPickFiles,
-            onDismiss = { onSheetChange(Sheet.None) }
-        )
-        Sheet.Work -> {
-            if (!isExpanded) {
-                val activeWorkRow by remember(vm, selectedWorkKey) {
-                    vm.chat.map { state ->
-                        selectedWorkKey?.let { key -> state.rows.firstOrNull { it.key == key } as? WorkRow }
-                    }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(
-                    initialValue = selectedWorkKey?.let { key ->
-                        vm.chat.value.rows.firstOrNull { it.key == key } as? WorkRow
-                    }
+        Sheet.WorkspacePicker -> {
+            val workspace by vm.workspace.collectAsStateWithLifecycle()
+            val chatWorkspace by remember(vm) { vm.chat.map { it.workspaceUri }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri)
+            WorkspacePickerSheet(
+                workspaces = workspace.workspaces,
+                sessions = workspace.sessions,
+                selectedUri = chatWorkspace,
+                includeAll = false,
+                title = "Start in",
+                subtitle = "The workspace this run works in",
+                onSelect = { uri ->
+                    dismiss()
+                    vm.workspaceController.selectWorkspace(uri)
+                },
+                onNewWorkspace = onNewWorkspace,
+                onDismiss = dismiss
+            )
+        }
+        Sheet.Work -> if (!docked) {
+            val workRow by rememberWorkRow(vm, selectedWorkKey)
+            val row = workRow
+            if (row != null) {
+                val chatWorkspace = vm.chat.value.workspaceUri
+                WorkSheet(
+                    row = row,
+                    connectorIcons = rememberConnectorIcons(vm),
+                    onOpenFile = { path -> vm.workspaceController.openFile(chatWorkspace, path) },
+                    onDismiss = dismiss
                 )
-                val workRow = activeWorkRow
-                if (workRow != null) {
-                    WorkSheet(
-                        row = workRow,
-                        connectorIcons = rememberConnectorIcons(vm),
-                        onOpenFile = vm.workspaceController::openFile,
-                        onDismiss = { onSheetChange(Sheet.None) }
-                    )
-                } else {
-                    LaunchedEffect(Unit) {
-                        onSheetChange(Sheet.None)
-                    }
-                }
+            } else {
+                LaunchedEffect(Unit) { dismiss() }
             }
         }
-        Sheet.Files -> {
-            if (!isExpanded) {
-                val workspaceMeta by remember(vm) {
-                    vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
-                val files by vm.files.collectAsStateWithLifecycle()
-                FilesSheet(
-                    repoName = workspaceMeta.first,
-                    workspace = workspaceMeta.second,
-                    files = files,
-                    onBrowse = vm.workspaceController::browseFiles,
-                    onNavigateUp = vm.workspaceController::browseUp,
-                    onOpen = vm.workspaceController::openFile,
-                    onDismiss = { onSheetChange(Sheet.None) }
-                )
-            }
+        Sheet.Files -> if (!docked) {
+            val target = rememberToolsTarget(vm, toolsWorkspaceUri)
+            val files by vm.files.collectAsStateWithLifecycle()
+            FilesSheet(
+                workspaceLabel = target.label,
+                workspaceUri = target.uri,
+                files = files,
+                changedPaths = if (target.isChat) rememberChangedPaths(vm) else emptySet(),
+                onBrowse = { path, query -> vm.workspaceController.browseFiles(target.uri, path, query) },
+                onNavigateUp = vm.workspaceController::browseUp,
+                onOpen = { path -> vm.workspaceController.openFile(target.uri, path) },
+                onDismiss = dismiss
+            )
         }
-        Sheet.Terminal -> {
-            if (!isExpanded) {
-                val workspaceMeta by remember(vm) {
-                    vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
-                val terminal by vm.terminalState.collectAsStateWithLifecycle()
-                TerminalSheet(
-                    repoName = workspaceMeta.first,
-                    workspace = workspaceMeta.second,
-                    terminal = terminal,
-                    onConnect = vm.workspaceController::connectTerminal,
-                    onResize = vm.workspaceController::resizeTerminal,
-                    onInput = vm.workspaceController::sendTerminalInput,
-                    onClear = vm.workspaceController::clearTerminal,
-                    onDisconnect = vm.workspaceController::disconnectTerminal,
-                    onDismiss = { onSheetChange(Sheet.None) }
-                )
-            }
+        Sheet.Terminal -> if (!docked) {
+            val target = rememberToolsTarget(vm, toolsWorkspaceUri)
+            val terminal by vm.terminalState.collectAsStateWithLifecycle()
+            TerminalSheet(
+                workspaceLabel = target.label,
+                workspaceUri = target.uri,
+                terminal = terminal,
+                onConnect = vm.workspaceController::connectTerminal,
+                onResize = vm.workspaceController::resizeTerminal,
+                onInput = vm.workspaceController::sendTerminalInput,
+                onClear = vm.workspaceController::clearTerminal,
+                onDisconnect = vm.workspaceController::disconnectTerminal,
+                onDismiss = dismiss
+            )
         }
         Sheet.Models -> {
             val modelUi by vm.modelUi.collectAsStateWithLifecycle()
@@ -385,84 +558,47 @@ internal fun SheetsHost(
                 thinkingEffort = modelUi.thinkingEffort,
                 onSelectModel = vm.chatController::selectModel,
                 onSelectThinkingEffort = vm.chatController::selectThinkingEffort,
-                onDismiss = { onSheetChange(Sheet.None) }
+                onDismiss = dismiss
             )
         }
         Sheet.Account -> {
             val budgetUi by vm.budget.collectAsStateWithLifecycle()
+            val connectedCount by remember(vm) {
+                vm.connectors.map { state -> state.items.count { it.connected } }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = 0)
             AccountSheet(
-                name = userName,
-                email = userEmail,
-                photoUrl = userPhotoUrl,
+                name = user.name,
+                email = user.email,
+                photoUrl = user.photoUrl,
                 budgetUi = budgetUi,
+                themeMode = themeMode,
+                connectedConnectors = connectedCount,
                 onRetryBudget = vm::retryBudgetOrBootstrap,
+                onOpenConnectors = onOpenConnectors,
+                onOpenAppearance = { onSheetChange(Sheet.Appearance) },
                 onSignOut = onSignOut,
-                onDismiss = { onSheetChange(Sheet.None) }
+                onDismiss = dismiss
             )
         }
+        Sheet.Appearance -> AppearanceSheet(
+            mode = themeMode,
+            onSelect = onThemeModeChange,
+            onDismiss = dismiss
+        )
     }
 }
 
 @Composable
-internal fun ArtifactModalHost(vm: OrchViewModel) {
+internal fun ArtifactHost(
+    vm: OrchViewModel,
+    onMention: ((String) -> Unit)?
+) {
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
-    ArtifactModalBottomSheet(
+    ArtifactSheet(
         state = artifactUi.state,
         saving = artifactUi.saving,
         onSave = vm.workspaceController::saveArtifact,
+        onMention = onMention,
         onDismiss = vm.workspaceController::closeArtifact
     )
-}
-
-@Composable
-internal fun ConnectorsOverlayHost(
-    visible: Boolean,
-    vm: OrchViewModel,
-    snackbarHostState: SnackbarHostState?,
-    onBack: () -> Unit,
-    launchOAuth: (String) -> Unit
-) {
-    val connectors by vm.connectors.collectAsStateWithLifecycle()
-    ConnectorsOverlay(
-        visible = visible,
-        connectors = connectors,
-        snackbarHostState = snackbarHostState,
-        onBack = onBack,
-        onRefresh = { vm.connectorsController.loadConnectors(force = true) },
-        onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
-        onDisconnect = vm.connectorsController::disconnectConnector
-    )
-}
-
-@Composable
-private fun ConnectorsOverlay(
-    visible: Boolean,
-    connectors: ConnectorsUi,
-    snackbarHostState: SnackbarHostState?,
-    onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onConnect: (String) -> Unit,
-    onDisconnect: (id: String, accountId: String) -> Unit
-) {
-    BackHandler(enabled = visible, onBack = onBack)
-
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            ConnectorsScreen(
-                connectors = connectors,
-                snackbarHostState = snackbarHostState,
-                onBack = onBack,
-                onRefresh = onRefresh,
-                onConnect = onConnect,
-                onDisconnect = onDisconnect
-            )
-        }
-    }
 }
