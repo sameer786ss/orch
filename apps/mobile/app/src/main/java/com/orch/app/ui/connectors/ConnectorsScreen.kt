@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +72,7 @@ import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchEdgeFade
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
@@ -208,7 +208,7 @@ fun ConnectorsScreen(
 
     Scaffold(
         topBar = {
-            Surface(shadowElevation = 6.dp) {
+            Surface {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
                         navigationIcon = {
@@ -455,16 +455,9 @@ fun ConnectorsScreen(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
-                        )
-                    )
+            OrchEdgeFade(
+                atTop = true,
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
     }

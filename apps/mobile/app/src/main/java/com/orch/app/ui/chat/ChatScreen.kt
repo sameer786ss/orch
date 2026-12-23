@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,8 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -82,6 +79,7 @@ import com.orch.app.protocol.model.ModelOption
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchAlertDialog
+import com.orch.app.ui.components.OrchEdgeFade
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -273,12 +271,12 @@ fun ChatScreen(
                 onRespondQuestion = onRespondQuestion,
             )
 
-            EdgeShadow(
+            OrchEdgeFade(
                 atTop = true,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            EdgeShadow(
+            OrchEdgeFade(
                 atTop = false,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -294,30 +292,6 @@ fun ChatScreen(
             onDismiss = { showUsageDialog = false }
         )
     }
-}
-
-/**
- * Soft vertical shadow along the top or bottom edge of the message list so scrolling content
- * transitions cleanly against the adjacent bar without lifting the bar above the layout.
- */
-@Composable
-private fun EdgeShadow(
-    atTop: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val edgeColor = Color.Black.copy(alpha = 0.42f)
-    val midColor = Color.Black.copy(alpha = 0.14f)
-    val colors = if (atTop) {
-        listOf(edgeColor, midColor, Color.Transparent)
-    } else {
-        listOf(Color.Transparent, midColor, edgeColor)
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(14.dp)
-            .background(Brush.verticalGradient(colors = colors))
-    )
 }
 
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {

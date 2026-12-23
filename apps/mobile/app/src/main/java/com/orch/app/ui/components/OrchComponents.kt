@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -746,5 +747,29 @@ fun OrchAlertDialog(
             null
         },
         modifier = modifier
+    )
+}
+
+/**
+ * Soft edge fade in [color] so scrolling content dissolves into the screen background at a bar
+ * boundary without casting an elevated drop shadow.
+ */
+@Composable
+fun OrchEdgeFade(
+    atTop: Boolean,
+    modifier: Modifier = Modifier,
+    height: Dp = 14.dp,
+    color: Color = MaterialTheme.colorScheme.background
+) {
+    val colors = if (atTop) {
+        listOf(color, color.copy(alpha = 0.65f), Color.Transparent)
+    } else {
+        listOf(Color.Transparent, color.copy(alpha = 0.65f), color)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(Brush.verticalGradient(colors = colors))
     )
 }
