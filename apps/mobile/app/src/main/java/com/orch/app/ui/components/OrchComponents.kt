@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -194,6 +195,14 @@ fun animateCorner(target: Dp): Dp {
     )
     return corner.coerceAtLeast(0.dp)
 }
+
+fun Modifier.orchTopBarFade(color: Color): Modifier = background(
+    Brush.verticalGradient(
+        0f to color.copy(alpha = 0.78f),
+        0.65f to color.copy(alpha = 0.36f),
+        1f to Color.Transparent
+    )
+)
 
 @Composable
 fun OrchIconButton(

@@ -3,9 +3,12 @@ package com.orch.app.ui.runs
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.SnackbarHostState
@@ -73,25 +76,12 @@ fun RunsScreen(
     }
     val groups = remember(visible) { groupRuns(visible) }
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize()
     ) {
-        HomeTopBar(
-            user = user,
-            onAccount = onAccount,
-            leading = {
-                OrchChip(
-                    label = filterEntry?.label ?: "All workspaces",
-                    onClick = { showFilter = true },
-                    leading = { WorkspaceGlyph(entry = filterEntry, size = 18.dp) },
-                    trailingGlyph = Symbols.ExpandMore
-                )
-            },
-            actions = {
-                OrchIconButton(glyph = Symbols.Search, contentDescription = "Search runs", onClick = onSearch)
-            }
-        )
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -105,15 +95,17 @@ fun RunsScreen(
                     glyph = Symbols.Warning,
                     isError = true,
                     actionLabel = "Try again",
-                    onAction = onRetry
+                    onAction = onRetry,
+                    modifier = Modifier.padding(top = topBarInset)
                 )
                 visible.isEmpty() -> OrchEmptyState(
                     title = if (filterEntry != null) "No runs in ${filterEntry.label}" else "No runs yet",
                     body = "Describe a task below. Orch works on it in a cloud sandbox and pings you when it needs a decision.",
-                    glyph = Symbols.Stacks
+                    glyph = Symbols.Stacks,
+                    modifier = Modifier.padding(top = topBarInset)
                 )
                 else -> LazyColumn(
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth)
                         .fillMaxSize()
@@ -137,6 +129,22 @@ fun RunsScreen(
                     )
                 }
             }
+            HomeTopBar(
+                user = user,
+                onAccount = onAccount,
+                leading = {
+                    OrchChip(
+                        label = filterEntry?.label ?: "All workspaces",
+                        onClick = { showFilter = true },
+                        leading = { WorkspaceGlyph(entry = filterEntry, size = 18.dp) },
+                        trailingGlyph = Symbols.ExpandMore
+                    )
+                },
+                actions = {
+                    OrchIconButton(glyph = Symbols.Search, contentDescription = "Search runs", onClick = onSearch)
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
             if (snackbarHostState != null) {
                 OrchSnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }

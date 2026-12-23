@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -153,71 +156,58 @@ fun ConnectorsScreen(
     val available = remember(visible) { visible.filterNot { it.connected } }
     val pendingItem = remember(items, pendingDisconnect) { items.firstOrNull { it.definition.slug == pendingDisconnect } }
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+    val subtitle = when {
+        items.isEmpty() && connectors.loading -> buildAnnotatedString { append("Loading apps…") }
+        items.isEmpty() -> null
+        else -> buildAnnotatedString {
+            if (connectedCount > 0) {
+                withStyle(SpanStyle(color = colors.success)) { append("$connectedCount connected") }
+                append(" · ")
+            }
+            append("${items.size - connectedCount} available")
+        }
+    }
+
+    @Composable
+    fun FilterStrip() {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp)
+        ) {
+            OrchChip(
+                label = "All",
+                count = items.size,
+                selected = filter == FilterAll,
+                onClick = { filter = FilterAll }
+            )
+            if (connectedCount > 0) {
+                OrchChip(
+                    label = "Connected",
+                    count = connectedCount,
+                    selected = filter == FilterConnected,
+                    leading = { OrchStatusDot(color = colors.success) },
+                    onClick = { filter = FilterConnected }
+                )
+            }
+            filters.forEach { category ->
+                OrchChip(
+                    label = category.label,
+                    count = category.count,
+                    selected = filter == category.id,
+                    onClick = { filter = category.id }
+                )
+            }
+        }
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize()
     ) {
-        HomeTopBar(
-            user = user,
-            onAccount = onAccount,
-            actions = {
-                if (connectors.loading) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
-                        OrchLoader(size = 20.dp)
-                    }
-                } else {
-                    OrchIconButton(glyph = Symbols.Refresh, contentDescription = "Refresh connectors", onClick = onRefresh)
-                }
-            }
-        )
-        LargeTitle(
-            title = "Connectors",
-            subtitle = when {
-                items.isEmpty() && connectors.loading -> buildAnnotatedString { append("Loading apps…") }
-                items.isEmpty() -> null
-                else -> buildAnnotatedString {
-                    if (connectedCount > 0) {
-                        withStyle(SpanStyle(color = colors.success)) { append("$connectedCount connected") }
-                        append(" · ")
-                    }
-                    append("${items.size - connectedCount} available")
-                }
-            },
-            modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth)
-        )
-        if (items.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp)
-            ) {
-                OrchChip(
-                    label = "All",
-                    count = items.size,
-                    selected = filter == FilterAll,
-                    onClick = { filter = FilterAll }
-                )
-                if (connectedCount > 0) {
-                    OrchChip(
-                        label = "Connected",
-                        count = connectedCount,
-                        selected = filter == FilterConnected,
-                        leading = { OrchStatusDot(color = colors.success) },
-                        onClick = { filter = FilterConnected }
-                    )
-                }
-                filters.forEach { category ->
-                    OrchChip(
-                        label = category.label,
-                        count = category.count,
-                        selected = filter == category.id,
-                        onClick = { filter = category.id }
-                    )
-                }
-            }
-        }
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -225,38 +215,75 @@ fun ConnectorsScreen(
                 .fillMaxWidth()
         ) {
             when {
-                items.isEmpty() && connectors.loading -> Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    OrchLoader(size = 44.dp, color = colors.accent)
-                }
-                items.isEmpty() && connectors.error != null -> OrchEmptyState(
-                    title = "Couldn't load connectors",
-                    body = connectors.error,
-                    glyph = Symbols.Warning,
-                    isError = true,
-                    actionLabel = "Try again",
-                    onAction = onRefresh
-                )
-                visible.isEmpty() -> OrchEmptyState(
-                    title = when {
-                        query.isNotEmpty() -> "No apps match \"$query\""
-                        filter == FilterConnected -> "Nothing connected yet"
-                        filter != FilterAll -> "No apps in this category"
-                        else -> "No connectors available"
-                    },
-                    body = "Connected apps are available to every run.",
-                    glyph = Symbols.Extension,
-                    actionLabel = if (query.isNotEmpty() || filter != FilterAll) "Show all" else null,
-                    onAction = {
-                        searchState.clearText()
-                        filter = FilterAll
+                items.isEmpty() && connectors.loading -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarInset)
+                ) {
+                    LargeTitle(title = "Connectors", subtitle = subtitle, modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth))
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        OrchLoader(size = 44.dp, color = colors.accent)
                     }
-                )
+                }
+                items.isEmpty() && connectors.error != null -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarInset)
+                ) {
+                    LargeTitle(title = "Connectors", subtitle = subtitle, modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth))
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        OrchEmptyState(
+                            title = "Couldn't load connectors",
+                            body = connectors.error,
+                            glyph = Symbols.Warning,
+                            isError = true,
+                            actionLabel = "Try again",
+                            onAction = onRefresh
+                        )
+                    }
+                }
+                visible.isEmpty() -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarInset)
+                ) {
+                    LargeTitle(title = "Connectors", subtitle = subtitle, modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth))
+                    if (items.isNotEmpty()) FilterStrip()
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        OrchEmptyState(
+                            title = when {
+                                query.isNotEmpty() -> "No apps match \"$query\""
+                                filter == FilterConnected -> "Nothing connected yet"
+                                filter != FilterAll -> "No apps in this category"
+                                else -> "No connectors available"
+                            },
+                            body = "Connected apps are available to every run.",
+                            glyph = Symbols.Extension,
+                            actionLabel = if (query.isNotEmpty() || filter != FilterAll) "Show all" else null,
+                            onAction = {
+                                searchState.clearText()
+                                filter = FilterAll
+                            }
+                        )
+                    }
+                }
                 else -> LazyColumn(
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth)
                         .fillMaxSize()
                 ) {
+                    item(key = "title") {
+                        LargeTitle(title = "Connectors", subtitle = subtitle)
+                    }
+                    if (items.isNotEmpty()) {
+                        item(key = "filters") {
+                            FilterStrip()
+                        }
+                    }
                     connectors.error?.let { message ->
                         item(key = "error") {
                             OrchNotice(
@@ -295,6 +322,20 @@ fun ConnectorsScreen(
                     }
                 }
             }
+            HomeTopBar(
+                user = user,
+                onAccount = onAccount,
+                actions = {
+                    if (connectors.loading) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
+                            OrchLoader(size = 20.dp)
+                        }
+                    } else {
+                        OrchIconButton(glyph = Symbols.Refresh, contentDescription = "Refresh connectors", onClick = onRefresh)
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
             if (snackbarHostState != null) {
                 OrchSnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }

@@ -4,9 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -87,22 +90,12 @@ fun WorkspacesScreen(
         onNewWorkspace(url)
     }
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize()
     ) {
-        HomeTopBar(
-            user = user,
-            onAccount = onAccount,
-            actions = {
-                OrchIconButton(glyph = Symbols.Search, contentDescription = "Search", onClick = onSearch)
-            }
-        )
-        LargeTitle(
-            title = "Workspaces",
-            subtitle = AnnotatedString(if (entries.size == 1) "1 cloud sandbox" else "${entries.size} cloud sandboxes"),
-            modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth)
-        )
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -110,11 +103,17 @@ fun WorkspacesScreen(
                 .fillMaxWidth()
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 12.dp),
+                contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth)
                     .fillMaxSize()
             ) {
+                item(key = "title") {
+                    LargeTitle(
+                        title = "Workspaces",
+                        subtitle = AnnotatedString(if (entries.size == 1) "1 cloud sandbox" else "${entries.size} cloud sandboxes")
+                    )
+                }
                 if (loadFailed) {
                     item(key = "load-failed") {
                         OrchNotice(
@@ -147,6 +146,14 @@ fun WorkspacesScreen(
                     }
                 }
             }
+            HomeTopBar(
+                user = user,
+                onAccount = onAccount,
+                actions = {
+                    OrchIconButton(glyph = Symbols.Search, contentDescription = "Search", onClick = onSearch)
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
             if (snackbarHostState != null) {
                 OrchSnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }

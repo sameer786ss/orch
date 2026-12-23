@@ -51,6 +51,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.orch.app.R
 import com.orch.app.ui.components.OrchAvatar
 import com.orch.app.ui.components.OrchIconButton
+import com.orch.app.ui.components.orchTopBarFade
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
@@ -103,6 +104,7 @@ fun HomeTopBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxWidth()
+            .orchTopBarFade(OrchTheme.colors.background)
             .statusBarsPadding()
             .height(OrchDimens.BarHeight)
             .padding(horizontal = 14.dp)

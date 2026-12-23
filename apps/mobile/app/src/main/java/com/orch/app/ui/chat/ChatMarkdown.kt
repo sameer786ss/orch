@@ -76,9 +76,9 @@ fun ChatMarkdown(
     }
     val styles = remember(color, compact, colors.inlineCode, typography) {
         val body = if (compact) {
-            typography.bodyMedium.copy(color = color, fontSize = 14.sp, lineHeight = 21.sp)
+            typography.bodyMedium.copy(color = color, fontSize = 14.sp, lineHeight = 20.sp)
         } else {
-            typography.bodyLarge.copy(color = color)
+            typography.bodyMedium.copy(color = color, fontSize = 15.sp, lineHeight = 22.sp)
         }
         fun heading(size: Float, weight: FontWeight) = body.copy(
             fontWeight = weight,
@@ -86,13 +86,13 @@ fun ChatMarkdown(
             lineHeight = ((if (compact) size - 2f else size) + 6f).sp
         )
         MarkdownStyles(
-            h1 = heading(22f, FontWeight.Bold),
-            h2 = heading(19f, FontWeight.Bold),
-            h3 = heading(17f, FontWeight.SemiBold),
-            h4 = heading(16f, FontWeight.SemiBold),
+            h1 = heading(21f, FontWeight.Bold),
+            h2 = heading(18f, FontWeight.Bold),
+            h3 = heading(16.5f, FontWeight.SemiBold),
+            h4 = heading(15.5f, FontWeight.SemiBold),
             body = body,
             code = CodeTextStyle.copy(color = color),
-            inlineCode = CodeTextStyle.copy(color = colors.inlineCode, fontSize = if (compact) 13.sp else 14.sp),
+            inlineCode = CodeTextStyle.copy(color = colors.inlineCode, fontSize = if (compact) 13.sp else 13.5.sp),
             quote = body.copy(color = color.copy(alpha = 0.72f)),
             table = typography.bodyMedium.copy(color = color)
         )
@@ -123,11 +123,11 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 4.dp else 8.dp,
-        list = if (compact) 2.dp else 4.dp,
-        listItemTop = if (compact) 1.dp else 3.dp,
-        listItemBottom = if (compact) 1.dp else 3.dp,
-        listIndent = 20.dp,
+        block = if (compact) 4.dp else 6.dp,
+        list = if (compact) 2.dp else 3.dp,
+        listItemTop = if (compact) 1.dp else 2.dp,
+        listItemBottom = if (compact) 1.dp else 2.dp,
+        listIndent = 18.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)

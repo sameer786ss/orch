@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -86,6 +88,7 @@ import com.orch.app.ui.components.OrchIconGroup
 import com.orch.app.ui.components.OrchIconGroupItem
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchSnackbarHost
+import com.orch.app.ui.components.orchTopBarFade
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.isScratchWorkspace
@@ -156,6 +159,8 @@ fun ChatScreen(
     val toolsEnabled = chat.workspaceUri.isNotBlank() && !chat.loading && !chat.loadFailed
     val isDefaultWorkspace = isScratchWorkspace(chat.workspaceUri)
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -164,86 +169,8 @@ fun ChatScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(OrchDimens.BarHeight)
-                    .padding(horizontal = 14.dp)
-            ) {
-                OrchIconButton(
-                    glyph = Symbols.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    autoMirror = true
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 2.dp)
-                ) {
-                    AnimatedContent(targetState = title, label = "runTitle") { current ->
-                        Text(
-                            text = current,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Symbol(
-                            glyph = if (isDefaultWorkspace) Symbols.Cloud else Symbols.DeployedCode,
-                            contentDescription = null,
-                            size = 14.dp,
-                            tint = colors.textTertiary
-                        )
-                        Text(
-                            text = chat.workspaceName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                OrchIconGroup {
-                    if (contextRatio > 0f || chat.compacting) {
-                        OrchIconGroupItem(
-                            contentDescription = "Context usage",
-                            onClick = { showUsage = true }
-                        ) {
-                            if (chat.compacting && contextRatio == 0f) {
-                                OrchLoader(size = 18.dp, color = colors.accent)
-                            } else {
-                                OrchContextRing(ratio = contextRatio, color = if (chat.compacting) colors.accent else null)
-                            }
-                        }
-                    }
-                    OrchIconGroupItem(
-                        contentDescription = "Workspace files",
-                        onClick = onOpenFiles,
-                        enabled = toolsEnabled
-                    ) {
-                        Symbol(glyph = Symbols.FolderOpen, contentDescription = null, size = 20.dp)
-                    }
-                    OrchIconGroupItem(
-                        contentDescription = "Terminal",
-                        onClick = onOpenTerminal,
-                        enabled = toolsEnabled
-                    ) {
-                        Symbol(glyph = Symbols.Terminal, contentDescription = null, size = 20.dp)
-                    }
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -253,12 +180,92 @@ fun ChatScreen(
                     chat = chat,
                     userName = userName,
                     listState = listState,
+                    topInset = topBarInset,
                     autoFollow = autoFollow,
                     onAutoFollowChange = { autoFollow = it },
                     onOpenWork = onOpenWork,
                     onOpenFile = onOpenFile,
                     onRetryLoad = onRetryLoad
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .orchTopBarFade(colors.background)
+                        .statusBarsPadding()
+                        .height(OrchDimens.BarHeight)
+                        .padding(horizontal = 14.dp)
+                ) {
+                    OrchIconButton(
+                        glyph = Symbols.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onBack,
+                        autoMirror = true
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 2.dp)
+                    ) {
+                        AnimatedContent(targetState = title, label = "runTitle") { current ->
+                            Text(
+                                text = current,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Symbol(
+                                glyph = if (isDefaultWorkspace) Symbols.Cloud else Symbols.DeployedCode,
+                                contentDescription = null,
+                                size = 14.dp,
+                                tint = colors.textTertiary
+                            )
+                            Text(
+                                text = chat.workspaceName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OrchIconGroup {
+                        if (contextRatio > 0f || chat.compacting) {
+                            OrchIconGroupItem(
+                                contentDescription = "Context usage",
+                                onClick = { showUsage = true }
+                            ) {
+                                if (chat.compacting && contextRatio == 0f) {
+                                    OrchLoader(size = 18.dp, color = colors.accent)
+                                } else {
+                                    OrchContextRing(ratio = contextRatio, color = if (chat.compacting) colors.accent else null)
+                                }
+                            }
+                        }
+                        OrchIconGroupItem(
+                            contentDescription = "Workspace files",
+                            onClick = onOpenFiles,
+                            enabled = toolsEnabled
+                        ) {
+                            Symbol(glyph = Symbols.FolderOpen, contentDescription = null, size = 20.dp)
+                        }
+                        OrchIconGroupItem(
+                            contentDescription = "Terminal",
+                            onClick = onOpenTerminal,
+                            enabled = toolsEnabled
+                        ) {
+                            Symbol(glyph = Symbols.Terminal, contentDescription = null, size = 20.dp)
+                        }
+                    }
+                }
                 JumpToLatestButton(
                     visible = showJumpToLatest,
                     onClick = {
@@ -416,6 +423,7 @@ private fun MessageList(
     chat: ChatUi,
     userName: String?,
     listState: LazyListState,
+    topInset: Dp,
     autoFollow: Boolean,
     onAutoFollowChange: (Boolean) -> Unit,
     onOpenWork: (WorkRow) -> Unit,
@@ -486,11 +494,16 @@ private fun MessageList(
         modifier = Modifier.fillMaxSize()
     ) { isEmpty ->
         if (isEmpty) {
-            RunEmptyState(chat = chat, userName = userName, onRetryLoad = onRetryLoad)
+            RunEmptyState(
+                chat = chat,
+                userName = userName,
+                onRetryLoad = onRetryLoad,
+                modifier = Modifier.padding(top = topInset)
+            )
         } else {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topInset + 6.dp, bottom = 16.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(scrollIntent)
@@ -535,11 +548,12 @@ private fun greeting(name: String?, hour: Int): String {
 private fun RunEmptyState(
     chat: ChatUi,
     userName: String?,
-    onRetryLoad: () -> Unit
+    onRetryLoad: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = OrchTheme.colors
     when {
-        chat.loading -> Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+        chat.loading -> Box(contentAlignment = Alignment.Center, modifier = modifier.fillMaxSize()) {
             OrchLoader(size = 44.dp, color = colors.accent)
         }
         chat.loadFailed -> OrchEmptyState(
@@ -548,7 +562,8 @@ private fun RunEmptyState(
             glyph = Symbols.Warning,
             isError = true,
             actionLabel = "Try again",
-            onAction = onRetryLoad
+            onAction = onRetryLoad,
+            modifier = modifier
         )
         else -> {
             var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
@@ -563,7 +578,7 @@ private fun RunEmptyState(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxSize()
                     .padding(horizontal = 32.dp)
             ) {

@@ -395,7 +395,7 @@ fun Composer(
             contentColor = colors.text,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(6.dp)) {
+            Column(modifier = Modifier.padding(8.dp)) {
                 if (attachments.isNotEmpty()) {
                     AttachmentStrip(attachments, enabled = controlsEnabled, onRemove = onRemoveAttachment)
                 }
@@ -438,7 +438,7 @@ fun Composer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .height(40.dp)
                 ) {
                     if (dictation.listening) {
                         OrchIconButton(
@@ -501,10 +501,11 @@ fun Composer(
                                 enabled = controlsEnabled,
                                 onPickModel = onPickModel,
                                 onSelectEffort = onSelectEffort,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = Modifier.weight(1f)
                             )
+                        } else {
+                            Spacer(Modifier.weight(1f))
                         }
-                        Spacer(Modifier.weight(1f))
                         if (!hasContent && !sending) {
                             OrchIconButton(
                                 glyph = Symbols.Mic,
@@ -593,8 +594,7 @@ private fun ModelGroup(
                     text = modelLabel,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp)
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

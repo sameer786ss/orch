@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -36,6 +38,7 @@ import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchSearchField
 import com.orch.app.ui.components.OrchSectionLabel
+import com.orch.app.ui.components.orchTopBarFade
 import com.orch.app.ui.home.rememberNowMillis
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
@@ -76,29 +79,14 @@ fun SearchScreen(
         focusRequester.requestFocus()
     }
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(OrchDimens.BarHeight)
-                .padding(horizontal = 14.dp)
-        ) {
-            OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
-            Text(
-                text = "Search",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.text,
-                modifier = Modifier.padding(start = 4.dp)
-            )
-        }
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -109,11 +97,12 @@ fun SearchScreen(
                 OrchEmptyState(
                     title = "Search runs and workspaces",
                     body = "Matches run titles, workspace names and repositories.",
-                    glyph = Symbols.Search
+                    glyph = Symbols.Search,
+                    modifier = Modifier.padding(top = topBarInset)
                 )
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth)
                         .fillMaxSize()
@@ -155,6 +144,25 @@ fun SearchScreen(
                         )
                     }
                 }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .orchTopBarFade(colors.background)
+                    .statusBarsPadding()
+                    .height(OrchDimens.BarHeight)
+                    .padding(horizontal = 14.dp)
+            ) {
+                OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
+                Text(
+                    text = "Search",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.text,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
             }
         }
         OrchSearchField(

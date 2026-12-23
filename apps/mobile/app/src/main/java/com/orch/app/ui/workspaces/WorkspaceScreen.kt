@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -47,6 +49,7 @@ import com.orch.app.ui.components.OrchSnackbarHost
 import com.orch.app.ui.components.OrchTile
 import com.orch.app.ui.components.SegmentPosition
 import com.orch.app.ui.components.openExternalUri
+import com.orch.app.ui.components.orchTopBarFade
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.LauncherPill
 import com.orch.app.ui.home.rememberNowMillis
@@ -85,63 +88,14 @@ fun WorkspaceScreen(
     }
     val hasMenu = openRepo != null || !entry.isDefault
 
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(OrchDimens.BarHeight)
-                .padding(horizontal = 14.dp)
-        ) {
-            OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
-            Spacer(Modifier.weight(1f))
-            if (deleting) {
-                OrchLoader(size = 20.dp, color = colors.error)
-            } else if (hasMenu) {
-                Box {
-                    OrchIconButton(glyph = Symbols.MoreHoriz, contentDescription = "More options", onClick = { menuOpen = true })
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        shape = OrchShapes.Menu,
-                        containerColor = colors.menu,
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp
-                    ) {
-                        if (openRepo != null) {
-                            OrchMenuItem(
-                                glyph = Symbols.OpenInNew,
-                                title = "Open repository",
-                                modifier = Modifier.widthIn(min = 220.dp),
-                                onClick = {
-                                    menuOpen = false
-                                    openRepo()
-                                }
-                            )
-                        }
-                        if (!entry.isDefault) {
-                            OrchMenuItem(
-                                glyph = Symbols.Delete,
-                                title = "Delete workspace",
-                                destructive = true,
-                                modifier = Modifier.widthIn(min = 220.dp),
-                                onClick = {
-                                    menuOpen = false
-                                    confirmDelete = true
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -149,7 +103,7 @@ fun WorkspaceScreen(
                 .fillMaxWidth()
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 12.dp),
+                contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth)
                     .fillMaxSize()
@@ -212,6 +166,59 @@ fun WorkspaceScreen(
                         onOpen = onOpenRun,
                         onRequestDelete = { pendingRunDelete = it.id }
                     )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .orchTopBarFade(colors.background)
+                    .statusBarsPadding()
+                    .height(OrchDimens.BarHeight)
+                    .padding(horizontal = 14.dp)
+            ) {
+                OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
+                Spacer(Modifier.weight(1f))
+                if (deleting) {
+                    OrchLoader(size = 20.dp, color = colors.error)
+                } else if (hasMenu) {
+                    Box {
+                        OrchIconButton(glyph = Symbols.MoreHoriz, contentDescription = "More options", onClick = { menuOpen = true })
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            shape = OrchShapes.Menu,
+                            containerColor = colors.menu,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp
+                        ) {
+                            if (openRepo != null) {
+                                OrchMenuItem(
+                                    glyph = Symbols.OpenInNew,
+                                    title = "Open repository",
+                                    modifier = Modifier.widthIn(min = 220.dp),
+                                    onClick = {
+                                        menuOpen = false
+                                        openRepo()
+                                    }
+                                )
+                            }
+                            if (!entry.isDefault) {
+                                OrchMenuItem(
+                                    glyph = Symbols.Delete,
+                                    title = "Delete workspace",
+                                    destructive = true,
+                                    modifier = Modifier.widthIn(min = 220.dp),
+                                    onClick = {
+                                        menuOpen = false
+                                        confirmDelete = true
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (snackbarHostState != null) {
