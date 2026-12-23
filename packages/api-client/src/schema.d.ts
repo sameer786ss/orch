@@ -761,7 +761,7 @@ export interface components {
             thinkingLevel: components["schemas"]["ThinkingLevel"];
             activeRunId?: string | null;
             activeRunStatus?: components["schemas"]["RunStatus"] & unknown;
-            taskStatus?: components["schemas"]["ThreadStatus"] & unknown;
+            taskStatus?: components["schemas"]["ThreadStatus"];
             lastPromptTokens: number;
             createdAt: string;
             updatedAt: string;

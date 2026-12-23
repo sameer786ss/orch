@@ -414,9 +414,7 @@ export const useChatStore = create(
             s.promptTokens = ev.thread.lastPromptTokens;
             s.selectedModelId = ev.thread.modelId;
             s.thinkingLevel = ev.thread.thinkingLevel;
-            if (ev.thread.taskStatus !== undefined) {
-              s.taskStatus = ev.thread.taskStatus;
-            }
+            s.taskStatus = ev.thread.taskStatus ?? null;
           }
         });
         return;

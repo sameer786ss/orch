@@ -363,7 +363,7 @@ export const ThreadSummarySchema = z
     thinkingLevel: ThinkingLevelSchema,
     activeRunId: z.string().nullable().optional(),
     activeRunStatus: RunStatusSchema.nullable().optional(),
-    taskStatus: ThreadStatusSchema.nullable().optional(),
+    taskStatus: ThreadStatusSchema.optional(),
     lastPromptTokens: z.number().int(),
     createdAt: z.string(),
     updatedAt: z.string(),

@@ -160,7 +160,7 @@ export function toThreadRecord(
     thinkingLevel: row.thinkingLevel as ThinkingLevel,
     activeRunId: activeRun?.id ?? null,
     activeRunStatus: activeRun?.status ?? null,
-    taskStatus: row.taskStatusJson ? parseJsonValue<ThreadStatusDto>(row.taskStatusJson) : null,
+    taskStatus: row.taskStatusJson ? parseJsonValue<ThreadStatusDto>(row.taskStatusJson) : undefined,
     lastPromptTokens: row.lastPromptTokens,
     summary: row.summary,
     summaryUpToSeq: row.summaryUpToSeq,

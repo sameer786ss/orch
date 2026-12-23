@@ -1006,14 +1006,7 @@
             ]
           },
           "taskStatus": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ThreadStatus"
-              },
-              {
-                "nullable": true
-              }
-            ]
+            "$ref": "#/components/schemas/ThreadStatus"
           },
           "lastPromptTokens": {
             "type": "integer"

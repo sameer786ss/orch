@@ -1050,7 +1050,7 @@ export class OrchHarness {
               if (updatedThread) {
                 currentThread = updatedThread;
               } else {
-                currentThread = { ...currentThread, taskStatus: nextStatus };
+                currentThread = { ...currentThread, taskStatus: nextStatus ?? undefined };
               }
               this.deps.events.publishUser(userId, {
                 type: "status_updated",
