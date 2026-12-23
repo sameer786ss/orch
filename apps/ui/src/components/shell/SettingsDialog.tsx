@@ -18,7 +18,7 @@ import { ConfirmDialog, Dialog, DialogClose } from "../ui/Dialog";
 import { Icon, type IconName } from "../ui/Icon";
 import { Meter, meterLevel } from "../ui/Meter";
 import { LoadingSpinner } from "../ui/Shimmer";
-import { useShell, type Density, type Theme } from "./shellStore";
+import { useShell, type Theme } from "./shellStore";
 
 type Tab = "account" | "workspaces" | "usage" | "rules" | "notifications" | "appearance" | "about";
 
@@ -250,22 +250,13 @@ function NotificationsSection() {
 
 function AppearanceSection() {
   const theme = useShell((s) => s.theme);
-  const density = useShell((s) => s.density);
   const setTheme = useShell((s) => s.setTheme);
-  const setDensity = useShell((s) => s.setDensity);
   return (
     <Section title="Appearance" desc="Motion follows your system reduce-motion setting.">
       <div className="set-card">
         <div className="set-row">
           <span className="set-label"><b>Theme</b></span>
           <Seg<Theme> value={theme} options={["dark", "light"]} onChange={setTheme} />
-        </div>
-        <div className="set-row">
-          <span className="set-label">
-            <b>Transcript detail</b>
-            <span>How much of each turn's steps and thinking you see</span>
-          </span>
-          <Seg<Density> value={density} options={["summary", "normal", "verbose"]} onChange={setDensity} />
         </div>
       </div>
     </Section>

@@ -2,7 +2,7 @@ import { useChatStore } from "../../lib/store";
 import { EmberField } from "../common/Backdrops";
 import { Composer } from "../composer/Composer";
 import { Alert } from "../ui/Alert";
-import { Hero, Mission } from "./Home";
+import { Hero } from "./Home";
 import { MessageList } from "./MessageList";
 
 export function ChatView({ visible = true }: { visible?: boolean }) {
@@ -21,7 +21,6 @@ export function ChatView({ visible = true }: { visible?: boolean }) {
         {error && <Alert message={error} onDismiss={clearError} />}
         <Composer home={home} />
       </div>
-      {home && <Mission />}
     </div>
   );
 }

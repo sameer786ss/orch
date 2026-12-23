@@ -16,7 +16,7 @@ import { Icon, type IconName } from "../ui/Icon";
 import { useOverlayStore } from "../ui/overlay";
 import { LoadingSpinner, Orbit } from "../ui/Shimmer";
 import { useSettings } from "./SettingsDialog";
-import { showChat, useShell, type Density } from "./shellStore";
+import { showChat, useShell } from "./shellStore";
 
 export const MOD = runtime.isMac ? "⌘" : "Ctrl+";
 
@@ -76,9 +76,6 @@ interface Action {
   run: () => void;
 }
 
-const DENSITIES: Density[] = ["summary", "normal", "verbose"];
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 function AllBody({ onDone }: { onDone: () => void }) {
   const [query, setQuery] = useState("");
   const { data: threads = [] } = useThreadsQuery();
@@ -94,7 +91,6 @@ function AllBody({ onDone }: { onDone: () => void }) {
     { id: "bench", icon: "panel", label: "Toggle workbench", run: () => { const a = useArtifactsStore.getState(); a.setPanelOpen(!a.panelOpen); } },
     { id: "sidebar", icon: "sidebar", label: "Toggle sidebar", run: () => useShell.getState().toggleSidebar() },
     { id: "theme", icon: "sun", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", run: () => useShell.getState().setTheme(theme === "dark" ? "light" : "dark") },
-    ...DENSITIES.map((d): Action => ({ id: `density-${d}`, icon: "plan", label: `Transcript detail: ${titleCase(d)}`, run: () => useShell.getState().setDensity(d) })),
     { id: "settings", icon: "sliders", label: "Settings", run: () => useSettings.getState().show("account") },
     { id: "signout", icon: "signout", label: "Sign out", run: () => void useAuthStore.getState().signOut() },
   ];

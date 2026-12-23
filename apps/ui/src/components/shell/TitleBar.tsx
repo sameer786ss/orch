@@ -9,16 +9,9 @@ import { ConfirmDialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Orbit, ShimmerText } from "../ui/Shimmer";
-import { Tooltip } from "../ui/Tooltip";
 import { MOD, usePalette } from "./CommandPalette";
-import { useShell, type Density } from "./shellStore";
+import { useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
-
-const DENSITIES: { id: Density; label: string; tip: string }[] = [
-  { id: "summary", label: "Summary", tip: "Results only" },
-  { id: "normal", label: "Normal", tip: "Steps collapse when done" },
-  { id: "verbose", label: "Verbose", tip: "Every step and output" },
-];
 
 const useHasConversation = () =>
   useChatStore((s) => s.blocks.length > 0 || s.pendingInteractions.length > 0 || s.currentThreadId !== null);
@@ -97,25 +90,8 @@ function Crumb() {
   );
 }
 
-function DensitySwitch() {
-  const density = useShell((s) => s.density);
-  const setDensity = useShell((s) => s.setDensity);
-  return (
-    <div className="seg" role="group" aria-label="Transcript detail">
-      {DENSITIES.map((d) => (
-        <Tooltip key={d.id} content={d.tip} side="bottom">
-          <button type="button" aria-pressed={density === d.id} onClick={() => setDensity(d.id)}>
-            {d.label}
-          </button>
-        </Tooltip>
-      ))}
-    </div>
-  );
-}
-
 function StageControls() {
   const view = useShell((s) => s.view);
-  const hasConversation = useHasConversation();
   const panelOpen = useArtifactsStore((s) => s.panelOpen);
   const setPanelOpen = useArtifactsStore((s) => s.setPanelOpen);
   return (
@@ -123,7 +99,6 @@ function StageControls() {
       <Crumb />
       <span className="grow" />
       {runtime.supportsUpdater && <UpdateBadge />}
-      {view === "chat" && hasConversation && <DensitySwitch />}
       {view === "chat" && (
         <IconButton size="sm" label={panelOpen ? "Hide workbench" : "Show workbench"} active={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
           <Icon name="panel" />

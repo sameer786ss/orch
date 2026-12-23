@@ -25,7 +25,6 @@ import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Orbit, ShimmerText } from "../ui/Shimmer";
-import { useShell } from "../shell/shellStore";
 import { Markdown, renderTextWithMentions } from "./Markdown";
 import { usePinnedScroll } from "./usePinnedScroll";
 
@@ -122,9 +121,7 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
 }
 
 const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
-  const verbose = useShell((s) => s.density === "verbose");
-  const [toggled, setOpen] = useState<boolean | null>(null);
-  const open = toggled ?? verbose;
+  const [open, setOpen] = useState(false);
   const { display, status } = item;
   const live = status === "running" || status === "waiting_approval";
   const output = stringifyToolResult(item.result).trim();
@@ -195,12 +192,10 @@ const ThinkingStep = memo(function ThinkingStep({
   item: WorkedThoughtItemDto;
 }) {
   const { live, ms } = serverElapsed(item.startedAt, item.finishedAt, item.durationMs);
-  const density = useShell((s) => s.density);
-  const [open, setOpen] = useAutoOpen(live, density === "verbose");
+  const [open, setOpen] = useAutoOpen(live, false);
   const scroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
   const dur = formatDurationSeconds(liveMs, live);
-  if (density === "summary" && !live) return null;
 
   const label = live
     ? dur
@@ -245,8 +240,7 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   stopped?: boolean;
 }) {
   const { live, ms } = serverElapsed(block.startedAt, block.finishedAt, block.durationMs);
-  const expanded = useShell((s) => s.density === "verbose");
-  const [autoOpen, setOpen] = useAutoOpen(live, expanded);
+  const [autoOpen, setOpen] = useAutoOpen(live, false);
   const open = block.items.length > 0 && autoOpen;
   const stepsScroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
