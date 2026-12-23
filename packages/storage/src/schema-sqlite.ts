@@ -33,6 +33,7 @@ export const sqThreads = sqliteTable(
     lastPromptTokens: integer("last_prompt_tokens").notNull().default(0),
     summary: text("summary"),
     summaryUpToSeq: integer("summary_up_to_seq").notNull().default(0),
+    taskStatusJson: text("task_status_json"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

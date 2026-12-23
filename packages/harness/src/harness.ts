@@ -33,8 +33,10 @@ import type { UserEventHub } from "./events.ts";
 import {
   AskUserParamsSchema,
   RunCommandParamsSchema,
+  UpdateStatusParamsSchema,
   WebSearchToolParamsSchema,
   appendMultimodalFollowup,
+  applyStatusUpdate,
   buildCoreToolDefinitions,
   executeDirectExecutionTool,
   normalizeComposioToolsForOpenAi,
@@ -52,7 +54,7 @@ const CHECKPOINT_FLUSH_MS = 750;
 const MAX_MAIN_STEPS = 40;
 
 const BASE_SYSTEM_PROMPT = `You are Orch, an expert AI software engineering assistant.
-Work carefully inside the active workspace, inspect relevant files before editing, verify changes with relevant commands when appropriate, and communicate concisely.`;
+Work carefully inside the active workspace, inspect relevant files before editing, use run_command (e.g. rg/grep/find) to search across files, verify changes with relevant commands when appropriate, use update_status when working on multi-step tasks (and clear it when finished or no longer needed), and communicate concisely.`;
 
 type StreamingParamsWithReasoning = ChatCompletionCreateParamsStreaming & {
   reasoning_effort?: ThinkingLevel;
@@ -1039,6 +1041,23 @@ export class OrchHarness {
                 WebSearchToolParamsSchema.parse(parsedArgs),
                 signal,
               );
+            } else if (toolName === "update_status") {
+              const statusArgs = UpdateStatusParamsSchema.parse(parsedArgs);
+              const nextStatus = applyStatusUpdate(currentThread.taskStatus ?? null, statusArgs);
+              const updatedThread = await this.deps.storage.updateThread(userId, threadId, {
+                taskStatus: nextStatus,
+              });
+              if (updatedThread) {
+                currentThread = updatedThread;
+              } else {
+                currentThread = { ...currentThread, taskStatus: nextStatus };
+              }
+              this.deps.events.publishUser(userId, {
+                type: "status_updated",
+                threadId,
+                status: nextStatus,
+              });
+              toolResultPayload = { status: nextStatus };
             } else if (composioToolNames.has(toolName) && composioMetaSessionId) {
               toolResultPayload = await this.deps.gateway.executeComposioMetaTool(
                 userId,

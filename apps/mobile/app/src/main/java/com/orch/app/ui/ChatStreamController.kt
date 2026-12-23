@@ -218,6 +218,7 @@ class ChatStreamController(
                         it.copy(
                             thread = snap.thread,
                             activeRun = activeRun,
+                            taskStatus = snap.thread.taskStatus,
                             blocks = snap.blocks.sortedBy { b -> b.seq },
                             pendingInteractions = snap.pendingInteractions,
                             appliedSeq = snap.snapshotSeq,
@@ -494,6 +495,7 @@ class ChatStreamController(
                 is UserEvent.UsageUpdated -> ev.threadId
                 is UserEvent.CompactionStarted -> ev.threadId
                 is UserEvent.CompactionFinished -> ev.threadId
+                is UserEvent.StatusUpdated -> ev.threadId
                 else -> null
             }
             if (targetId == loadingId) {
@@ -514,10 +516,11 @@ class ChatStreamController(
                     chatState.update { state ->
                         if (state.threadId != ev.thread.id) return@update state
                         if (ev.seq <= state.appliedSeq) {
-                            state.copy(thread = ev.thread)
+                            state.copy(thread = ev.thread, taskStatus = ev.thread.taskStatus)
                         } else {
                             state.copy(
                                 thread = ev.thread,
+                                taskStatus = ev.thread.taskStatus,
                                 promptTokens = ev.thread.lastPromptTokens,
                                 appliedSeq = ev.seq
                             )
@@ -668,6 +671,15 @@ class ChatStreamController(
                         compacting = false,
                         promptTokens = comp?.tokensAfter ?: state.promptTokens,
                         contextWindow = nextCtx,
+                        appliedSeq = ev.seq,
+                    )
+                }
+            }
+            is UserEvent.StatusUpdated -> {
+                chatState.update { state ->
+                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
+                    state.copy(
+                        taskStatus = ev.status,
                         appliedSeq = ev.seq,
                     )
                 }

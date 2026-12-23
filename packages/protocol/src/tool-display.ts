@@ -76,14 +76,6 @@ export function inferToolDisplay(
         targetText: relPath,
         opensArtifact: false,
       };
-    case "search":
-      return {
-        label: "Searched workspace",
-        activeLabel: "Searching workspace",
-        icon: "search",
-        targetText: (typeof args?.query === "string" ? args.query : null) ?? relPath,
-        opensArtifact: false,
-      };
     case "run_command":
       return {
         label: "Ran command",
@@ -135,6 +127,23 @@ export function inferToolDisplay(
         targetText: typeof args?.question === "string" ? args.question.slice(0, 80) : null,
         opensArtifact: false,
       };
+    case "update_status": {
+      const action = typeof args?.action === "string" ? args.action : "update";
+      const cleared = action === "clear";
+      const title =
+        typeof args?.title === "string"
+          ? args.title
+          : typeof args?.stepTitle === "string"
+            ? args.stepTitle
+            : null;
+      return {
+        label: cleared ? "Cleared status" : "Updated status",
+        activeLabel: cleared ? "Clearing status" : "Updating status",
+        icon: "tasks",
+        targetText: title,
+        opensArtifact: false,
+      };
+    }
     default: {
       if (toolName.startsWith("COMPOSIO_")) {
         return {

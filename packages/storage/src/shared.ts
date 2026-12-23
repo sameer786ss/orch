@@ -6,6 +6,7 @@ import {
   type RunInfoDto,
   type RunStatus,
   type ThinkingLevel,
+  type ThreadStatusDto,
   type TimelineBlockDto,
   type ToolPolicyDto,
 } from "@orch/protocol";
@@ -143,6 +144,7 @@ export function toThreadRecord(
     lastPromptTokens: number;
     summary: string | null;
     summaryUpToSeq: number;
+    taskStatusJson?: unknown;
     createdAt: string;
     updatedAt: string;
   },
@@ -158,6 +160,7 @@ export function toThreadRecord(
     thinkingLevel: row.thinkingLevel as ThinkingLevel,
     activeRunId: activeRun?.id ?? null,
     activeRunStatus: activeRun?.status ?? null,
+    taskStatus: row.taskStatusJson ? parseJsonValue<ThreadStatusDto>(row.taskStatusJson) : null,
     lastPromptTokens: row.lastPromptTokens,
     summary: row.summary,
     summaryUpToSeq: row.summaryUpToSeq,
@@ -335,6 +338,7 @@ export interface OrchSchemaTables {
     lastPromptTokens: Column;
     summary: Column;
     summaryUpToSeq: Column;
+    taskStatusJson: Column;
     createdAt: Column;
     updatedAt: Column;
   };
@@ -603,6 +607,7 @@ export function createDrizzleOrchMethods(
         lastPromptTokens: 0,
         summary: null,
         summaryUpToSeq: 0,
+        taskStatusJson: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -612,9 +617,14 @@ export function createDrizzleOrchMethods(
 
     async updateThread(userId, threadId, patch): Promise<StoredThreadRecord | null> {
       const updatedAt = patch.updatedAt ?? nowIso();
+      const { taskStatus, ...restPatch } = patch;
+      const setValues: Record<string, unknown> = { ...restPatch, updatedAt };
+      if (taskStatus !== undefined) {
+        setValues.taskStatusJson = taskStatus ? encodeJson(taskStatus) : null;
+      }
       const rows = await db
         .update(t.threads)
-        .set({ ...patch, updatedAt })
+        .set(setValues)
         .where(and(eq(t.threads.id, threadId), eq(t.threads.userId, userId)))
         .returning();
       const row = rows[0] as Parameters<typeof toThreadRecord>[0] | undefined;

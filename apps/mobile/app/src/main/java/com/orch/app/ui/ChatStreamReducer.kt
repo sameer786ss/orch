@@ -10,6 +10,7 @@ import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.RunInfo
 import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
 import java.util.UUID
 
@@ -37,6 +38,7 @@ data class ChatUi(
     val threadId: String? = null,
     val thread: ThreadSummary? = null,
     val activeRun: RunInfo? = null,
+    val taskStatus: ThreadStatus? = null,
     val blocks: List<TimelineBlock> = emptyList(),
     val pendingInteractions: List<Interaction> = emptyList(),
     val appliedSeq: Long = 0L,
@@ -54,7 +56,7 @@ data class ChatUi(
         get() = activeRun?.status == RunStatus.RUNNING || activeRun?.status == RunStatus.WAITING_INTERACTION
 
     val rows: List<ChatRow> by lazy(LazyThreadSafetyMode.NONE) {
-        rowsOfTimeline(blocks, pendingInteractions, activeRun?.status, errorMessage)
+        rowsOfTimeline(blocks, activeRun?.status, errorMessage)
     }
 
     val canSend: Boolean

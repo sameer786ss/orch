@@ -87,6 +87,55 @@
           "cancelled"
         ]
       },
+      "TaskStepStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "in_progress",
+          "completed",
+          "failed"
+        ]
+      },
+      "TaskStep": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStepStatus"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ]
+      },
+      "ThreadStatus": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskStep"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "steps"
+        ]
+      },
       "ToolIcon": {
         "type": "string",
         "enum": [
@@ -97,7 +146,8 @@
           "globe",
           "book",
           "cpu",
-          "zapOff"
+          "zapOff",
+          "tasks"
         ]
       },
       "WorkedToolCallStatus": {
@@ -949,6 +999,16 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "nullable": true
+              }
+            ]
+          },
+          "taskStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus"
               },
               {
                 "nullable": true
@@ -1874,6 +1934,39 @@
               "seq",
               "threadId",
               "block"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "status_updated"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "status": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ThreadStatus"
+                  },
+                  {
+                    "nullable": true
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "status"
             ]
           },
           {

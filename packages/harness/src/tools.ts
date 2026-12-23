@@ -1,6 +1,8 @@
 import type { ExecutionDriver } from "@orch/exec";
 import type {
   ComposioMetaToolsResponseDto,
+  TaskStepDto,
+  ThreadStatusDto,
   WebSearchArgsDto,
   WebSearchResponseDto,
 } from "@orch/protocol";
@@ -56,13 +58,6 @@ export const ListDirParamsSchema = z.object({
   depth: z.number().int().min(1).max(8).optional().describe("Max directory traversal depth."),
 });
 
-export const SearchParamsSchema = z.object({
-  query: z.string().min(1).describe("Search text or regex pattern."),
-  path: z.string().optional().describe("Optional subdirectory or file to scope search."),
-  isRegex: z.boolean().optional().describe("Interpret query as regex when true."),
-  glob: z.string().optional().describe("Optional glob filter (e.g. '*.ts')."),
-});
-
 export const RunCommandParamsSchema = z.object({
   command: z.string().min(1).describe("Shell command to run inside the workspace."),
   cwd: z.string().optional().describe("Optional relative working directory."),
@@ -108,6 +103,130 @@ export const AskUserParamsSchema = z.object({
     .optional()
     .describe("Whether the user can type a custom reply (default true)."),
 });
+
+export const TaskStepStatusParamSchema = z.enum([
+  "pending",
+  "in_progress",
+  "completed",
+  "failed",
+]);
+
+export const TaskStepInputSchema = z.object({
+  id: z.string().min(1).describe("Unique step identifier."),
+  title: z.string().min(1).describe("Short imperative step title."),
+  status: TaskStepStatusParamSchema.describe("Current step status."),
+});
+
+export const UpdateStatusParamsSchema = z.object({
+  action: z
+    .enum(["set", "add", "update", "remove", "clear"])
+    .describe(
+      "Status operation: 'set' replaces all steps; 'add' appends steps; 'update' modifies step(s) or title; 'remove' deletes step(s) by id; 'clear' removes the status dock.",
+    ),
+  title: z.string().min(1).optional().describe("Optional overall task title."),
+  steps: z.array(TaskStepInputSchema).optional().describe("Steps for 'set', 'add', or batch 'update'."),
+  stepId: z.string().min(1).optional().describe("Target step id for 'update' or 'remove'."),
+  stepIds: z.array(z.string().min(1)).optional().describe("Target step ids for batch 'remove'."),
+  stepTitle: z.string().min(1).optional().describe("New step title for 'update'."),
+  stepStatus: TaskStepStatusParamSchema.optional().describe("New step status for 'update'."),
+});
+
+export type UpdateStatusParams = z.infer<typeof UpdateStatusParamsSchema>;
+
+export function applyStatusUpdate(
+  current: ThreadStatusDto | null,
+  params: UpdateStatusParams,
+): ThreadStatusDto | null {
+  switch (params.action) {
+    case "clear":
+      return null;
+    case "set": {
+      const steps = params.steps ?? [];
+      if (steps.length === 0) return null;
+      return {
+        title: params.title ?? null,
+        steps: steps.map((s) => ({ id: s.id, title: s.title, status: s.status })),
+      };
+    }
+    case "add": {
+      const incoming: TaskStepDto[] = params.steps ? [...params.steps] : [];
+      if (params.stepId && params.stepTitle) {
+        incoming.push({
+          id: params.stepId,
+          title: params.stepTitle,
+          status: params.stepStatus ?? "pending",
+        });
+      }
+      if (incoming.length === 0) {
+        throw new Error("'add' requires steps (or stepId and stepTitle).");
+      }
+      const nextSteps = [...(current?.steps ?? [])];
+      for (const item of incoming) {
+        const idx = nextSteps.findIndex((s) => s.id === item.id);
+        if (idx >= 0) {
+          nextSteps[idx] = { id: item.id, title: item.title, status: item.status };
+        } else {
+          nextSteps.push({ id: item.id, title: item.title, status: item.status });
+        }
+      }
+      return {
+        title: params.title ?? current?.title ?? null,
+        steps: nextSteps,
+      };
+    }
+    case "update": {
+      if (!current) {
+        throw new Error("No active status to update. Use action 'set' or 'add' first.");
+      }
+      const nextSteps = [...current.steps];
+      let touched = false;
+      if (params.stepId) {
+        const idx = nextSteps.findIndex((s) => s.id === params.stepId);
+        if (idx < 0) {
+          throw new Error(`Step not found: ${params.stepId}`);
+        }
+        const prev = nextSteps[idx]!;
+        nextSteps[idx] = {
+          id: prev.id,
+          title: params.stepTitle ?? prev.title,
+          status: params.stepStatus ?? prev.status,
+        };
+        touched = true;
+      }
+      if (params.steps) {
+        for (const patch of params.steps) {
+          const idx = nextSteps.findIndex((s) => s.id === patch.id);
+          if (idx < 0) {
+            throw new Error(`Step not found: ${patch.id}`);
+          }
+          nextSteps[idx] = { id: patch.id, title: patch.title, status: patch.status };
+          touched = true;
+        }
+      }
+      if (!touched && params.title === undefined) {
+        throw new Error("'update' requires stepId, steps, or title.");
+      }
+      return {
+        title: params.title ?? current.title ?? null,
+        steps: nextSteps,
+      };
+    }
+    case "remove": {
+      if (!current) return null;
+      const idsToRemove = new Set<string>(params.stepIds ?? []);
+      if (params.stepId) idsToRemove.add(params.stepId);
+      if (idsToRemove.size === 0) {
+        throw new Error("'remove' requires stepId or stepIds.");
+      }
+      const nextSteps = current.steps.filter((s) => !idsToRemove.has(s.id));
+      if (nextSteps.length === 0) return null;
+      return {
+        title: params.title ?? current.title ?? null,
+        steps: nextSteps,
+      };
+    }
+  }
+}
 
 /** Builds a standard Draft-7 JSON Schema function tool compatible with OpenAI and OpenAI-compatible gateways. */
 function functionTool(options: {
@@ -159,14 +278,9 @@ export function buildCoreToolDefinitions(): ChatCompletionTool[] {
       parameters: ListDirParamsSchema,
     }),
     functionTool({
-      name: "search",
-      description: "Search file contents using grep across the workspace.",
-      parameters: SearchParamsSchema,
-    }),
-    functionTool({
       name: "run_command",
       description:
-        "Execute a shell command in the workspace. Waits up to 30 seconds in foreground, then detaches and returns a commandId.",
+        "Execute a shell command in the workspace (also use for code search via rg/grep/find). Waits up to 30 seconds in foreground, then detaches and returns a commandId.",
       parameters: RunCommandParamsSchema,
     }),
     functionTool({
@@ -194,6 +308,12 @@ export function buildCoreToolDefinitions(): ChatCompletionTool[] {
       description:
         "Ask the user a clarifying question (optionally with quick-reply options) and pause until they respond.",
       parameters: AskUserParamsSchema,
+    }),
+    functionTool({
+      name: "update_status",
+      description:
+        "Manage the live task steps status docked to the user's input bar. Use a single tool to set, add, update, remove, or clear status.",
+      parameters: UpdateStatusParamsSchema,
     }),
   ];
 }
@@ -318,16 +438,6 @@ export async function executeDirectExecutionTool(
     case "list_dir": {
       const parsed = ListDirParamsSchema.parse(args);
       return { output: await exec.listDir(parsed.path, parsed.depth) };
-    }
-    case "search": {
-      const parsed = SearchParamsSchema.parse(args);
-      return {
-        output: await exec.search(parsed.query, {
-          path: parsed.path,
-          isRegex: parsed.isRegex,
-          glob: parsed.glob,
-        }),
-      };
     }
     case "command_status": {
       const parsed = CommandStatusParamsSchema.parse(args);

@@ -20,8 +20,10 @@ import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { ContextRing } from "./ContextRing";
+import { InteractionDock } from "./InteractionDock";
 import { extractPromptFromDoc, FileMention } from "./MentionNode";
 import { ModelMenu } from "./ModelMenu";
+import { StatusDock } from "./StatusDock";
 import { Suggestions } from "./Suggestions";
 import { ThinkingMenu } from "./ThinkingMenu";
 import { WorkspacePicker } from "./WorkspacePicker";
@@ -36,6 +38,9 @@ export function Composer({ home }: { home: boolean }) {
   const cancel = useChatStore((s) => s.cancel);
   const activeRun = useChatStore((s) => s.activeRun);
   const running = isRunActive(activeRun);
+  const currentThreadId = useChatStore((s) => s.currentThreadId);
+  const taskStatus = useChatStore((s) => s.taskStatus);
+  const pendingInteractions = useChatStore((s) => s.pendingInteractions);
   const promptTokens = useChatStore((s) => s.promptTokens);
   const eventContextWindow = useChatStore((s) => s.contextWindow);
   const compacting = useChatStore((s) => s.compacting);
@@ -328,8 +333,27 @@ export function Composer({ home }: { home: boolean }) {
     </div>
   );
 
+  const hasStatus = Boolean(taskStatus && taskStatus.steps.length > 0);
+  const hasInteractions = pendingInteractions.length > 0;
+
   return (
     <div className="dock-inner composer-stack">
+      <AnimatePresence initial={false}>
+        {(hasStatus || hasInteractions) && (
+          <m.div
+            key="composer-top-dock"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={MOTION_FAST}
+            className="composer-top-dock"
+          >
+            {hasStatus && <StatusDock key={currentThreadId ?? "new"} status={taskStatus!} />}
+            {hasInteractions && <InteractionDock interactions={pendingInteractions} />}
+          </m.div>
+        )}
+      </AnimatePresence>
+
       {composerEl}
 
       {home && (

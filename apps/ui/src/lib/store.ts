@@ -5,6 +5,7 @@ import type {
   RunInfoDto,
   StaticModelDefinitionDto,
   ThinkingLevel,
+  ThreadStatusDto,
   ThreadSummaryDto,
   TimelineBlockDto,
   ToolPolicyDto,
@@ -60,6 +61,7 @@ interface ChatState {
   currentThreadId: string | null;
   thread: ThreadSummaryDto | null;
   activeRun: RunInfoDto | null;
+  taskStatus: ThreadStatusDto | null;
   blocks: TimelineBlockDto[];
   pendingInteractions: InteractionDto[];
   appliedSeq: number;
@@ -95,6 +97,7 @@ const INITIAL_STATE: ChatState = {
   currentThreadId: null,
   thread: null,
   activeRun: null,
+  taskStatus: null,
   blocks: [],
   pendingInteractions: [],
   appliedSeq: 0,
@@ -121,6 +124,7 @@ export const useChatStore = create(
         s.currentThreadId = null;
         s.thread = null;
         s.activeRun = null;
+        s.taskStatus = null;
         s.blocks = [];
         s.pendingInteractions = [];
         s.appliedSeq = 0;
@@ -162,6 +166,7 @@ export const useChatStore = create(
         set((s) => {
           s.thread = data.thread;
           s.activeRun = data.activeRun;
+          s.taskStatus = data.thread.taskStatus ?? null;
           s.blocks = data.blocks;
           s.pendingInteractions = data.pendingInteractions;
           s.appliedSeq = data.snapshotSeq;
@@ -409,6 +414,9 @@ export const useChatStore = create(
             s.promptTokens = ev.thread.lastPromptTokens;
             s.selectedModelId = ev.thread.modelId;
             s.thinkingLevel = ev.thread.thinkingLevel;
+            if (ev.thread.taskStatus !== undefined) {
+              s.taskStatus = ev.thread.taskStatus;
+            }
           }
         });
         return;
@@ -514,6 +522,10 @@ export const useChatStore = create(
               s.promptTokens = ev.block.tokensAfter;
               s.contextWindow = ev.block.contextWindow;
             }
+            break;
+          }
+          case "status_updated": {
+            s.taskStatus = ev.status;
             break;
           }
         }

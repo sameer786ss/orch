@@ -245,6 +245,28 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy), .workspace:ha
 .dock > .alert { max-width: calc(var(--chat-w) - 2 * var(--chat-pad) + 4px); margin: 0 auto 10px; }
 .dock-inner { position: relative; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: calc(var(--chat-w) - 2 * var(--chat-pad) + 4px); margin: 0 auto; }
 .composer-stack { gap: 0; }
+.composer-top-dock { position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; margin-bottom: -14px; padding-bottom: 14px; border-radius: 14px 14px 0 0; background: var(--surface-bar); border: 1px solid var(--line-2); border-bottom: none; overflow: hidden; transition: border-color 0.14s ease; }
+.composer-stack:focus-within .composer-top-dock { border-color: var(--line-3); }
+.composer-top-dock > * + * { border-top: 1px solid var(--line); }
+.status-dock { min-width: 0; padding: 6px 10px 4px; }
+.status-dock-head { --i: var(--icon-xs); display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 26px; padding: 2px 4px; border-radius: var(--r-xs); color: var(--fg-2); font-size: var(--fs-sm); font-weight: 500; text-align: left; transition: color 0.14s ease, background-color 0.12s ease; }
+.status-dock-head:hover { color: var(--fg-hi); background: var(--hover); }
+.status-dock-glyph { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; color: var(--accent-soft); }
+.status-dock-summary { flex: 1; min-width: 0; }
+.status-dock-count { flex: none; color: var(--fg-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.status-dock-chevron { flex: none; color: var(--fg-3); transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+.status-dock-head:is([aria-expanded="true"], [data-state="open"]) .status-dock-chevron { transform: rotate(90deg); }
+.status-dock-list { display: flex; flex-direction: column; gap: 4px; max-height: 168px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; padding: 6px 4px 2px; border-top: 1px solid var(--line); }
+.status-dock-item { --i: var(--icon-xs); display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; color: var(--fg-2); font-size: var(--fs-xs); line-height: 1.35; }
+.status-dock-item[data-state="completed"] .status-dock-item-title { color: var(--fg-3); text-decoration: line-through; text-decoration-color: var(--line-3); }
+.status-dock-item[data-state="in_progress"] .status-dock-item-title { color: var(--fg-hi); font-weight: 500; }
+.status-dock-item[data-state="failed"] .status-dock-item-title { color: var(--danger); }
+.status-dock-item-title { flex: 1; min-width: 0; }
+.status-step-icon[data-state="completed"] { color: var(--ok); }
+.status-step-icon[data-state="failed"] { color: var(--danger); }
+.status-step-dot { width: 6px; height: 6px; border-radius: 999px; border: 1.5px solid var(--fg-3); }
+.interaction-dock { display: flex; flex-direction: column; min-width: 0; max-height: min(44dvh, 340px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.interaction-dock > .prompt-card + .prompt-card { border-top: 1px solid var(--line); }
 .composer-subbar { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; margin-top: -14px; padding: 18px 12px 4px 8px; border-radius: 0 0 14px 14px; background: var(--surface-bar); border: 1px solid var(--line-2); border-top: none; transition: border-color 0.14s ease; }
 .composer-stack:focus-within .composer-subbar { border-color: var(--line-3); }
 .composer-meta { min-width: 0; padding: 0 2px; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -274,7 +296,7 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy), .workspace:ha
 .btn.composer-stop[data-icon]:hover:not(:disabled) { background: var(--matte-danger-solid-hover); border-color: rgba(248, 113, 113, 0.5); color: var(--on-accent); }
 .btn.composer-stop[data-icon]:active:not(:disabled) { box-shadow: none; transform: translateY(0.5px); }
 .btn.composer-control.composer-mic[data-active="true"] { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-line); box-shadow: var(--matte-well); }
-.prompt-card { display: flex; flex-direction: column; min-width: 0; border-radius: 10px; border: 1px solid var(--line-3); background: var(--surface-pop); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 6px 20px rgba(0, 0, 0, 0.28); overflow: hidden; }
+.prompt-card { display: flex; flex-direction: column; min-width: 0; background: transparent; }
 .prompt-card-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
 .prompt-card-body:has(+ .prompt-card-foot) { padding-bottom: 10px; }
 .prompt-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }

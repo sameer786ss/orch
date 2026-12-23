@@ -538,7 +538,18 @@ export interface components {
         /** @enum {string} */
         RunStatus: "running" | "waiting_interaction" | "completed" | "failed" | "cancelled";
         /** @enum {string} */
-        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff";
+        TaskStepStatus: "pending" | "in_progress" | "completed" | "failed";
+        TaskStep: {
+            id: string;
+            title: string;
+            status: components["schemas"]["TaskStepStatus"];
+        };
+        ThreadStatus: {
+            title?: string | null;
+            steps: components["schemas"]["TaskStep"][];
+        };
+        /** @enum {string} */
+        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff" | "tasks";
         /** @enum {string} */
         WorkedToolCallStatus: "running" | "waiting_approval" | "completed" | "error" | "denied";
         WorkedItem: components["schemas"]["WorkedThoughtItem"] | components["schemas"]["WorkedToolCallItem"];
@@ -750,6 +761,7 @@ export interface components {
             thinkingLevel: components["schemas"]["ThinkingLevel"];
             activeRunId?: string | null;
             activeRunStatus?: components["schemas"]["RunStatus"] & unknown;
+            taskStatus?: components["schemas"]["ThreadStatus"] & unknown;
             lastPromptTokens: number;
             createdAt: string;
             updatedAt: string;
@@ -976,6 +988,12 @@ export interface components {
             seq: number;
             threadId: string;
             block: components["schemas"]["TimelineBlock"];
+        } | {
+            /** @enum {string} */
+            type: "status_updated";
+            seq: number;
+            threadId: string;
+            status: components["schemas"]["ThreadStatus"] & unknown;
         } | {
             /** @enum {string} */
             type: "budget_updated";

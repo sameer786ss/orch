@@ -66,10 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
-import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
 import com.orch.app.protocol.DictationEvent
@@ -221,6 +219,11 @@ fun ChatScreen(
                     sending = chat.sending,
                     canSend = chat.canSend,
                     attachments = attachments,
+                    taskStatus = chat.taskStatus,
+                    pendingInteractions = chat.pendingInteractions,
+                    submittingInteractions = submittingInteractions,
+                    onApproveTool = onApproveTool,
+                    onRespondQuestion = onRespondQuestion,
                     modelLabel = modelLabel,
                     contextRatio = contextRatio,
                     compacting = chat.compacting,
@@ -285,14 +288,11 @@ fun ChatScreen(
                 listState = listState,
                 autoFollow = autoFollow,
                 onAutoFollowChange = { autoFollow = it },
-                submittingInteractions = submittingInteractions,
                 topContentPadding = 8.dp,
                 bottomContentPadding = 16.dp,
                 emptyStateBottomPadding = 16.dp,
                 onOpenWork = onOpenWork,
                 onRetryLoad = onRetryLoad,
-                onApproveTool = onApproveTool,
-                onRespondQuestion = onRespondQuestion,
             )
 
             OrchEdgeFade(
@@ -321,12 +321,7 @@ fun ChatScreen(
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     above == null -> 0.dp
     row is CopyRow -> CopyGap
-    row is UserRow ||
-        above is UserRow ||
-        row is ApprovalRow ||
-        above is ApprovalRow ||
-        row is QuestionRow ||
-        above is QuestionRow -> MessageGap
+    row is UserRow || above is UserRow -> MessageGap
     else -> BlockGap
 }
 
@@ -360,14 +355,11 @@ private fun MessageList(
     listState: LazyListState,
     autoFollow: Boolean,
     onAutoFollowChange: (Boolean) -> Unit,
-    submittingInteractions: Set<String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     emptyStateBottomPadding: Dp,
     onOpenWork: (WorkRow) -> Unit,
     onRetryLoad: () -> Unit,
-    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
-    onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
     key(chat.conversationKey) {
         val rows = chat.rows
@@ -479,10 +471,7 @@ private fun MessageList(
                             ) {
                                 ChatRowView(
                                     row = row,
-                                    submittingInteractions = submittingInteractions,
                                     onOpenWork = onOpenWork,
-                                    onApproveTool = onApproveTool,
-                                    onRespondQuestion = onRespondQuestion,
                                 )
                             }
                         }

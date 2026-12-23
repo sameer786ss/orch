@@ -7,8 +7,11 @@ import {
   InteractionStatusSchema,
   PushPlatformSchema,
   RunStatusSchema,
+  TaskStepSchema,
+  TaskStepStatusSchema,
   TerminalClientFrameSchema,
   TerminalServerFrameSchema,
+  ThreadStatusSchema,
   TimelineBlockSchema,
   ToolIconSchema,
   WorkedItemSchema,
@@ -24,6 +27,9 @@ export function buildOpenApiDocument() {
   app.openAPIRegistry.register("TerminalClientFrame", TerminalClientFrameSchema);
   app.openAPIRegistry.register("TerminalServerFrame", TerminalServerFrameSchema);
   app.openAPIRegistry.register("RunStatus", RunStatusSchema);
+  app.openAPIRegistry.register("TaskStepStatus", TaskStepStatusSchema);
+  app.openAPIRegistry.register("TaskStep", TaskStepSchema);
+  app.openAPIRegistry.register("ThreadStatus", ThreadStatusSchema);
   app.openAPIRegistry.register("ToolIcon", ToolIconSchema);
   app.openAPIRegistry.register("WorkedToolCallStatus", WorkedToolCallStatusSchema);
   app.openAPIRegistry.register("WorkedItem", WorkedItemSchema);

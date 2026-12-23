@@ -153,7 +153,7 @@ export const RunStatusSchema = z
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 export const ToolIconSchema = z
-  .enum(["file", "folder", "terminal", "search", "globe", "book", "cpu", "zapOff"])
+  .enum(["file", "folder", "terminal", "search", "globe", "book", "cpu", "zapOff", "tasks"])
   .openapi("ToolIcon");
 export type ToolIcon = z.infer<typeof ToolIconSchema>;
 
@@ -331,6 +331,28 @@ export const ToolPolicySchema = z
   .openapi("ToolPolicy");
 export type ToolPolicyDto = z.infer<typeof ToolPolicySchema>;
 
+export const TaskStepStatusSchema = z
+  .enum(["pending", "in_progress", "completed", "failed"])
+  .openapi("TaskStepStatus");
+export type TaskStepStatus = z.infer<typeof TaskStepStatusSchema>;
+
+export const TaskStepSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    status: TaskStepStatusSchema,
+  })
+  .openapi("TaskStep");
+export type TaskStepDto = z.infer<typeof TaskStepSchema>;
+
+export const ThreadStatusSchema = z
+  .object({
+    title: z.string().nullable().optional(),
+    steps: z.array(TaskStepSchema).min(1),
+  })
+  .openapi("ThreadStatus");
+export type ThreadStatusDto = z.infer<typeof ThreadStatusSchema>;
+
 export const ThreadSummarySchema = z
   .object({
     id: z.string(),
@@ -341,6 +363,7 @@ export const ThreadSummarySchema = z
     thinkingLevel: ThinkingLevelSchema,
     activeRunId: z.string().nullable().optional(),
     activeRunStatus: RunStatusSchema.nullable().optional(),
+    taskStatus: ThreadStatusSchema.nullable().optional(),
     lastPromptTokens: z.number().int(),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -752,6 +775,12 @@ export const UserEventSchema = z
       seq: z.number().int(),
       threadId: z.string(),
       block: TimelineBlockSchema,
+    }),
+    z.object({
+      type: z.literal("status_updated"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      status: ThreadStatusSchema.nullable(),
     }),
     z.object({
       type: z.literal("budget_updated"),

@@ -42,19 +42,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CompactionRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.NoticeRow
 import com.orch.app.chat.PendingRow
-import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
 import com.orch.app.protocol.TimelineBlock
 import com.orch.app.protocol.WorkedItem
-import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchBanner
@@ -72,10 +69,7 @@ import java.util.Locale
 @Composable
 fun ChatRowView(
     row: ChatRow,
-    submittingInteractions: Set<String> = emptySet(),
     onOpenWork: (WorkRow) -> Unit,
-    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
-    onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
     when (row) {
         is UserRow -> UserBubble(row)
@@ -90,20 +84,6 @@ fun ChatRowView(
         )
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
-        is ApprovalRow -> if (onApproveTool != null) {
-            InlineApprovalCard(
-                interaction = row.interaction,
-                submitting = row.interaction.id in submittingInteractions,
-                onApprove = onApproveTool
-            )
-        }
-        is QuestionRow -> if (onRespondQuestion != null) {
-            InlineQuestionCard(
-                interaction = row.interaction,
-                submitting = row.interaction.id in submittingInteractions,
-                onRespond = onRespondQuestion
-            )
-        }
     }
 }
 

@@ -1,4 +1,4 @@
-import type { InteractionDto, TimelineBlockDto } from "@orch/protocol";
+import type { InteractionDto, ThreadStatusDto, TimelineBlockDto } from "@orch/protocol";
 import {
   bigint,
   index,
@@ -37,6 +37,7 @@ export const pgThreads = pgTable(
     lastPromptTokens: integer("last_prompt_tokens").notNull().default(0),
     summary: text("summary"),
     summaryUpToSeq: integer("summary_up_to_seq").notNull().default(0),
+    taskStatusJson: jsonb("task_status_json").$type<ThreadStatusDto | null>(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

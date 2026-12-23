@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ApprovalDecision, InteractionDto } from "@orch/api-client";
+import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
@@ -8,7 +9,7 @@ import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { LoadingSpinner } from "../ui/Shimmer";
 
-export function InlineApprovalCard({
+function DockedApprovalCard({
   interaction,
 }: {
   interaction: Extract<InteractionDto, { kind: "approval" }>;
@@ -37,7 +38,7 @@ export function InlineApprovalCard({
       data-kind="approval"
       role="region"
       aria-label="Command approval"
-      initial={{ opacity: 0, y: 6 }}
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
       transition={MOTION_FAST}
@@ -96,7 +97,7 @@ export function InlineApprovalCard({
   );
 }
 
-export function InlineQuestionCard({
+function DockedQuestionCard({
   interaction,
 }: {
   interaction: Extract<InteractionDto, { kind: "question" }>;
@@ -130,7 +131,7 @@ export function InlineQuestionCard({
       data-kind="ask"
       role="region"
       aria-label="Question prompt"
-      initial={{ opacity: 0, y: 6 }}
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
       transition={MOTION_FAST}
@@ -205,9 +206,20 @@ export function InlineQuestionCard({
   );
 }
 
-export function InlineInteractionCard({ interaction }: { interaction: InteractionDto }) {
-  if (interaction.kind === "approval") {
-    return <InlineApprovalCard interaction={interaction} />;
-  }
-  return <InlineQuestionCard interaction={interaction} />;
+export function InteractionDock({ interactions }: { interactions: InteractionDto[] }) {
+  if (interactions.length === 0) return null;
+
+  return (
+    <div className="interaction-dock">
+      <AnimatePresence initial={false}>
+        {interactions.map((interaction) =>
+          interaction.kind === "approval" ? (
+            <DockedApprovalCard key={interaction.id} interaction={interaction} />
+          ) : (
+            <DockedQuestionCard key={interaction.id} interaction={interaction} />
+          ),
+        )}
+      </AnimatePresence>
+    </div>
+  );
 }

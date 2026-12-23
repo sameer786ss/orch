@@ -135,9 +135,11 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
         summary TEXT,
         summary_up_to_seq INTEGER NOT NULL DEFAULT 0,
+        task_status_json JSONB,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      ALTER TABLE threads ADD COLUMN IF NOT EXISTS task_status_json JSONB;
       CREATE INDEX IF NOT EXISTS idx_threads_user_updated ON threads (user_id, updated_at DESC);
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY,

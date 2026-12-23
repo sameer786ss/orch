@@ -71,8 +71,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.FileSearchMatch
+import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.icons.Codicon
@@ -124,6 +127,11 @@ fun Composer(
     sending: Boolean = false,
     canSend: Boolean,
     attachments: List<PendingAttachment>,
+    taskStatus: ThreadStatus? = null,
+    pendingInteractions: List<Interaction> = emptyList(),
+    submittingInteractions: Set<String> = emptySet(),
+    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
+    onRespondQuestion: ((String, String) -> Unit)? = null,
     modelLabel: String,
     contextRatio: Float,
     compacting: Boolean = false,
@@ -287,6 +295,41 @@ fun Composer(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        val hasStatus = taskStatus != null && taskStatus.steps.isNotEmpty()
+        val hasInteractions = pendingInteractions.isNotEmpty()
+
+        AnimatedVisibility(visible = hasStatus || hasInteractions) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .animateContentSize()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (hasStatus) {
+                        StatusDock(
+                            status = taskStatus!!,
+                            resetKey = threadId,
+                        )
+                    }
+                    if (hasStatus && hasInteractions) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    if (hasInteractions) {
+                        InteractionDock(
+                            interactions = pendingInteractions,
+                            submittingInteractions = submittingInteractions,
+                            onApproveTool = onApproveTool,
+                            onRespondQuestion = onRespondQuestion,
+                        )
                     }
                 }
             }

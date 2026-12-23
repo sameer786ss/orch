@@ -148,6 +148,7 @@ export class SqliteOrchStorage implements OrchStorage {
         last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
         summary TEXT,
         summary_up_to_seq INTEGER NOT NULL DEFAULT 0,
+        task_status_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -208,6 +209,11 @@ export class SqliteOrchStorage implements OrchStorage {
       );
       CREATE INDEX IF NOT EXISTS idx_policies_user ON tool_policies (user_id);
     `);
+
+    const cols = this.client.prepare("PRAGMA table_info(threads)").all() as Array<{ name?: string }>;
+    if (!cols.some((c) => c.name === "task_status_json")) {
+      this.client.exec("ALTER TABLE threads ADD COLUMN task_status_json TEXT;");
+    }
   }
 
   async close(): Promise<void> {

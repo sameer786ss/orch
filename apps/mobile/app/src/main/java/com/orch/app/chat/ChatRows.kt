@@ -1,7 +1,6 @@
 package com.orch.app.chat
 
 import androidx.compose.runtime.Immutable
-import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.TimelineBlock
 import com.orch.app.protocol.WorkedItem
 import com.orch.app.protocol.model.AttachmentInput
@@ -63,18 +62,6 @@ data class CopyRow(
     val ts: Long? = null
 ) : ChatRow
 
-@Immutable
-data class ApprovalRow(
-    override val key: String,
-    val interaction: Interaction.Approval,
-) : ChatRow
-
-@Immutable
-data class QuestionRow(
-    override val key: String,
-    val interaction: Interaction.Question,
-) : ChatRow
-
 private sealed interface TimelineTurn {
     val key: String
 
@@ -92,7 +79,6 @@ private sealed interface TimelineTurn {
 
 fun rowsOfTimeline(
     blocks: List<TimelineBlock>,
-    pendingInteractions: List<Interaction>,
     runStatus: RunStatus?,
     errorMessage: String?,
 ): List<ChatRow> {
@@ -217,13 +203,6 @@ fun rowsOfTimeline(
 
     if (!errorMessage.isNullOrBlank()) {
         rows += NoticeRow(key = "run:error", text = errorMessage, isError = true)
-    }
-
-    pendingInteractions.forEach { interaction ->
-        when (interaction) {
-            is Interaction.Approval -> rows += ApprovalRow(key = interaction.id, interaction = interaction)
-            is Interaction.Question -> rows += QuestionRow(key = interaction.id, interaction = interaction)
-        }
     }
 
     return rows

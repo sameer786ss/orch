@@ -6,7 +6,6 @@ import { MOTION_FAST } from "../../lib/motion";
 import { isRunActive, useChatStore } from "../../lib/store";
 import { Codicon } from "../ui/Codicon";
 import { LoadingSpinner, ShimmerText } from "../ui/Shimmer";
-import { InlineInteractionCard } from "./InlinePrompts";
 import {
   CompactionBlockView,
   CopyAction,
@@ -22,7 +21,6 @@ export function MessageList() {
   const currentThreadId = useChatStore((s) => s.currentThreadId);
   const activeRun = useChatStore((s) => s.activeRun);
   const blocks = useChatStore((s) => s.blocks);
-  const pendingInteractions = useChatStore((s) => s.pendingInteractions);
   const loadingThread = useChatStore((s) => s.loadingThread);
 
   const running = isRunActive(activeRun);
@@ -72,7 +70,6 @@ export function MessageList() {
     currentThreadId,
     blocks.length,
     lastBlock?.kind,
-    pendingInteractions.length,
     running,
     pinnedRef,
     scrollToBottom,
@@ -175,12 +172,6 @@ export function MessageList() {
               </div>
             );
           })}
-
-          <AnimatePresence initial={false}>
-            {pendingInteractions.map((interaction) => (
-              <InlineInteractionCard key={interaction.id} interaction={interaction} />
-            ))}
-          </AnimatePresence>
         </div>
       </div>
 

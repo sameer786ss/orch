@@ -127,6 +127,7 @@ import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.InteractionStatus
 import com.orch.app.protocol.model.RunInfo
+import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.model.ToolDisplay
 import com.orch.app.protocol.model.WorkedToolCallStatus
@@ -440,6 +441,14 @@ sealed class UserEvent {
         override val seq: Long,
         val threadId: String,
         val block: TimelineBlock,
+    ) : UserEvent()
+
+    @Serializable
+    @SerialName("status_updated")
+    data class StatusUpdated(
+        override val seq: Long,
+        val threadId: String,
+        val status: ThreadStatus? = null,
     ) : UserEvent()
 
     @Serializable

@@ -35,6 +35,7 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, CodiconName> = {
   book: "book",
   cpu: "chip",
   zapOff: "flame",
+  tasks: "list-tree",
 };
 
 function stringifyToolResult(result: unknown): string {

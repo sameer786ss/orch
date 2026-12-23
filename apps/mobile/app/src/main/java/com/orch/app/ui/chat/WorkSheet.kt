@@ -323,6 +323,7 @@ private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
     ToolIcon.ZAP_OFF -> Codicons.Warning
     ToolIcon.FOLDER -> Codicons.Folder
     ToolIcon.FILE -> Codicons.File
+    ToolIcon.TASKS -> Codicons.ClearAll
 }
 
 @Composable

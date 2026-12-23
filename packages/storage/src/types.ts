@@ -6,6 +6,7 @@ import type {
   RunInfoDto,
   RunStatus,
   ThinkingLevel,
+  ThreadStatusDto,
   ThreadSummaryDto,
   TimelineBlockDto,
   ToolPolicyDto,
@@ -89,6 +90,7 @@ export interface OrchStorage {
       lastPromptTokens?: number;
       summary?: string | null;
       summaryUpToSeq?: number;
+      taskStatus?: ThreadStatusDto | null;
       updatedAt?: string;
     },
   ): Promise<StoredThreadRecord | null>;

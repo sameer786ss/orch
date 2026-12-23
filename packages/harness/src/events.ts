@@ -21,6 +21,7 @@ export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "usage_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "compaction_started" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "compaction_finished" }>, "seq">
+  | Omit<Extract<UserEventDto, { type: "status_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "budget_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "workspace_files_changed" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "resync_required" }>, "seq">
