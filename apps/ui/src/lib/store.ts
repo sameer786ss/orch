@@ -27,6 +27,13 @@ export function isRunActive(run: RunInfoDto | null | undefined): boolean {
   return run?.status === "running" || run?.status === "waiting_interaction";
 }
 
+export type ThreadTone = "needs" | "run" | null;
+
+export function threadTone(thread: ThreadSummaryDto): ThreadTone {
+  if (thread.activeRunStatus === "waiting_interaction") return "needs";
+  return thread.activeRunStatus === "running" ? "run" : null;
+}
+
 function upsertThreadInCache(thread: ThreadSummaryDto): void {
   queryClient.setQueryData<ThreadSummaryDto[]>(queryKeys.threads, (prev) => {
     const list = prev ? [...prev] : [];

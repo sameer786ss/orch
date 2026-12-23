@@ -10,7 +10,7 @@ import { useCopy } from "../../lib/utils";
 import { useCurrentWorkspace } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
+import { Icon } from "../ui/Icon";
 import { LoadingSpinner } from "../ui/Shimmer";
 import { Markdown } from "../chat/Markdown";
 import { SourceView } from "./SourceView";
@@ -166,21 +166,21 @@ export function FileViewer({ path }: { path: string }) {
                     size="xs"
                     onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
                   >
-                    {mode === "preview" ? <Codicon name="code" /> : <Codicon name="eye" />}
+                    {mode === "preview" ? <Icon name="code" /> : <Icon name="eye" />}
                   </IconButton>
                 </ToolbarPrimitive.Button>
               )}
               {canReadFromWorkspace && (
                 <ToolbarPrimitive.Button asChild>
                   <IconButton label="Reload" size="xs" disabled={loading} onClick={handleReload}>
-                    <Codicon name="refresh" />
+                    <Icon name="refresh" />
                   </IconButton>
                 </ToolbarPrimitive.Button>
               )}
               {isText && (
                 <ToolbarPrimitive.Button asChild>
                   <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
-                    {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
+                    {copied ? <Icon name="check" /> : <Icon name="copy" />}
                   </IconButton>
                 </ToolbarPrimitive.Button>
               )}

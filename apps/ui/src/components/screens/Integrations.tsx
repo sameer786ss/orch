@@ -15,7 +15,7 @@ import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
+import { Icon } from "../ui/Icon";
 import { LoadingSpinner } from "../ui/Shimmer";
 
 type PendingMap = Record<string, "connect" | "disconnect">;
@@ -49,7 +49,7 @@ function ConnectorCard({
     <article className="int-card" data-connected={connector.connected || undefined}>
       <div className="int-card-top">
         <span className="int-logo">
-          <ConnectorIcon id={connector.slug} logo={connector.logo} fallback={<Codicon name="extensions" />} />
+          <ConnectorIcon id={connector.slug} logo={connector.logo} fallback={<Icon name="blocks" />} />
         </span>
         <div className="int-card-heading">
           <h3 className="truncate">{connector.name}</h3>
@@ -73,16 +73,16 @@ function ConnectorCard({
             </>
           ) : connector.connected ? (
             <>
-              <Codicon name="check" />
+              <Icon name="check" />
               <span>Connected</span>
             </>
           ) : (
-            <span>OAuth ready</span>
+            <span>OAuth</span>
           )}
         </span>
 
         {connector.connected ? (
-          <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.slug)}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDisconnect(connector.slug)}>
             Disconnect
           </Button>
         ) : (
@@ -113,7 +113,6 @@ export function Integrations() {
   const [query, setQuery] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE);
   const tabsRef = useRef<HTMLDivElement>(null);
-  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   useEffect(() => {
     const oauthParams = runtime.navigation.consumeConnectorOAuthParams();
@@ -258,51 +257,17 @@ export function Integrations() {
     }
   }, [filter, filters]);
 
-  const updateScrollEdges = useCallback(() => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setScrollEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
-
   useEffect(() => {
     const el = tabsRef.current;
     if (!el) return;
-    updateScrollEdges();
-    const onScroll = () => updateScrollEdges();
     const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) return;
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        el.scrollLeft += e.deltaY;
-        e.preventDefault();
-      }
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      el.scrollLeft += e.deltaY;
+      e.preventDefault();
     };
-    el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: false });
-    let raf = 0;
-    const ro = new ResizeObserver(() => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        updateScrollEdges();
-      });
-    });
-    ro.observe(el);
-    return () => {
-      cancelAnimationFrame(raf);
-      el.removeEventListener("scroll", onScroll);
-      el.removeEventListener("wheel", onWheel);
-      ro.disconnect();
-    };
-  }, [loaded, filters.length, updateScrollEdges]);
-
-  const scrollTabsBy = useCallback((dir: -1 | 1) => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const step = Math.max(160, Math.round(el.clientWidth * 0.6));
-    el.scrollBy({ left: dir * step, behavior: "smooth" });
-  }, []);
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [loaded]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -344,66 +309,27 @@ export function Integrations() {
             <div className="int-header-copy">
               <h1>Integrations</h1>
               <p className="int-header-meta">
-                <span>{connectedCount} of {connectors.length} connected</span>
-                <span aria-hidden="true">·</span>
-                <span>Available across every workspace conversation</span>
+                {connectedCount} of {connectors.length} connected · available in every workspace and thread
               </p>
             </div>
             <label className="int-search">
-              <Codicon name="search" className="int-search-icon" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search connectors…"
-                aria-label="Search integrations"
-                spellCheck={false}
-              />
+              <Icon name="search" />
+              <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search integrations" aria-label="Search integrations" spellCheck={false} />
               {query && (
                 <IconButton label="Clear search" size="xs" onClick={() => setQuery("")}>
-                  <Codicon name="close" />
+                  <Icon name="x" />
                 </IconButton>
               )}
             </label>
           </header>
-
-          <div className="int-bar">
-            {scrollEdges.left && (
-              <IconButton
-                label="Scroll categories left"
-                size="xs"
-                className="integrations-scroll-btn"
-                onClick={() => scrollTabsBy(-1)}
-              >
-                <Codicon name="chevron-left" />
-              </IconButton>
-            )}
-            <TabsPrimitive.List
-              ref={tabsRef}
-              className="int-tabs"
-              aria-label="Filter integrations"
-              data-fade-left={scrollEdges.left || undefined}
-              data-fade-right={scrollEdges.right || undefined}
-            >
-              {filters.map((f) => (
-                <TabsPrimitive.Trigger key={f.id} value={f.id} className="int-tab">
-                  <span>{f.label}</span>
-                  <span className="int-tab-count">{f.count}</span>
-                </TabsPrimitive.Trigger>
-              ))}
-            </TabsPrimitive.List>
-            {scrollEdges.right && (
-              <IconButton
-                label="Scroll categories right"
-                size="xs"
-                className="integrations-scroll-btn"
-                onClick={() => scrollTabsBy(1)}
-              >
-                <Codicon name="chevron-right" />
-              </IconButton>
-            )}
-          </div>
-
+          <TabsPrimitive.List ref={tabsRef} className="int-tabs" aria-label="Filter integrations">
+            {filters.map((f) => (
+              <TabsPrimitive.Trigger key={f.id} value={f.id} className="int-tab">
+                <span>{f.label}</span>
+                <span className="int-tab-count">{f.count}</span>
+              </TabsPrimitive.Trigger>
+            ))}
+          </TabsPrimitive.List>
           {error && <Alert message={error} onDismiss={clearErrors} />}
 
           <div className="int-sections">
@@ -486,7 +412,7 @@ export function Integrations() {
           </div>
 
           <footer className="int-note">
-            Connected accounts authenticate via OAuth and become available across every workspace conversation.
+            Accounts connect with OAuth. Orch only calls an integration when a thread needs it, and every call shows up as a step.
           </footer>
         </div>
       </div>

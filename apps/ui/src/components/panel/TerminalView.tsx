@@ -10,10 +10,10 @@ const TERMINAL_FONT_FAMILY =
   'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';
 
 const THEME = {
-  background: "#0a0909",
+  background: "#151413",
   foreground: "#d6d3d1",
   cursor: "#e7e5e4",
-  cursorAccent: "#0a0909",
+  cursorAccent: "#151413",
   selectionBackground: "rgba(255, 255, 255, 0.16)",
   black: "#171616",
   red: "#f87171",

@@ -6,7 +6,6 @@ import App from "./App";
 import { queryClient } from "./lib/queryClient";
 import { runtime } from "./lib/runtime";
 import { initSentry } from "./lib/sentry";
-import "./assets/codicon.css";
 import "./assets/fonts.css";
 import "./global.css";
 

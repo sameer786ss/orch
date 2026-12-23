@@ -19,7 +19,7 @@ import { orchCodePlugin } from "../../lib/shiki";
 import { createMentionRegex, looksLikePath } from "../../lib/utils";
 import { FileChip } from "../common/FileChip";
 import { Button } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
+import { Icon } from "../ui/Icon";
 
 export function renderTextWithMentions(text: string): ReactNode {
   if (!text) return text;
@@ -163,7 +163,7 @@ const COMPONENTS: Components = {
       return (
         <Button variant="subtle" size="sm" title={source} onClick={() => void runtime.openExternal(source)}>
           <span>{alt || "Remote image"}</span>
-          <Codicon name="link-external" />
+          <Icon name="external" />
         </Button>
       );
     }

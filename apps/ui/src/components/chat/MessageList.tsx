@@ -4,8 +4,8 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
 import { isRunActive, useChatStore } from "../../lib/store";
-import { Codicon } from "../ui/Codicon";
-import { LoadingSpinner, ShimmerText } from "../ui/Shimmer";
+import { Icon } from "../ui/Icon";
+import { LoadingSpinner, Orbit, ShimmerText } from "../ui/Shimmer";
 import {
   CompactionBlockView,
   CopyAction,
@@ -159,6 +159,7 @@ export function MessageList() {
                     transition={MOTION_FAST}
                   >
                     <div className="disclosure" data-live="true" role="status">
+                      <Orbit />
                       <ShimmerText>Working</ShimmerText>
                     </div>
                   </m.div>
@@ -190,7 +191,7 @@ export function MessageList() {
             whileTap={{ scale: 0.95 }}
             transition={MOTION_FAST}
           >
-            <Codicon name="arrow-down" />
+            <Icon name="arrow-down" />
           </m.button>
         )}
       </AnimatePresence>

@@ -10,8 +10,9 @@ import { useUpdaterStore } from "./lib/updater";
 import { Button } from "./components/ui/Button";
 import { LoadingSpinner } from "./components/ui/Shimmer";
 import { TooltipProvider } from "./components/ui/Tooltip";
-import { FileFinder } from "./components/panel/FileFinder";
-import { AccountDialog } from "./components/shell/AccountDialog";
+import { CloudWorkspaceDialog } from "./components/composer/WorkspacePicker";
+import { CommandPalette } from "./components/shell/CommandPalette";
+import { SettingsDialog } from "./components/shell/SettingsDialog";
 import { useShell } from "./components/shell/shellStore";
 import { TitleBar } from "./components/shell/TitleBar";
 
@@ -32,7 +33,8 @@ function Shell() {
       <Suspense fallback={<Loading />}>
         <Frame />
       </Suspense>
-      <FileFinder />
+      <CommandPalette />
+      <CloudWorkspaceDialog />
     </div>
   );
 }
@@ -125,7 +127,7 @@ function Root() {
   return (
     <>
       {screen}
-      <AccountDialog />
+      <SettingsDialog />
     </>
   );
 }

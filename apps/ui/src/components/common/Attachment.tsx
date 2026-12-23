@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useWorkspaceImageUrl } from "../../lib/images";
-import { Codicon } from "../ui/Codicon";
+import { Icon } from "../ui/Icon";
 import { FileIcon } from "./FileIcon";
 
 interface AttachmentProps {
@@ -54,7 +54,7 @@ export const Attachment = memo(function Attachment({
             onRemove();
           }}
         >
-          <Codicon name="close" />
+          <Icon name="x" />
         </button>
       )}
     </div>

@@ -23,19 +23,20 @@ import { ConnectorIcon } from "../common/ConnectorIcon";
 import { FileChip } from "../common/FileChip";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
-import { Codicon, type CodiconName } from "../ui/Codicon";
-import { ShimmerText } from "../ui/Shimmer";
+import { Icon, type IconName } from "../ui/Icon";
+import { Orbit, ShimmerText } from "../ui/Shimmer";
+import { useShell } from "../shell/shellStore";
 import { Markdown, renderTextWithMentions } from "./Markdown";
 import { usePinnedScroll } from "./usePinnedScroll";
 
-const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, CodiconName> = {
+const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, IconName> = {
   terminal: "terminal",
   search: "search",
   globe: "globe",
   book: "book",
-  cpu: "chip",
-  zapOff: "flame",
-  tasks: "list-tree",
+  cpu: "cpu",
+  zapOff: "bolt",
+  tasks: "plan",
 };
 
 function stringifyToolResult(result: unknown): string {
@@ -81,14 +82,14 @@ function liveWorkLabel(items: WorkedItemDto[]): string {
   return "Working";
 }
 
-function useAutoOpen(live: boolean) {
+function useAutoOpen(live: boolean, expanded = false) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const wasLive = useRef(live);
   useEffect(() => {
     if (wasLive.current && !live) setToggled(null);
     wasLive.current = live;
   }, [live]);
-  return [toggled ?? live, setToggled] as const;
+  return [toggled ?? (live || expanded), setToggled] as const;
 }
 
 function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto }) {
@@ -107,11 +108,11 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
   return (
     <span className="step-target" title={toolName}>
       {info.connector ? (
-        <ConnectorIcon id={info.connector} fallback={iconName ? <Codicon name={iconName} /> : null} />
+        <ConnectorIcon id={info.connector} fallback={iconName ? <Icon name={iconName} /> : null} />
       ) : info.icon === "globe" ? (
         <ChromeLogo />
       ) : iconName ? (
-        <Codicon name={iconName} />
+        <Icon name={iconName} />
       ) : (
         <FileIcon name={info.targetText ?? ""} folder={info.icon === "folder"} />
       )}
@@ -121,7 +122,9 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
 }
 
 const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
-  const [open, setOpen] = useState(false);
+  const verbose = useShell((s) => s.density === "verbose");
+  const [toggled, setOpen] = useState<boolean | null>(null);
+  const open = toggled ?? verbose;
   const { display, status } = item;
   const live = status === "running" || status === "waiting_approval";
   const output = stringifyToolResult(item.result).trim();
@@ -138,7 +141,7 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
         <div className="step-head">
           <span>{live ? display.activeLabel : display.label || item.toolName}</span>
           <ToolTarget toolName={item.toolName} info={display} />
-          {cssStatus === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
+          {cssStatus === "error" && <Icon name="alert" aria-label="Tool call failed" />}
         </div>
       </div>
     );
@@ -155,14 +158,14 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
             if (e.target !== e.currentTarget) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              setOpen((v) => !v);
+              setOpen(!open);
             }
           }}
         >
           <span>{live ? display.activeLabel : display.label || item.toolName}</span>
           <ToolTarget toolName={item.toolName} info={display} />
-          {cssStatus === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
-          <Codicon name="chevron-right" className="step-chevron chevron" />
+          {cssStatus === "error" && <Icon name="alert" aria-label="Tool call failed" />}
+          <Icon name="chev-r" className="step-chevron chevron" />
         </div>
       </CollapsiblePrimitive.Trigger>
       <AnimatePresence initial={false}>
@@ -192,10 +195,12 @@ const ThinkingStep = memo(function ThinkingStep({
   item: WorkedThoughtItemDto;
 }) {
   const { live, ms } = serverElapsed(item.startedAt, item.finishedAt, item.durationMs);
-  const [open, setOpen] = useAutoOpen(live);
+  const density = useShell((s) => s.density);
+  const [open, setOpen] = useAutoOpen(live, density === "verbose");
   const scroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
   const dur = formatDurationSeconds(liveMs, live);
+  if (density === "summary" && !live) return null;
 
   const label = live
     ? dur
@@ -209,7 +214,7 @@ const ThinkingStep = memo(function ThinkingStep({
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
         <span className="disclosure-label">{label}</span>
-        <Codicon name="chevron-right" className="chevron" />
+        <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <AnimatePresence initial={false}>
         {open && (
@@ -240,7 +245,8 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   stopped?: boolean;
 }) {
   const { live, ms } = serverElapsed(block.startedAt, block.finishedAt, block.durationMs);
-  const [autoOpen, setOpen] = useAutoOpen(live);
+  const expanded = useShell((s) => s.density === "verbose");
+  const [autoOpen, setOpen] = useAutoOpen(live, expanded);
   const open = block.items.length > 0 && autoOpen;
   const stepsScroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
@@ -277,8 +283,9 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   return (
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
+        {live ? <Orbit /> : <Icon name={stopped ? "stop" : "check-c"} className="disclosure-icon" />}
         <span className="disclosure-label truncate">{label}</span>
-        <Codicon name="chevron-right" className="chevron" />
+        <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <AnimatePresence initial={false}>
         {open && (
@@ -335,11 +342,11 @@ export const CompactionBlockView = memo(function CompactionBlockView({
   }
 
   return (
-    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work compaction-block">
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
-        <Codicon name="list-tree" />
+        <Icon name="plan" />
         <span className="disclosure-label truncate">{label}</span>
-        <Codicon name="chevron-right" className="chevron" />
+        <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <AnimatePresence initial={false}>
         {open && (
@@ -385,7 +392,7 @@ export function CopyAction({
     <div className="msg-actions">
       {text && (
         <IconButton label={copied ? "Copied" : label} size="xs" onClick={copy}>
-          {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
+          {copied ? <Icon name="check" /> : <Icon name="copy" />}
         </IconButton>
       )}
       {time && <span className="msg-time">{time}</span>}
@@ -451,7 +458,7 @@ export const UserBlockView = memo(function UserBlockView({
               onClick={() => setExpanded((v) => !v)}
             >
               <span>{expanded ? "Show less" : "Show more"}</span>
-              <Codicon name="chevron-down" className="chevron" />
+              <Icon name="chev-d" className="chevron" />
             </button>
           )}
         </div>

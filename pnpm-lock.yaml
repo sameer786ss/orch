@@ -94,9 +94,6 @@ importers:
       '@orch/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
-      '@paper-design/shaders-react':
-        specifier: ^0.0.84
-        version: 0.0.84(@types/react@19.3.4)(react@19.1.1)
       '@react-symbols/icons':
         specifier: ^1.4.1
         version: 1.4.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
@@ -2018,18 +2015,6 @@ packages:
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
-
-  '@paper-design/shaders-react@0.0.84':
-    resolution: {integrity: sha512-Lq7OsitcVnDpZAFzZN3SPWYI9vfuQFsj9o7vmHPWDOLOmiwTFYyGOx7+yngc9+M2zjohn5nNME/SVdbXLIxVrw==}
-    peerDependencies:
-      '@types/react': ^19.1.8
-      react: 19.1.1
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-
-  '@paper-design/shaders@0.0.84':
-    resolution: {integrity: sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA==}
 
   '@peculiar/asn1-schema@2.11.1':
     resolution: {integrity: sha512-jaU9OaCcbZUdyXx9hMETZB9xoNmxTGjOGFqd3cOwKFkpKnyKd9WxF3uqj4PvX4cyOMP9bSdHg5YyML2qtx/d/g==}
@@ -8771,15 +8756,6 @@ snapshots:
   '@oxc-project/types@0.152.0': {}
 
   '@oxc-project/types@0.156.0': {}
-
-  '@paper-design/shaders-react@0.0.84(@types/react@19.3.4)(react@19.1.1)':
-    dependencies:
-      '@paper-design/shaders': 0.0.84
-      react: 19.1.1
-    optionalDependencies:
-      '@types/react': 19.3.4
-
-  '@paper-design/shaders@0.0.84': {}
 
   '@peculiar/asn1-schema@2.11.1':
     dependencies:

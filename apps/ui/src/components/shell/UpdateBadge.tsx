@@ -1,6 +1,5 @@
 import { useUpdaterStore } from "../../lib/updater";
-import { Button } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
+import { Icon } from "../ui/Icon";
 import { LoadingSpinner } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -13,50 +12,35 @@ export function UpdateBadge() {
   const start = useUpdaterStore((s) => s.start);
 
   if (status === "downloading" || status === "installing") {
-    const label =
-      status === "installing" ? "Restarting…" : percent > 0 && percent < 100 ? `Updating ${percent}%` : "Updating…";
     return (
       <Tooltip content={`Downloading v${version}`} side="bottom">
-        <Button size="sm" disabled>
+        <span className="pill">
           <LoadingSpinner />
-          <span>{label}</span>
-        </Button>
+          {status === "installing" ? "Restarting…" : percent > 0 && percent < 100 ? `Updating ${percent}%` : "Updating…"}
+        </span>
       </Tooltip>
     );
   }
-
-  if (status === "manualUpdate") {
+  if (status === "manualUpdate" || status === "readyToRestart") {
+    const manual = status === "manualUpdate";
     return (
-      <Tooltip content={`Orch v${version} is available. Click to open Releases and quit to update.`} side="bottom">
-        <Button size="sm" variant="subtle" onClick={() => void apply()}>
-          <Codicon name="download" />
-          <span>Update v{version}</span>
-        </Button>
+      <Tooltip content={manual ? `Orch v${version} is available. Opens Releases; quit to update.` : `v${version} is ready. Restart to apply.`} side="bottom">
+        <button type="button" className="pill" data-tone="update" onClick={() => void apply()}>
+          <Icon name={manual ? "download" : "refresh"} />
+          {manual ? `Update to v${version}` : "Restart to update"}
+        </button>
       </Tooltip>
     );
   }
-
-  if (status === "readyToRestart") {
-    return (
-      <Tooltip content={`v${version} is ready. Restart to apply.`} side="bottom">
-        <Button size="sm" variant="subtle" onClick={() => void apply()}>
-          <Codicon name="refresh" />
-          <span>Restart to update</span>
-        </Button>
-      </Tooltip>
-    );
-  }
-
   if (status === "failed") {
     return (
       <Tooltip content={`Update failed: ${error || "Unknown error"}. Click to retry.`} side="bottom">
-        <Button size="sm" variant="danger" onClick={() => void start()}>
-          <Codicon name="warning" />
-          <span>Update failed</span>
-        </Button>
+        <button type="button" className="pill" data-tone="error" onClick={() => void start()}>
+          <Icon name="alert" />
+          Update failed
+        </button>
       </Tooltip>
     );
   }
-
   return null;
 }

@@ -1,5 +1,5 @@
 import { IconButton } from "./Button";
-import { Codicon } from "./Codicon";
+import { Icon } from "./Icon";
 
 export function Alert({
   message,
@@ -15,7 +15,7 @@ export function Alert({
       <span>{message}</span>
       {onDismiss && (
         <IconButton label="Dismiss" size="xs" onClick={onDismiss}>
-          <Codicon name="close" />
+          <Icon name="x" />
         </IconButton>
       )}
     </div>

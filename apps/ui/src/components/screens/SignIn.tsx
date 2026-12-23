@@ -31,7 +31,7 @@ export function SignIn() {
       title="Welcome to Orch"
       subtitle={runtime.signInSubtitle}
     >
-      <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
+      <Button variant="primary" size="xl" className="google-btn" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
         {signingIn ? <LoadingSpinner /> : <GoogleLogo />}
         <span>{signingIn ? "Waiting for Google…" : "Continue with Google"}</span>
       </Button>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Toolbar as ToolbarPrimitive } from "radix-ui";
 import { IconButton } from "../../ui/Button";
-import { Codicon } from "../../ui/Codicon";
+import { Icon } from "../../ui/Icon";
 import { useOverlayStore } from "../../ui/overlay";
 import { LoadingSpinner } from "../../ui/Shimmer";
 import { Tooltip } from "../../ui/Tooltip";
@@ -47,7 +47,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
     <div className="toolbar-group" role="group" aria-label="Zoom">
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Zoom out" size="xs" disabled={!canZoomOut} onClick={zoomOut}>
-          <Codicon name="remove" />
+          <Icon name="minus" />
         </IconButton>
       </ToolbarPrimitive.Button>
       <Tooltip content="Reset zoom" side="bottom">
@@ -57,7 +57,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
       </Tooltip>
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Zoom in" size="xs" disabled={!canZoomIn} onClick={zoomIn}>
-          <Codicon name="add" />
+          <Icon name="plus" />
         </IconButton>
       </ToolbarPrimitive.Button>
     </div>
@@ -84,7 +84,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
     <div className="toolbar-group" role="group" aria-label="Pages">
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Previous" size="xs" disabled={page <= 1} onClick={onPrev}>
-          <Codicon name="chevron-left" />
+          <Icon name="chev-l" />
         </IconButton>
       </ToolbarPrimitive.Button>
       {draft === null ? (
@@ -116,7 +116,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
       )}
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Next" size="xs" disabled={page >= total} onClick={onNext}>
-          <Codicon name="chevron-right" />
+          <Icon name="chev-r" />
         </IconButton>
       </ToolbarPrimitive.Button>
     </div>
@@ -147,7 +147,7 @@ export function ViewerState({ loading, error, label }: { loading: boolean; error
   if (error) {
     return (
       <div className="empty" role="alert">
-        <Codicon name="warning" />
+        <Icon name="alert" />
         <span>{error}</span>
       </div>
     );

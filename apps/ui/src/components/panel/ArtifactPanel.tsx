@@ -4,17 +4,15 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { lazyWithReload } from "../../lib/lazy";
 import { Sentry } from "../../lib/sentry";
-import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
+import { usePalette } from "../shell/CommandPalette";
 import { Button, IconButton } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
-import { LoadingSpinner } from "../ui/Shimmer";
+import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
+import { LoadingSpinner } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
-import { useFileFinder } from "./FileFinder";
 
 const TerminalView = lazyWithReload(() => import("./TerminalView").then((m) => ({ default: m.TerminalView })));
-
 const FileViewer = lazyWithReload(() => import("./FileViewer").then((m) => ({ default: m.FileViewer })));
 const PdfViewer = lazyWithReload(() => import("./viewers/PdfViewer").then((m) => ({ default: m.PdfViewer })));
 const DocxViewer = lazyWithReload(() => import("./viewers/DocxViewer").then((m) => ({ default: m.DocxViewer })));
@@ -33,7 +31,7 @@ function tabName(tab: ArtifactTab): string {
 }
 
 function TabIcon({ tab }: { tab: ArtifactTab }) {
-  if (tab.kind === "terminal") return <Codicon name="terminal" />;
+  if (tab.kind === "terminal") return <Icon name="terminal" />;
   return <FileIcon name={tab.path ? basenameOfPath(tab.path) : `file.${tab.kind}`} />;
 }
 
@@ -43,25 +41,17 @@ function Tabs() {
   const setActive = useArtifactsStore((s) => s.setActive);
   const closeTab = useArtifactsStore((s) => s.closeTab);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
-  const setFinderOpen = useFileFinder((s) => s.setOpen);
+  const showPalette = usePalette((s) => s.show);
 
   return (
     <TabsPrimitive.Root value={active ?? ""} onValueChange={setActive} asChild>
-      <TabsPrimitive.List className="tabs" aria-label="Open artifacts">
+      <TabsPrimitive.List className="tabs" aria-label="Open files and terminals">
         {tabs.map((tab) => {
           const name = tabName(tab);
-          const isActive = tab.id === active;
           return (
-            <div
-              key={tab.id}
-              className="tab"
-              data-state={isActive ? "active" : "inactive"}
-              onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
-            >
+            <div key={tab.id} className="tab" data-state={tab.id === active ? "active" : "inactive"} onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}>
               <TabsPrimitive.Trigger value={tab.id} className="tab-trigger" title={tab.path ?? name}>
-                <span className="tab-icon">
-                  <TabIcon tab={tab} />
-                </span>
+                <TabIcon tab={tab} />
                 <span className="truncate">{name}</span>
               </TabsPrimitive.Trigger>
               <button
@@ -74,7 +64,7 @@ function Tabs() {
                   closeTab(tab.id);
                 }}
               >
-                <Codicon name="close" />
+                <Icon name="x" />
               </button>
             </div>
           );
@@ -83,18 +73,18 @@ function Tabs() {
           <Tooltip content="New tab" side="bottom">
             <MenuTrigger asChild>
               <Button icon size="sm" aria-label="New tab">
-                <Codicon name="add" />
+                <Icon name="plus" />
               </Button>
             </MenuTrigger>
           </Tooltip>
           <MenuContent align="start">
             <MenuItem onSelect={openTerminal}>
-              <Codicon name="terminal" />
-              <span className="row-label">Terminal</span>
+              <Icon name="terminal" />
+              <span className="row-label">New terminal</span>
             </MenuItem>
-            <MenuItem onSelect={() => setFinderOpen(true)}>
-              <FinderLogo />
-              <span className="row-label">Files</span>
+            <MenuItem onSelect={() => showPalette("files")}>
+              <Icon name="files" />
+              <span className="row-label">Open file…</span>
             </MenuItem>
           </MenuContent>
         </Menu>
@@ -117,12 +107,9 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   const [rendered, setRendered] = useState(active);
   useEffect(() => {
-    if (active && !rendered) {
-      setRendered(true);
-    }
+    if (active && !rendered) setRendered(true);
   }, [active, rendered]);
   if (!rendered && !active) return null;
-
   const ext = tab.path ? fileExt(tab.path) || "none" : "terminal";
 
   return (
@@ -144,17 +131,9 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
           </div>
         )}
       >
-        {tab.kind === "terminal" ? (
-          <Suspense fallback={LOADING}>
-            <TerminalView id={tab.id} />
-          </Suspense>
-        ) : (
-          tab.path && (
-            <Suspense fallback={LOADING}>
-              <DocumentViewer tab={tab} active={active} />
-            </Suspense>
-          )
-        )}
+        <Suspense fallback={LOADING}>
+          {tab.kind === "terminal" ? <TerminalView id={tab.id} /> : tab.path && <DocumentViewer tab={tab} active={active} />}
+        </Suspense>
       </Sentry.ErrorBoundary>
     </div>
   );
@@ -162,20 +141,20 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
 
 function Launcher() {
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
-  const setFinderOpen = useFileFinder((s) => s.setOpen);
+  const showPalette = usePalette((s) => s.show);
   return (
     <div className="launch">
       <div className="launch-grid">
-        <button type="button" className="card" data-center="" onClick={() => setFinderOpen(true)}>
-          <FinderLogo />
-          <span>Browse files</span>
+        <button type="button" className="card" onClick={() => showPalette("files")}>
+          <Icon name="files" />
+          <span>Open a file</span>
         </button>
-        <button type="button" className="card" data-center="" onClick={openTerminal}>
-          <Codicon name="terminal" />
+        <button type="button" className="card" onClick={openTerminal}>
+          <Icon name="terminal" />
           <span>New terminal</span>
         </button>
       </div>
-      <p>Files, diffs, and terminals the agent touches open here automatically.</p>
+      <p>Files and terminals Orch touches open here automatically.</p>
     </div>
   );
 }
@@ -192,19 +171,15 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
       <div className="bar">
         <Tabs />
         <IconButton size="sm" label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
-          {maximized ? <Codicon name="screen-normal" /> : <Codicon name="screen-full" />}
+          <Icon name={maximized ? "min" : "max"} />
         </IconButton>
-        <IconButton size="sm" label="Close panel" onClick={() => setPanelOpen(false)}>
-          <Codicon name="close" />
+        <IconButton size="sm" label="Close workbench" onClick={() => setPanelOpen(false)}>
+          <Icon name="x" />
         </IconButton>
       </div>
       <div className="stage">
         <div className="panel-body">
-          {tabs.length === 0 ? (
-            <Launcher />
-          ) : (
-            tabs.map((tab) => <TabBody key={tab.id} tab={tab} active={visible && tab.id === active} />)
-          )}
+          {tabs.length === 0 ? <Launcher /> : tabs.map((tab) => <TabBody key={tab.id} tab={tab} active={visible && tab.id === active} />)}
         </div>
       </div>
     </>

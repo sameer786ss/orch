@@ -1,27 +1,63 @@
+import type { ThinkingLevel } from "@orch/api-client";
 import { useChatStore, useSelectedModel } from "../../lib/store";
+import { formatTokens } from "../../lib/utils";
 import { Button } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
+import { Icon } from "../ui/Icon";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
+
+const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function ModelMenu() {
   const { models, selectedModel: selected } = useSelectedModel();
   const setModel = useChatStore((s) => s.setModel);
+  const effort = useChatStore((s) => s.thinkingLevel);
+  const setEffort = useChatStore((s) => s.setThinkingLevel);
+  const levels = selected?.thinkingLevels ?? [];
+  const current: ThinkingLevel | null = levels.length ? (levels.includes(effort) ? effort : levels[0]!) : null;
 
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button size="sm" className="composer-control model-btn" aria-label="Choose model">
-          <span>{selected?.name ?? "Select model"}</span>
-          <Codicon name="chevron-down" className="chevron" />
+        <Button size="sm" className="composer-control model-btn" aria-label="Model and thinking effort">
+          <Icon name="spark" className="spark" />
+          <span className="truncate">{selected?.name ?? "Select model"}</span>
+          {current && <span className="model-effort">{titleCase(current)}</span>}
+          <Icon name="chev-d" className="chevron" />
         </Button>
       </MenuTrigger>
-      <MenuContent align="start" side="top">
+      <MenuContent align="start" side="top" className="model-menu">
+        <div className="menu-label">Model</div>
         {models.length === 0 && <MenuItem disabled>No models available</MenuItem>}
         {models.map((model) => (
           <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
+            <Icon name="spark" />
             <span className="row-label">{model.name}</span>
+            <span className="row-meta">
+              {model.contextWindow ? formatTokens(model.contextWindow) : ""}
+              {model.vision ? " · images" : ""}
+            </span>
           </MenuItem>
         ))}
+        {current && (
+          <>
+            <MenuSeparator />
+            <div className="menu-label">Thinking effort</div>
+            <div className="effort" role="group" aria-label="Thinking effort">
+              {levels.map((level) => (
+                <MenuItem
+                  key={level}
+                  selected={level === current}
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    setEffort(level);
+                  }}
+                >
+                  {titleCase(level)}
+                </MenuItem>
+              ))}
+            </div>
+          </>
+        )}
       </MenuContent>
     </Menu>
   );
