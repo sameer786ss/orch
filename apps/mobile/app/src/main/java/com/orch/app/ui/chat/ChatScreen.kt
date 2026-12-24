@@ -98,7 +98,7 @@ import java.util.Locale
 
 private val MessageGap = 20.dp
 private val BlockGap = 8.dp
-private val CopyGap = 2.dp
+private val CopyGap = 6.dp
 
 @Immutable
 data class ChatScreenActions(

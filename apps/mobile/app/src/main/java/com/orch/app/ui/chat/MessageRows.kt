@@ -449,6 +449,7 @@ private fun TurnActions(text: String, ts: Long?) {
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 36.dp)
     ) {
         if (text.isNotBlank()) {
             OrchCopyButton(

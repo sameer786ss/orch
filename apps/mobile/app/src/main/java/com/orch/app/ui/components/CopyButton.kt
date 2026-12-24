@@ -79,10 +79,10 @@ fun OrchCopyButton(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.small)
                 .clickable(onClickLabel = activeLabel, role = Role.Button, onClick = onCopy)
-                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp)
+                .padding(end = 6.dp)
                 .semantics { this.contentDescription = activeLabel }
         ) {
             Symbol(

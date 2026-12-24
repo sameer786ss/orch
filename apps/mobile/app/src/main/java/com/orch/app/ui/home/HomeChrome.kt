@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -234,32 +235,33 @@ fun OrchTabBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isExpanded = LocalOrchAdaptiveInfo.current.isExpandedLayout
-    ShortNavigationBar(
-        containerColor = scheme.surface,
-        windowInsets = ShortNavigationBarDefaults.windowInsets,
-        arrangement = if (isExpanded) ShortNavigationBarArrangement.Centered else ShortNavigationBarArrangement.EqualWeight,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        HomeTab.entries.forEach { tab ->
-            val isSelected = tab == selected
-            ShortNavigationBarItem(
-                selected = isSelected,
-                onClick = { onSelect(tab) },
-                icon = {
-                    Symbol(
-                        glyph = tab.glyph,
-                        contentDescription = tab.label,
-                        size = 24.dp,
-                        filled = isSelected
+    Box(modifier = modifier.fillMaxWidth()) {
+        ShortNavigationBar(
+            containerColor = scheme.surface,
+            windowInsets = ShortNavigationBarDefaults.windowInsets,
+            arrangement = if (isExpanded) ShortNavigationBarArrangement.Centered else ShortNavigationBarArrangement.EqualWeight,
+        ) {
+            HomeTab.entries.forEach { tab ->
+                val isSelected = tab == selected
+                ShortNavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelect(tab) },
+                    icon = {
+                        Symbol(
+                            glyph = tab.glyph,
+                            contentDescription = tab.label,
+                            size = 24.dp,
+                            filled = isSelected
+                        )
+                    },
+                    label = null,
+                    colors = ShortNavigationBarItemDefaults.colors(
+                        selectedIconColor = scheme.onSurface,
+                        unselectedIconColor = scheme.onSurfaceVariant,
+                        selectedIndicatorColor = scheme.surfaceContainerHigh
                     )
-                },
-                label = null,
-                colors = ShortNavigationBarItemDefaults.colors(
-                    selectedIconColor = scheme.onSurface,
-                    unselectedIconColor = scheme.onSurfaceVariant,
-                    selectedIndicatorColor = scheme.surfaceContainerHigh
                 )
-            )
+            }
         }
     }
 }
