@@ -115,8 +115,17 @@ export function createDesktopRuntime(): AppRuntime {
     }
     if (input.url.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
       const rewrittenUrl = `${baseUrl}${input.url.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`;
-      const cloned = new Request(rewrittenUrl, input);
-      return globalThis.fetch(cloned, init);
+      const body =
+        input.method === "GET" || input.method === "HEAD"
+          ? undefined
+          : await input.arrayBuffer();
+      return globalThis.fetch(rewrittenUrl, {
+        method: input.method,
+        headers: input.headers,
+        body,
+        signal: init?.signal ?? input.signal,
+        credentials: input.credentials,
+      });
     }
     return globalThis.fetch(input, init);
   };
