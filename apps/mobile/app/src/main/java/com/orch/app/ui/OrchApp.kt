@@ -355,7 +355,7 @@ fun OrchApp(
                         id != null -> if (current.threadId != id) vm.chatController.openThread(id)
                         current.threadId != null || savedWorkspaceUri != current.workspaceUri -> {
                             when (workspace.workspaceSync) {
-                                SyncState.Loading -> Unit
+                                SyncState.Loading, SyncState.Refreshing -> Unit
                                 SyncState.Failed -> {
                                     vm.emitNotice("Couldn't restore workspace.")
                                     if (currentEntry?.id == entry.id) goBack()
