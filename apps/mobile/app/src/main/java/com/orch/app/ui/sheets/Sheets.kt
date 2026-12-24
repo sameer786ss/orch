@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -76,8 +78,11 @@ import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchTile
 import com.orch.app.ui.components.OrchWavyProgress
+import com.orch.app.ui.components.StackPosition
 import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.components.openExternalUri
+import com.orch.app.ui.components.stackPosition
+import com.orch.app.ui.components.stackShape
 import com.orch.app.ui.filesRequestKey
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
@@ -362,36 +367,37 @@ fun ModelSheet(
                     OrchEmptyState(title = "No models available", glyph = Symbols.Memory)
                 }
             }
-            Column(modifier = Modifier.selectableGroup()) {
-                models.forEach { model ->
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .selectableGroup()
+            ) {
+                models.forEachIndexed { index, model ->
                     val isSelected = model.id == selectedId
-                    Surface(
-                        color = if (isSelected) colors.sheetContainer else colors.sheet,
-                        contentColor = scheme.onSurface,
-                        shape = RoundedCornerShape(24.dp),
+                    val shape = stackShape(stackPosition(index, models.size), outer = 22.dp, inner = 6.dp)
+                    ListItem(
+                        supportingContent = {
+                            Text(
+                                text = modelDetails(model),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingContent = {
+                            RadioButton(selected = isSelected, onClick = null)
+                        },
+                        colors = ListItemDefaults.colors(
+                            containerColor = if (isSelected) scheme.surfaceContainerHighest else colors.sheetContainer
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(shape)
                             .selectable(selected = isSelected, role = Role.RadioButton) { onSelectModel(model.id) }
                     ) {
-                        ListItem(
-                            supportingContent = {
-                                Text(
-                                    text = modelDetails(model),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            trailingContent = {
-                                RadioButton(selected = isSelected, onClick = null)
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        ) {
-                            Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -458,39 +464,58 @@ fun AccountSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
         ) {
-            UsageBlock(budgetUi = budgetUi, onRetry = onRetryBudget)
-            Spacer(Modifier.height(8.dp))
-            AccountRow(
-                glyph = Symbols.Extension,
-                title = "Connectors",
-                value = if (connectedConnectors > 0) "$connectedConnectors on" else null,
-                onClick = onOpenConnectors
-            )
-            AccountRow(
-                glyph = Symbols.Notifications,
-                title = "Notifications",
-                value = "Approvals, live progress",
-                onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            )
-            AccountRow(
-                glyph = Symbols.Palette,
-                title = "Appearance",
-                value = themeMode.label,
-                onClick = onOpenAppearance
-            )
-            AccountRow(
-                glyph = Symbols.Logout,
-                title = "Sign out",
-                destructive = true,
-                showChevron = false,
-                onClick = { confirmSignOut = true }
-            )
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = colors.sheetContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                UsageBlock(budgetUi = budgetUi, onRetry = onRetryBudget)
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                AccountRow(
+                    glyph = Symbols.Extension,
+                    title = "Connectors",
+                    value = if (connectedConnectors > 0) "$connectedConnectors on" else null,
+                    position = stackPosition(0, 4),
+                    onClick = onOpenConnectors
+                )
+                AccountRow(
+                    glyph = Symbols.Notifications,
+                    title = "Notifications",
+                    value = "Approvals, live progress",
+                    position = stackPosition(1, 4),
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                )
+                AccountRow(
+                    glyph = Symbols.Palette,
+                    title = "Appearance",
+                    value = themeMode.label,
+                    position = stackPosition(2, 4),
+                    onClick = onOpenAppearance
+                )
+                AccountRow(
+                    glyph = Symbols.Logout,
+                    title = "Sign out",
+                    destructive = true,
+                    showChevron = false,
+                    position = stackPosition(3, 4),
+                    onClick = { confirmSignOut = true }
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -528,6 +553,7 @@ fun AccountSheet(
 private fun AccountRow(
     glyph: String,
     title: String,
+    position: StackPosition,
     onClick: () -> Unit,
     value: String? = null,
     destructive: Boolean = false,
@@ -563,10 +589,10 @@ private fun AccountRow(
         } else {
             null
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        colors = ListItemDefaults.colors(containerColor = colors.sheetContainer),
         modifier = Modifier
+            .clip(stackShape(position, outer = 22.dp, inner = 6.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp)
     ) {
         Text(
             text = title,
@@ -600,7 +626,7 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val budget = budgetUi.budget
-    Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 6.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
         if (budgetUi.error != null) {
             OrchNotice(text = budgetUi.error, isError = true, actionLabel = "Retry", onAction = onRetry)
             Spacer(Modifier.height(8.dp))
@@ -672,11 +698,18 @@ fun AppearanceSheet(
     onSelect: (ThemeMode) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
+    val entries = ThemeMode.entries
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Appearance", onClose = onDismiss)
-        Column(modifier = Modifier.selectableGroup()) {
-            ThemeMode.entries.forEach { option ->
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .selectableGroup()
+        ) {
+            entries.forEachIndexed { index, option ->
                 val isSelected = option == mode
                 ListItem(
                     supportingContent = if (option == ThemeMode.System) {
@@ -699,10 +732,12 @@ fun AppearanceSheet(
                     trailingContent = {
                         RadioButton(selected = isSelected, onClick = null)
                     },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    colors = ListItemDefaults.colors(
+                        containerColor = if (isSelected) scheme.surfaceContainerHighest else colors.sheetContainer
+                    ),
                     modifier = Modifier
+                        .clip(stackShape(stackPosition(index, entries.size), outer = 22.dp, inner = 6.dp))
                         .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) }
-                        .padding(horizontal = 8.dp)
                 ) {
                     Text(
                         text = option.label,
@@ -741,6 +776,9 @@ fun WorkspacePickerSheet(
         }
     }
     val selectedKey = remember(selectedUri) { selectedUri?.let { normalizeWorkspacePath(it) } }
+    val showAll = includeAll && query.isEmpty()
+    val listOffset = if (showAll) 1 else 0
+    val totalCount = listOffset + filtered.size + 1
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = title, subtitle = subtitle, onClose = onDismiss)
         if (entries.size > 5) {
@@ -748,11 +786,15 @@ fun WorkspacePickerSheet(
                 state = searchState,
                 placeholder = "Search workspaces",
                 containerColor = colors.sheetContainer,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             )
         }
-        LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
-            if (includeAll && query.isEmpty()) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            modifier = Modifier.heightIn(max = 480.dp)
+        ) {
+            if (showAll) {
                 item(key = "all") {
                     PickerRow(
                         title = "All workspaces",
@@ -760,12 +802,13 @@ fun WorkspacePickerSheet(
                         selected = selectedKey == null,
                         waiting = false,
                         running = false,
+                        position = stackPosition(0, totalCount),
                         icon = { WorkspaceGlyph(entry = null) },
                         onClick = { onSelect(null) }
                     )
                 }
             }
-            items(filtered, key = { it.key }) { entry ->
+            itemsIndexed(filtered, key = { _, entry -> entry.key }) { index, entry ->
                 val stats = activity[entry.key]
                 PickerRow(
                     title = entry.label,
@@ -773,6 +816,7 @@ fun WorkspacePickerSheet(
                     selected = selectedKey == entry.key || (!includeAll && selectedKey == null && entry.isDefault),
                     waiting = (stats?.waiting ?: 0) > 0,
                     running = (stats?.running ?: 0) > 0,
+                    position = stackPosition(listOffset + index, totalCount),
                     icon = { WorkspaceGlyph(entry = entry) },
                     onClick = { onSelect(entry.uri) }
                 )
@@ -784,10 +828,10 @@ fun WorkspacePickerSheet(
                             Symbol(Symbols.Add, contentDescription = null, size = 22.dp)
                         }
                     },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    colors = ListItemDefaults.colors(containerColor = colors.sheetContainer),
                     modifier = Modifier
+                        .clip(stackShape(stackPosition(totalCount - 1, totalCount), outer = 22.dp, inner = 6.dp))
                         .clickable(role = Role.Button, onClick = onNewWorkspace)
-                        .padding(horizontal = 8.dp)
                 ) {
                     Text(
                         text = "New workspace",
@@ -809,6 +853,7 @@ private fun PickerRow(
     selected: Boolean,
     waiting: Boolean,
     running: Boolean,
+    position: StackPosition,
     icon: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
@@ -825,7 +870,7 @@ private fun PickerRow(
             )
         },
         leadingContent = {
-            OrchTile(color = colors.sheetContainer) { icon() }
+            OrchTile(color = scheme.surfaceContainerHighest) { icon() }
         },
         trailingContent = {
             Row(
@@ -836,10 +881,12 @@ private fun PickerRow(
                 RadioButton(selected = selected, onClick = null)
             }
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        colors = ListItemDefaults.colors(
+            containerColor = if (selected) scheme.surfaceContainerHighest else colors.sheetContainer
+        ),
         modifier = Modifier
+            .clip(stackShape(position, outer = 22.dp, inner = 6.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp)
     ) {
         Text(
             text = title,

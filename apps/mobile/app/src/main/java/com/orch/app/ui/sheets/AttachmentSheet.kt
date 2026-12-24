@@ -19,7 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.components.StackPosition
+import com.orch.app.ui.components.stackShape
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTheme
@@ -76,10 +78,11 @@ fun AttachmentSheet(
                     Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
                 }
             },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            colors = ListItemDefaults.colors(containerColor = colors.sheetContainer),
             modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .clip(stackShape(StackPosition.Single, outer = 22.dp))
                 .clickable(role = Role.Button, onClick = onOpenConnectors)
-                .padding(horizontal = 8.dp)
         ) {
             Text(text = "Connectors", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
         }
