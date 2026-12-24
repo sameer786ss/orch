@@ -1,5 +1,7 @@
 package com.orch.app.ui.components
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -75,10 +77,10 @@ private val BUILTIN_TYPES = setOf(
 private const val MAX_HIGHLIGHT_LINES = 5000
 private const val MAX_HIGHLIGHT_CHARS = 250_000
 
-fun highlightCodeBlock(code: String, language: String?, palette: SyntaxPalette): AnnotatedString =
+suspend fun highlightCodeBlock(code: String, language: String?, palette: SyntaxPalette): AnnotatedString =
     SyntaxHighlighter(palette).block(code, language)
 
-fun highlightCodeLines(code: String, fileName: String, palette: SyntaxPalette): List<AnnotatedString> =
+suspend fun highlightCodeLines(code: String, fileName: String, palette: SyntaxPalette): List<AnnotatedString> =
     SyntaxHighlighter(palette).lines(code, fileName)
 
 private class SyntaxHighlighter(palette: SyntaxPalette) {
@@ -91,7 +93,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
     private val tagStyle = SpanStyle(color = palette.tag)
     private val punctuationStyle = SpanStyle(color = palette.punctuation)
 
-    fun block(code: String, language: String?): AnnotatedString {
+    suspend fun block(code: String, language: String?): AnnotatedString {
         val normalized = normalizeCode(code)
         if (normalized.isEmpty()) return AnnotatedString("")
         val rawLines = normalized.split('\n')
@@ -108,7 +110,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
         }
     }
 
-    fun lines(code: String, fileName: String): List<AnnotatedString> {
+    suspend fun lines(code: String, fileName: String): List<AnnotatedString> {
         val normalized = normalizeCode(code)
         val rawLines = normalized.split('\n')
         if (normalized.length > MAX_HIGHLIGHT_CHARS || rawLines.size > MAX_HIGHLIGHT_LINES) {
@@ -173,7 +175,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
         var stringQuote: String? = null
     )
 
-    private fun highlightNormalizedLines(
+    private suspend fun highlightNormalizedLines(
         lines: List<String>,
         lang: SyntaxLanguage
     ): List<AnnotatedString> {
@@ -181,7 +183,9 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
             return lines.map { AnnotatedString(it) }
         }
         val state = BlockState()
+        val context = currentCoroutineContext()
         return lines.map { line ->
+            context.ensureActive()
             when (lang) {
                 SyntaxLanguage.DIFF -> highlightDiffLine(line)
                 SyntaxLanguage.MARKDOWN -> highlightMarkdownLine(line, state)

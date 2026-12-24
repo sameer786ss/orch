@@ -7,10 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,12 +42,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.orch.app.R
+import com.orch.app.ui.components.IconTone
 import com.orch.app.ui.components.OrchAvatar
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchTopBar
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.delay
 
 enum class HomeTab(val label: String, val glyph: String) {
@@ -138,7 +137,7 @@ fun LargeTitle(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 12.dp)
+            .padding(start = OrchDimens.RowGutter, end = OrchDimens.RowGutter, top = 4.dp, bottom = 12.dp)
     ) {
         Text(
             text = title,
@@ -172,8 +171,8 @@ fun BottomPill(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)
-            .height(56.dp)
+            .padding(OrchDimens.DockPadding)
+            .heightIn(min = 56.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .then(
@@ -194,7 +193,6 @@ fun LauncherPill(
     onLaunch: (LaunchAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     BottomPill(
         onClick = { onLaunch(LaunchAction.Type) },
@@ -203,16 +201,14 @@ fun LauncherPill(
     ) {
         OrchIconButton(
             glyph = Symbols.Add,
-            contentDescription = "Add to run",
+            contentDescription = stringResource(R.string.add_to_run),
             onClick = { onLaunch(LaunchAction.Attach) },
-            size = 40.dp,
-            containerColor = Color.Transparent,
-            contentColor = scheme.onSurfaceVariant
+            tone = IconTone.Standard,
         )
         Text(
             text = placeholder,
             style = MaterialTheme.typography.bodyLarge,
-            color = colors.textTertiary,
+            color = scheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -223,9 +219,7 @@ fun LauncherPill(
             glyph = Symbols.Mic,
             contentDescription = "Dictate a run",
             onClick = { onLaunch(LaunchAction.Dictate) },
-            size = 40.dp,
-            containerColor = Color.Transparent,
-            contentColor = scheme.onSurfaceVariant
+            tone = IconTone.Standard,
         )
     }
 }
@@ -238,12 +232,10 @@ fun OrchTabBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     NavigationBar(
-        containerColor = scheme.background,
+        containerColor = scheme.surface,
         tonalElevation = 0.dp,
         windowInsets = WindowInsets(0),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(56.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
         HomeTab.entries.forEach { tab ->
             val isSelected = tab == selected

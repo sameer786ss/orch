@@ -1,6 +1,7 @@
 package com.orch.app.ui.connectors
 
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.res.stringResource
+import com.orch.app.R
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -31,11 +31,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,13 +47,13 @@ import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchCenteredLoader
-import com.orch.app.ui.components.OrchChip
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchEmptyState
+import com.orch.app.ui.components.OrchFilterChip
 import com.orch.app.ui.components.OrchIconButton
-import com.orch.app.ui.components.OrchListScaffold
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
+import com.orch.app.ui.components.OrchScaffold
 import com.orch.app.ui.components.OrchSearchField
 import com.orch.app.ui.components.OrchSectionLabel
 import com.orch.app.ui.components.OrchStatusDot
@@ -87,10 +85,10 @@ private fun categoryLabel(raw: String): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ") { part -> part.replaceFirstChar { it.titlecase(Locale.ROOT) } }
 
-private fun categoryFilters(items: List<ConnectorItemUi>): List<CategoryFilter> {
+private fun categoryFilters(items: List<ComposioToolkit>): List<CategoryFilter> {
     val counts = linkedMapOf<String, Pair<String, Int>>()
     for (item in items) {
-        for (raw in item.definition.categoryKeys().distinctBy { it.lowercase(Locale.ROOT) }) {
+        for (raw in item.categoryKeys().distinctBy { it.lowercase(Locale.ROOT) }) {
             val key = raw.lowercase(Locale.ROOT)
             val existing = counts[key]
             counts[key] = (existing?.first ?: categoryLabel(raw)) to ((existing?.second ?: 0) + 1)
@@ -101,13 +99,13 @@ private fun categoryFilters(items: List<ConnectorItemUi>): List<CategoryFilter> 
         .map { CategoryFilter(id = it.key, label = it.value.first, count = it.value.second) }
 }
 
-private fun ConnectorItemUi.matches(query: String): Boolean {
+private fun ConnectorItemUi.matches(query: String, categories: Map<String, String>): Boolean {
     if (query.isEmpty()) return true
     val def = definition
     return def.name.contains(query, ignoreCase = true) ||
         def.description.contains(query, ignoreCase = true) ||
         def.slug.contains(query, ignoreCase = true) ||
-        def.categoryKeys().any { categoryLabel(it).contains(query, ignoreCase = true) }
+        categories.values.any { it.contains(query, ignoreCase = true) }
 }
 
 @Composable
@@ -127,7 +125,13 @@ fun ConnectorsScreen(
     var pendingDisconnect by rememberSaveable { mutableStateOf<String?>(null) }
     val items = connectors.items
     val connectedCount = remember(items) { items.count { it.connected } }
-    val filters = remember(items) { categoryFilters(items) }
+    val definitions = remember(items) { items.map { it.definition } }
+    val filters = remember(definitions) { categoryFilters(definitions) }
+    val categories = remember(definitions) {
+        definitions.associate { def ->
+            def.slug to def.categoryKeys().associateBy({ it.lowercase(Locale.ROOT) }, ::categoryLabel)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (items.isEmpty() && !connectors.loading && connectors.error == null) onRefresh()
@@ -142,16 +146,15 @@ fun ConnectorsScreen(
     }
 
     val visible = remember(items, filter, query) {
-        items
-            .filter { item ->
-                when (filter) {
-                    FilterAll -> true
-                    FilterConnected -> item.connected
-                    else -> item.definition.categoryKeys().any { it.equals(filter, ignoreCase = true) }
-                }
+        items.filter { item ->
+            val labels = categories.getValue(item.definition.slug)
+            val included = when (filter) {
+                FilterAll -> true
+                FilterConnected -> item.connected
+                else -> filter in labels
             }
-            .filter { it.matches(query) }
-            .sortedBy { it.definition.name.lowercase(Locale.ROOT) }
+            included && item.matches(query, labels)
+        }
     }
     val connected = remember(visible) { visible.filter { it.connected } }
     val available = remember(visible) { visible.filterNot { it.connected } }
@@ -171,7 +174,7 @@ fun ConnectorsScreen(
         }
     }
 
-    OrchListScaffold(
+    OrchScaffold(
         snackbarHostState = snackbarHostState,
         topBar = {
             HomeTopBar(
@@ -192,21 +195,19 @@ fun ConnectorsScreen(
             OrchSearchField(
                 state = searchState,
                 placeholder = if (items.isEmpty()) "Search apps" else "Search ${items.size} apps",
-                height = 56.dp,
                 modifier = Modifier
-                    .widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)
-                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)
+                    .padding(OrchDimens.DockPadding)
             )
         }
-    ) { topBarInset ->
+    ) {
         LazyColumn(
-            contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
+            contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
             modifier = Modifier
                 .widthIn(max = OrchDimens.ContentMaxWidth)
                 .fillMaxSize()
         ) {
             item(key = "title") {
-                LargeTitle(title = "Connectors", subtitle = subtitle)
+                LargeTitle(title = stringResource(R.string.connectors), subtitle = subtitle)
             }
             if (items.isNotEmpty()) {
                 item(key = "filters") {
@@ -223,16 +224,16 @@ fun ConnectorsScreen(
                 item(key = "error") {
                     OrchNotice(
                         text = message,
-                        actionLabel = "Retry",
+                        actionLabel = stringResource(R.string.retry),
                         onAction = onRefresh,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = OrchDimens.RowGutter, vertical = 4.dp)
                     )
                 }
             }
             if (visible.isNotEmpty()) {
                 if (connected.isNotEmpty()) {
                     item(key = "connected-label") {
-                        OrchSectionLabel(text = "Connected")
+                        OrchSectionLabel(text = stringResource(R.string.connected))
                     }
                     items(connected, key = { it.definition.slug }) { item ->
                         ConnectorRow(
@@ -267,7 +268,7 @@ fun ConnectorsScreen(
                                 body = connectors.error,
                                 glyph = Symbols.Warning,
                                 isError = true,
-                                actionLabel = "Try again",
+                                actionLabel = stringResource(R.string.try_again),
                                 onAction = onRefresh
                             )
                             else -> OrchEmptyState(
@@ -297,7 +298,7 @@ fun ConnectorsScreen(
         OrchConfirmSheet(
             title = "Disconnect $name?",
             body = "Runs can't use $name tools until you connect it again.",
-            confirmLabel = "Disconnect",
+            confirmLabel = stringResource(R.string.disconnect),
             glyph = Symbols.Extension,
             onConfirm = {
                 pendingDisconnect = null
@@ -323,17 +324,17 @@ private fun FilterStrip(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp)
+            .padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 10.dp)
     ) {
-        OrchChip(
+        OrchFilterChip(
             label = "All",
             count = totalCount,
             selected = selected == FilterAll,
             onClick = { onSelect(FilterAll) }
         )
         if (connectedCount > 0) {
-            OrchChip(
-                label = "Connected",
+            OrchFilterChip(
+                label = stringResource(R.string.connected),
                 count = connectedCount,
                 selected = selected == FilterConnected,
                 leading = { OrchStatusDot(color = colors.success) },
@@ -341,7 +342,7 @@ private fun FilterStrip(
             )
         }
         filters.forEach { category ->
-            OrchChip(
+            OrchFilterChip(
                 label = category.label,
                 count = category.count,
                 selected = selected == category.id,
@@ -363,7 +364,13 @@ private fun ConnectorRow(
     val haptics = LocalHapticFeedback.current
     val def = item.definition
     val canDisconnect = item.connected && item.accountId != null && !item.busy
+    val connect: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+        onConnect()
+    }
     ListItem(
+        onClick = if (item.connected) onRequestDisconnect else connect,
+        enabled = canDisconnect || (!item.connected && !item.busy),
         supportingContent = if (def.description.isNotBlank()) {
             {
                 Text(
@@ -383,27 +390,20 @@ private fun ConnectorRow(
                 item.connected && item.busy -> OrchLoader(size = 18.dp)
                 item.connected -> Symbol(
                     glyph = Symbols.CheckCircle,
-                    contentDescription = "Connected",
+                    contentDescription = stringResource(R.string.connected),
                     size = 22.dp,
                     tint = colors.success,
                     filled = true
                 )
                 else -> OrchButton(
-                    text = if (item.busy) "Opening" else "Connect",
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        onConnect()
-                    },
+                    text = if (item.busy) "Opening" else stringResource(R.string.connect),
+                    onClick = connect,
                     style = OrchButtonStyle.Tonal,
-                    loading = item.busy,
-                    height = 38.dp
+                    loading = item.busy
                 )
             }
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = modifier
-            .then(if (canDisconnect) Modifier.clickable(role = Role.Button, onClick = onRequestDisconnect) else Modifier)
-            .padding(horizontal = 6.dp)
+        modifier = modifier.padding(horizontal = 6.dp)
     ) {
         Text(
             text = def.name,

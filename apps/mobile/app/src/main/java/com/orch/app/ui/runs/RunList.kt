@@ -1,20 +1,17 @@
 package com.orch.app.ui.runs
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,7 +30,6 @@ import com.orch.app.ui.components.formatRelativeTime
 import com.orch.app.ui.components.highlightMatches
 import com.orch.app.ui.sessionUpdatedMillis
 import com.orch.app.ui.theme.OrchTextStyles
-import com.orch.app.ui.theme.OrchTheme
 
 enum class RunGroup(val label: String) {
     NeedsYou("Needs you"),
@@ -76,13 +72,12 @@ fun RunRow(
     modifier: Modifier = Modifier,
     query: String = ""
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val group = session.runGroup()
     val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
     val time = if (updatedMs > 0L) formatRelativeTime(updatedMs, nowMillis) else null
     val subtitle = runSubtitle(session, group, showWorkspace)
-    val highlight = SpanStyle(color = colors.accentInk, fontWeight = FontWeight.SemiBold)
+    val highlight = SpanStyle(color = scheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
     val title = remember(session.title, query, highlight) { highlightMatches(session.displayTitle(), query.trim(), highlight) }
     ListItem(
         supportingContent = if (subtitle != null) {
@@ -90,7 +85,7 @@ fun RunRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (group == RunGroup.NeedsYou) colors.accentInk else scheme.onSurfaceVariant,
+                    color = if (group == RunGroup.NeedsYou) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -110,10 +105,8 @@ fun RunRow(
                 )
             }
         },
-        colors = ListItemDefaults.colors(containerColor = scheme.background),
-        modifier = modifier
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp)
+        onClick = onClick,
+        modifier = modifier.padding(horizontal = 6.dp)
     ) {
         Text(
             text = title,

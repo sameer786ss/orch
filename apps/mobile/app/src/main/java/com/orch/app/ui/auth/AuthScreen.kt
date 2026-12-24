@@ -1,5 +1,8 @@
 package com.orch.app.ui.auth
 
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,7 +51,7 @@ import com.orch.app.ui.components.OrchNotice
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.OrchDimens
 
 private data class Feature(val glyph: String, val text: String)
 
@@ -64,7 +67,6 @@ fun AuthScreen(
     errorMessage: String?,
     onSignIn: () -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
@@ -96,8 +98,7 @@ fun AuthScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         Column(
             modifier = Modifier
@@ -145,7 +146,7 @@ fun AuthScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Symbol(glyph = feature.glyph, contentDescription = null, size = 20.dp, tint = colors.accentInk)
+                        Symbol(glyph = feature.glyph, contentDescription = null, size = 20.dp, tint = scheme.onPrimaryContainer)
                         Text(text = feature.text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
                     }
                 }
@@ -155,7 +156,7 @@ fun AuthScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp)
+                .padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, bottom = 16.dp)
         ) {
             val activeError = errorMessage?.takeIf { it.isNotBlank() }
             AnimatedVisibility(
@@ -179,7 +180,6 @@ fun AuthScreen(
                 },
                 style = OrchButtonStyle.Inverse,
                 loading = isLoading,
-                height = 56.dp,
                 leadingIcon = {
                     Image(
                         painter = painterResource(R.drawable.ic_google_logo),
@@ -194,7 +194,7 @@ fun AuthScreen(
             Text(
                 text = consent,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textTertiary,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()

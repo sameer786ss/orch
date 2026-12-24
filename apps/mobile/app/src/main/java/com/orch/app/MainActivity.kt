@@ -16,12 +16,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +58,7 @@ import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.ThemeMode
 import com.orch.app.update.UpdateSheet
+import com.orch.app.update.UpdateState
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
 import io.sentry.protocol.User
@@ -291,6 +296,7 @@ private fun AppRoot(
         })
     }
 
+    val motion = MaterialTheme.motionScheme
     val stage = when {
         !initialized -> RootStage.Splash
         user == null -> RootStage.Auth
@@ -300,10 +306,11 @@ private fun AppRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OrchTheme.colors.background)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         AnimatedContent(
             targetState = stage,
+            transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
             label = "appRootStage"
         ) { currentStage ->
             when (currentStage) {
@@ -331,6 +338,7 @@ private fun AppRoot(
                     }
                     key(sessionKey) {
                         OrchApp(
+                            updateVisible = update !is UpdateState.Idle,
                             authManager = authManager,
                             viewModelStoreOwner = owner,
                             userId = current.id,
@@ -364,7 +372,7 @@ private fun OrchSplashScreen() {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(OrchTheme.colors.background)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_orch_logo),

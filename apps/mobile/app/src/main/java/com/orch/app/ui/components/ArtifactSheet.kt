@@ -1,5 +1,7 @@
 package com.orch.app.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.orch.app.R
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -11,7 +13,6 @@ import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -40,8 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +78,7 @@ import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -97,27 +97,6 @@ private data class CodeChunk(
     val code: AnnotatedString,
 )
 
-@Composable
-fun ArtifactSheet(
-    state: ArtifactState,
-    saving: Boolean,
-    onSave: (ArtifactState.Ready, Uri) -> Unit,
-    onMention: ((String) -> Unit)?,
-    onDismiss: () -> Unit
-) {
-    if (state is ArtifactState.Hidden) return
-    OrchSheet(onDismiss = onDismiss, fullScreen = true) {
-        ArtifactPanelContent(
-            state = state,
-            saving = saving,
-            docked = false,
-            onSave = onSave,
-            onMention = onMention,
-            onDismiss = onDismiss
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtifactPanelContent(
@@ -130,24 +109,23 @@ fun ArtifactPanelContent(
 ) {
     if (state is ArtifactState.Hidden) return
     val context = LocalContext.current
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val ready = state as? ArtifactState.Ready
-    var awaitingSave by rememberSaveable(ready?.sourceKey) { mutableStateOf(false) }
+    var saveTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     var launchError by remember(state) { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
-        val shouldSave = awaitingSave
-        awaitingSave = false
+        val shouldSave = ready != null && saveTarget == (ready.workspace to ready.sourceKey)
+        saveTarget = null
         if (uri != null && shouldSave && ready != null) onSave(ready, uri)
     }
     val download: () -> Unit = {
         if (ready != null && !saving) {
-            awaitingSave = true
+            saveTarget = ready.workspace to ready.sourceKey
             launchError = null
             runCatching {
                 launcher.launch(ready.name to ready.mime.ifBlank { DefaultMime })
             }.onFailure { err ->
-                awaitingSave = false
+                saveTarget = null
                 OrchSentry.captureError(err, area = "ui", action = "artifact_create_document")
                 launchError = "Couldn't open the file picker."
             }
@@ -175,11 +153,9 @@ fun ArtifactPanelContent(
     val mention = onMention?.takeIf { ready != null && isRemote }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
+        OrchTopBar(
             windowInsets = WindowInsets(0),
-            expandedHeight = OrchDimens.BarHeight,
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            navigationIcon = {
+            leading = {
                 OrchIconButton(
                     glyph = if (docked) Symbols.Close else Symbols.ArrowBack,
                     contentDescription = "Close file",
@@ -206,7 +182,7 @@ fun ArtifactPanelContent(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.textTertiary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.StartEllipsis
                         )
@@ -221,14 +197,11 @@ fun ArtifactPanelContent(
                                 text = textContent.text,
                                 clipLabel = name,
                                 contentDescription = if (textContent.truncated) "Copy preview" else "Copy file",
-                                size = 40.dp,
-                                iconSize = 20.dp,
-                                tint = scheme.onSurface,
                                 resetKey = ready.sourceKey
                             )
                         }
                         OrchIconGroupItem(
-                            contentDescription = if (saving) "Downloading" else "Download",
+                            contentDescription = if (saving) "Downloading" else stringResource(R.string.download),
                             onClick = download,
                             enabled = !saving
                         ) {
@@ -241,13 +214,12 @@ fun ArtifactPanelContent(
                     }
                 }
             },
-            modifier = Modifier.padding(horizontal = 6.dp)
         )
         launchError?.let { message ->
             OrchNotice(
                 text = message,
                 isError = true,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = OrchDimens.PageGutter, vertical = 4.dp)
             )
         }
         if (textContent != null && textContent.markdown) {
@@ -256,18 +228,16 @@ fun ArtifactPanelContent(
                 selected = markdownMode,
                 label = { it.label },
                 onSelect = { markdownMode = it },
-                height = 40.dp,
-                containerColor = scheme.surfaceContainer,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp)
+                modifier = Modifier.padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 8.dp)
             )
         }
         if (textContent?.truncated == true) {
             OrchNotice(
                 text = "Showing the start of this file.",
                 isError = false,
-                actionLabel = "Download",
+                actionLabel = stringResource(R.string.download),
                 onAction = download,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = OrchDimens.PageGutter, vertical = 4.dp)
             )
         }
         Box(
@@ -284,33 +254,32 @@ fun ArtifactPanelContent(
                     isError = true
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
-                    is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey, state.sizeBytes)
+                    is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey, state.sizeBytes, content.modifiedAt)
                     is ArtifactContent.Pdf -> PdfViewer(
                         file = content.file,
+                        modifiedAt = content.modifiedAt,
                         sourceKey = state.sourceKey,
                         sizeBytes = state.sizeBytes,
                         onDownload = download
                     )
                     is ArtifactContent.Text -> when {
                         content.text.isEmpty() -> OrchEmptyState(title = "This file is empty", glyph = Symbols.Description)
-                        content.markdown && markdownMode == MarkdownMode.Preview -> MarkdownPreview(content.text, bottomInset = mention != null)
-                        else -> CodeView(content.text, name, state.sourceKey, bottomInset = mention != null)
+                        content.markdown && markdownMode == MarkdownMode.Preview -> MarkdownPreview(content.text)
+                        else -> CodeView(content.text, name, state.sourceKey)
                     }
                     ArtifactContent.DownloadOnly -> DownloadPanel(fileName = name, saving = saving, onDownload = download)
                 }
                 ArtifactState.Hidden -> Unit
             }
-            if (mention != null) {
-                OrchButton(
-                    text = "Mention in run",
-                    onClick = { mention(sourceKey) },
-                    style = OrchButtonStyle.Inverse,
-                    glyph = Symbols.AlternateEmail,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 20.dp)
-                )
-            }
+        }
+        if (mention != null) {
+            OrchButton(
+                text = "Mention in run",
+                onClick = { mention(sourceKey) },
+                style = OrchButtonStyle.Inverse,
+                glyph = Symbols.AlternateEmail,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp)
+            )
         }
     }
 }
@@ -343,7 +312,7 @@ private fun DownloadPanel(fileName: String, saving: Boolean, onDownload: () -> U
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(20.dp))
-        OrchButton(text = "Download", onClick = onDownload, loading = saving, glyph = Symbols.Download)
+        OrchButton(text = stringResource(R.string.download), onClick = onDownload, loading = saving, glyph = Symbols.Download)
     }
 }
 
@@ -359,10 +328,10 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 }
 
 @Composable
-private fun ImageViewer(file: File, name: String, sourceKey: String, sizeBytes: Long?) {
+private fun ImageViewer(file: File, name: String, sourceKey: String, sizeBytes: Long?, modifiedAt: Long) {
     val context = LocalContext.current
-    val versionedKey = remember(sourceKey, sizeBytes, file.path, file.lastModified()) {
-        "$sourceKey:${sizeBytes ?: -1L}:${file.lastModified()}"
+    val versionedKey = remember(sourceKey, sizeBytes, file.path, modifiedAt) {
+        "$sourceKey:${sizeBytes ?: -1L}:${modifiedAt}"
     }
     var loading by remember(versionedKey) { mutableStateOf(true) }
     var failed by remember(versionedKey) { mutableStateOf(false) }
@@ -422,17 +391,18 @@ private sealed interface PdfLoadState {
     data class Failed(val message: String) : PdfLoadState
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PdfViewer(
     file: File,
+    modifiedAt: Long,
     sourceKey: String,
     sizeBytes: Long?,
     onDownload: () -> Unit
 ) {
-    val fileKey = remember(sourceKey, sizeBytes, file.path, file.lastModified()) {
-        "$sourceKey:${sizeBytes ?: -1L}:${file.path}:${file.lastModified()}"
+    val fileKey = remember(sourceKey, sizeBytes, file.path, modifiedAt) {
+        "$sourceKey:${sizeBytes ?: -1L}:${file.path}:${modifiedAt}"
     }
+    val pages = key(sourceKey) { rememberLazyListState() }
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
         value = PdfLoadState.Loading
         var handle: PdfHandle? = null
@@ -480,7 +450,7 @@ private fun PdfViewer(
             title = current.message,
             glyph = Symbols.Warning,
             isError = true,
-            actionLabel = "Download",
+            actionLabel = stringResource(R.string.download),
             onAction = onDownload
         )
         is PdfLoadState.Ready -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -491,8 +461,8 @@ private fun PdfViewer(
                     .coerceIn(720, 1440)
             }
             LazyColumn(
-                cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                state = pages,
+                contentPadding = PaddingValues(horizontal = OrchDimens.GroupGutter, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -501,6 +471,7 @@ private fun PdfViewer(
                         handle = current.handle,
                         pageIndex = pageIndex,
                         pageCount = current.handle.pageCount,
+                        onDownload = onDownload,
                         targetWidthPx = targetWidthPx
                     )
                 }
@@ -509,14 +480,21 @@ private fun PdfViewer(
     }
 }
 
+private sealed interface PageState {
+    data object Loading : PageState
+    data class Ready(val bitmap: Bitmap, val aspectRatio: Float) : PageState
+    data object Failed : PageState
+}
+
 @Composable
 private fun PdfPage(
     handle: PdfHandle,
     pageIndex: Int,
     pageCount: Int,
+    onDownload: () -> Unit,
     targetWidthPx: Int
 ) {
-    val pageState by produceState<Pair<Bitmap, Float>?>(null, handle, pageIndex, targetWidthPx) {
+    val pageState by produceState<PageState>(PageState.Loading, handle, pageIndex, targetWidthPx) {
         value = try {
             withContext(Dispatchers.IO) {
                 handle.mutex.withLock {
@@ -527,14 +505,15 @@ private fun PdfPage(
                         val bitmap = createBitmap(targetWidthPx, height)
                         bitmap.eraseColor(AndroidColor.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap to ratio
+                        PageState.Ready(bitmap, ratio)
                     }
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
-            null
+        } catch (error: Exception) {
+            OrchSentry.captureError(error, area = "ui", action = "render_pdf_page")
+            PageState.Failed
         }
     }
     Column(
@@ -547,24 +526,21 @@ private fun PdfPage(
             color = Color.White,
             modifier = Modifier.fillMaxWidth()
         ) {
-            val rendered = pageState
-            if (rendered != null) {
-                Image(
-                    bitmap = rendered.first.asImageBitmap(),
+            when (val rendered = pageState) {
+                is PageState.Ready -> Image(
+                    bitmap = rendered.bitmap.asImageBitmap(),
                     contentDescription = "Page ${pageIndex + 1} of $pageCount",
                     contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(rendered.second)
+                    modifier = Modifier.fillMaxWidth().aspectRatio(rendered.aspectRatio)
                 )
-            } else {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(360.dp)
-                ) {
-                    OrchLoader(size = 32.dp, color = MaterialTheme.colorScheme.primary)
+                PageState.Loading -> Box(Modifier.fillMaxWidth().height(360.dp)) { OrchCenteredLoader() }
+                PageState.Failed -> Surface(color = MaterialTheme.colorScheme.surface) {
+                    OrchNotice(
+                        text = "Couldn't display page ${pageIndex + 1}",
+                        actionLabel = stringResource(R.string.download),
+                        onAction = onDownload,
+                        modifier = Modifier.padding(16.dp)
+                    )
                 }
             }
         }
@@ -573,13 +549,13 @@ private fun PdfPage(
 }
 
 @Composable
-private fun MarkdownPreview(text: String, bottomInset: Boolean) {
+private fun MarkdownPreview(text: String) {
     SelectionContainer {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = if (bottomInset) 96.dp else 20.dp)
+                .padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 4.dp, bottom = 20.dp)
         ) {
             ChatMarkdown(text)
         }
@@ -592,10 +568,11 @@ private data class CodeData(
     val chunks: List<CodeChunk>,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CodeView(text: String, fileName: String, artifactKey: String, bottomInset: Boolean) {
+private fun CodeView(text: String, fileName: String, artifactKey: String) {
     val palette = OrchTheme.colors.syntax
+    val verticalScroll = key(artifactKey) { rememberLazyListState() }
+    val horizontalScroll = key(artifactKey) { rememberScrollState() }
     val data by produceState<CodeData?>(null, artifactKey, text, fileName, palette) {
         value = null
         value = withContext(Dispatchers.Default) {
@@ -604,6 +581,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String, bottom
             var maxChars = 0
             var offset = 0
             while (offset < lines.size) {
+                ensureActive()
                 val end = minOf(offset + CodeChunkLines, lines.size)
                 val gutter = buildString {
                     for (i in offset until end) {
@@ -639,15 +617,14 @@ private fun CodeView(text: String, fileName: String, artifactKey: String, bottom
         val charWidthPx = textMeasurer.measure("M", style = CodeTextStyle).size.width
         with(density) { (charWidthPx * ready.maxLineChars).toDp() }
     }
-    val horizontalScroll = key(artifactKey) { rememberScrollState() }
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
-    val gutterColor = colors.textTertiary.copy(alpha = 0.7f)
+    val gutterColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     SelectionContainer {
         LazyColumn(
-            cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.3f),
-            contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 4.dp, bottom = if (bottomInset) 96.dp else 16.dp),
+            state = verticalScroll,
+            contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(ready.chunks, key = { _, chunk -> chunk.startLineNumber }) { _, chunk ->

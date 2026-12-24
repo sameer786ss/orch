@@ -1,5 +1,7 @@
 package com.orch.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.orch.app.R
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -32,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
@@ -39,9 +42,12 @@ import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,9 +58,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +68,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -72,14 +76,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
@@ -90,23 +96,23 @@ import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.DictationCommand
 import com.orch.app.ui.DictationUi
 import com.orch.app.ui.PendingAttachment
+import com.orch.app.ui.components.IconTone
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchLoader
-import com.orch.app.ui.components.SegmentPosition
-import com.orch.app.ui.components.segmentShape
 import com.orch.app.ui.components.stackPosition
 import com.orch.app.ui.components.stackShape
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+class ComposerLaunch(val conversation: String, val request: ComposerRequest)
 
 sealed interface ComposerRequest {
     data object Focus : ComposerRequest
@@ -127,7 +133,7 @@ data class ComposerActions(
     val onBeginDictation: () -> Unit,
     val onFinishDictation: () -> Unit,
     val onCancelDictation: () -> Unit,
-    val onSearchFiles: (suspend (String) -> List<FileSearchMatch>)?,
+    val onSearchFiles: suspend (String, String) -> List<FileSearchMatch>,
     val onNotify: (String) -> Unit,
 )
 
@@ -164,8 +170,7 @@ fun Composer(
     conversationKey: String,
     placeholder: String,
     streaming: Boolean,
-    loading: Boolean,
-    loadFailed: Boolean,
+    workspaceUri: String,
     sending: Boolean,
     canSend: Boolean,
     attachments: List<PendingAttachment>,
@@ -179,11 +184,11 @@ fun Composer(
     dictation: DictationUi,
     dictationLevels: StateFlow<List<Float>>,
     dictationCommands: Flow<DictationCommand>,
-    requests: Flow<ComposerRequest>,
+    launch: ComposerLaunch?,
+    onConsumed: (ComposerLaunch) -> Unit,
     actions: ComposerActions,
     modifier: Modifier = Modifier
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -197,22 +202,20 @@ fun Composer(
     val isTextEmpty by remember(state) { derivedStateOf { state.text.isEmpty() } }
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
     val hasContent = hasText || attachments.isNotEmpty()
-    val controlsEnabled = !loading && !loadFailed && !sending
-    val sendEnabled = canSend && hasContent && controlsEnabled
-    val expanded = focused || hasContent || dictation.listening
+    val sendEnabled = canSend && hasContent
+    val expanded = focused || hasContent || dictation.listening || sending
     var partialSpan by remember(conversationKey) { mutableStateOf<DictationSpan?>(null) }
     val activeMention by remember(state) { derivedStateOf { extractActiveMention(state.text, state.selection.end) } }
-    var mentionSuggestions by remember(conversationKey) { mutableStateOf<List<FileSearchMatch>>(emptyList()) }
-
-    LaunchedEffect(activeMention?.query, actions.onSearchFiles, controlsEnabled) {
-        val token = activeMention
-        val searcher = actions.onSearchFiles
-        if (!controlsEnabled || token == null || searcher == null) {
-            mentionSuggestions = emptyList()
-            return@LaunchedEffect
-        }
+    val token = activeMention
+    var mentionSuggestions by remember(conversationKey, workspaceUri, token, canSend) {
+        mutableStateOf<List<FileSearchMatch>>(emptyList())
+    }
+    LaunchedEffect(conversationKey, workspaceUri, token, canSend) {
+        if (!canSend || token == null) return@LaunchedEffect
         delay(150)
-        mentionSuggestions = runCatchingSuspend { searcher(token.query) }.getOrDefault(emptyList()).take(6)
+        runCatchingSuspend { actions.onSearchFiles(workspaceUri, token.query) }
+            .onSuccess { mentionSuggestions = it.distinctBy(FileSearchMatch::path).take(6) }
+            .onFailure { actions.onNotify("Couldn't search workspace files.") }
     }
 
     fun applyDictationText(text: String, isFinal: Boolean) {
@@ -259,10 +262,14 @@ fun Composer(
         }
     }
 
-    val dictationAllowed = canSend && controlsEnabled
-    val latestDictationAllowed by rememberUpdatedState(dictationAllowed)
+    val latestDictationAllowed by rememberUpdatedState(canSend)
     val latestActions by rememberUpdatedState(actions)
+    val latestConversation by rememberUpdatedState(conversationKey)
+    var permissionOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val owner = permissionOwner
+        permissionOwner = null
+        if (owner != conversationKey) return@rememberLauncherForActivityResult
         if (granted && latestDictationAllowed) {
             latestActions.onBeginDictation()
         } else if (!granted) {
@@ -275,21 +282,25 @@ fun Composer(
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 latestActions.onBeginDictation()
             } else {
+                permissionOwner = conversationKey
                 permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
 
-    LaunchedEffect(requests, state) {
-        requests.collect { request ->
-            when (request) {
-                ComposerRequest.Focus -> {
-                    delay(220)
-                    focusRequester.requestFocus()
-                    keyboardController?.show()
-                }
-                ComposerRequest.Dictate -> startDictation()
-                is ComposerRequest.Insert -> {
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(launch, state, canSend, windowFocused) {
+        if (launch == null) return@LaunchedEffect
+        if (launch.conversation != conversationKey) {
+            onConsumed(launch)
+            return@LaunchedEffect
+        }
+        if (!canSend || !windowFocused) return@LaunchedEffect
+        when (val request = launch.request) {
+            ComposerRequest.Dictate -> startDictation()
+            ComposerRequest.Focus, is ComposerRequest.Insert -> {
+                if (!focusRequester.requestFocus()) return@LaunchedEffect
+                if (request is ComposerRequest.Insert) {
                     state.edit {
                         val at = selection.end.coerceIn(0, length)
                         val prefix = if (at > 0 && !asCharSequence()[at - 1].isWhitespace()) " " else ""
@@ -297,19 +308,18 @@ fun Composer(
                         replace(at, at, inserted)
                         selection = TextRange(at + inserted.length)
                     }
-                    withFrameNanos {}
-                    focusRequester.requestFocus()
-                    keyboardController?.show()
                 }
+                keyboardController?.show()
             }
         }
+        onConsumed(launch)
     }
 
     val submit: () -> Unit = {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         val promptText = state.text.toString()
         scope.launch {
-            if (actions.onSend(promptText)) {
+            if (actions.onSend(promptText) && latestConversation == conversationKey) {
                 if (state.text.toString() == promptText) state.clearText()
                 partialSpan = null
                 mentionSuggestions = emptyList()
@@ -319,263 +329,245 @@ fun Composer(
         }
     }
 
-    val showMentions = controlsEnabled && activeMention != null && mentionSuggestions.isNotEmpty()
+    val addButton: @Composable () -> Unit = {
+        OrchIconButton(
+            glyph = Symbols.Add,
+            contentDescription = stringResource(R.string.add_to_run),
+            onClick = actions.onAttach,
+            enabled = canSend,
+            tone = if (expanded) IconTone.Tonal else IconTone.Standard
+        )
+    }
+    val micButton: @Composable () -> Unit = {
+        OrchIconButton(
+            glyph = Symbols.Mic,
+            contentDescription = stringResource(R.string.dictate),
+            onClick = startDictation,
+            enabled = canSend,
+            tone = IconTone.Standard
+        )
+    }
+    val stopButton: @Composable () -> Unit = {
+        if (streaming) {
+            OrchIconButton(
+                glyph = Symbols.Stop,
+                contentDescription = stringResource(R.string.stop),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    actions.onStop()
+                },
+                tone = IconTone.Inverse,
+                filled = true
+            )
+        }
+    }
+    val showMentions = canSend && activeMention != null && mentionSuggestions.isNotEmpty()
     val hasTask = taskStatus != null && taskStatus.steps.isNotEmpty()
     val segmentCount = (if (showMentions) 1 else 0) + (if (hasTask) 1 else 0) + pendingInteractions.size + 1
-    var segmentIndex = 0
+    val firstInteraction = segmentCount - pendingInteractions.size - 1
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
-    ) {
-        if (showMentions) {
-            MentionSegment(
-                suggestions = mentionSuggestions,
-                shape = stackShape(stackPosition(segmentIndex++, segmentCount)),
-                onPick = { entry ->
-                    val token = activeMention
-                    if (token != null) {
-                        state.edit {
-                            if (token.startIndex >= 0 && token.endIndex <= length) {
-                                replace(token.startIndex, token.endIndex, "@${entry.path} ")
-                            }
-                        }
-                    }
-                    mentionSuggestions = emptyList()
-                }
-            )
-        }
-        if (taskStatus != null && hasTask) {
-            TaskSegment(
-                status = taskStatus,
-                shape = stackShape(stackPosition(segmentIndex++, segmentCount)),
-                resetKey = conversationKey
-            )
-        }
-        pendingInteractions.forEach { interaction ->
-            key(interaction.id) {
-                InteractionSegment(
-                    interaction = interaction,
-                    submitting = interaction.id in submittingInteractions,
-                    workspaceName = workspaceName,
-                    shape = stackShape(stackPosition(segmentIndex++, segmentCount)),
-                    onApprove = actions.onApproveTool,
-                    onRespond = actions.onRespondQuestion
-                )
-            }
-        }
-        Surface(
-            shape = stackShape(stackPosition(segmentIndex, segmentCount)),
-            color = scheme.surfaceContainer,
-            contentColor = scheme.onSurface,
-            modifier = Modifier.fillMaxWidth()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val editorLimit = (maxHeight * 0.32f).coerceAtLeast(48.dp)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .heightIn(max = maxHeight * 0.82f)
+                .padding(start = OrchDimens.DockGutter, end = OrchDimens.DockGutter, bottom = 6.dp)
         ) {
-            Column(
-                modifier = if (expanded) {
-                    Modifier.padding(8.dp)
-                } else {
-                    Modifier.padding(horizontal = 8.dp)
-                }
-            ) {
-                if (attachments.isNotEmpty()) {
-                    AttachmentStrip(attachments, enabled = controlsEnabled, onRemove = actions.onRemoveAttachment)
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = if (expanded) 42.dp else 56.dp)
+            if (segmentCount > 1 || attachments.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                 ) {
-                    if (!expanded) {
-                        OrchIconButton(
-                            glyph = Symbols.Add,
-                            contentDescription = "Add to run",
-                            onClick = actions.onAttach,
-                            enabled = controlsEnabled,
-                            size = 40.dp,
-                            iconSize = 22.dp,
-                            containerColor = Color.Transparent,
-                            contentColor = scheme.onSurfaceVariant
+                    if (showMentions) {
+                        MentionSegment(
+                            suggestions = mentionSuggestions,
+                            shape = stackShape(stackPosition(0, segmentCount)),
+                            onPick = { entry ->
+                                if (token != null && token == activeMention && entry in mentionSuggestions) {
+                                    state.edit {
+                                        if (token.startIndex >= 0 && token.endIndex <= length) {
+                                            replace(token.startIndex, token.endIndex, "@${entry.path} ")
+                                        }
+                                    }
+                                }
+                                mentionSuggestions = emptyList()
+                            }
                         )
                     }
-                    BasicTextField(
-                        state = state,
-                        enabled = controlsEnabled,
-                        interactionSource = interactionSource,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            lineHeight = 22.sp,
-                            color = if (controlsEnabled) scheme.onSurface else colors.textTertiary
-                        ),
-                        cursorBrush = SolidColor(scheme.primary),
-                        lineLimits = if (expanded) {
-                            TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6)
-                        } else {
-                            TextFieldLineLimits.SingleLine
-                        },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        decorator = { inner ->
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = if (expanded) 12.dp else 4.dp,
-                                        end = if (expanded) 12.dp else 4.dp,
-                                        top = if (expanded) 10.dp else 0.dp,
-                                        bottom = if (expanded) 4.dp else 0.dp
-                                    )
-                            ) {
-                                if (isTextEmpty) {
-                                    Text(
-                                        text = placeholder,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = colors.textTertiary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                inner()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                    )
-                    if (!expanded) {
-                        OrchIconButton(
-                            glyph = Symbols.Mic,
-                            contentDescription = "Dictate",
-                            onClick = startDictation,
-                            enabled = dictationAllowed,
-                            size = 40.dp,
-                            iconSize = 22.dp,
-                            containerColor = Color.Transparent,
-                            contentColor = scheme.onSurfaceVariant
+                    if (taskStatus != null && hasTask) {
+                        TaskSegment(
+                            status = taskStatus,
+                            shape = stackShape(stackPosition(firstInteraction - 1, segmentCount)),
+                            resetKey = conversationKey
                         )
-                        if (streaming) {
-                            StopRunButton(onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                actions.onStop()
-                            })
+                    }
+                    pendingInteractions.forEachIndexed { index, interaction ->
+                        key(interaction.id) {
+                            InteractionSegment(
+                                interaction = interaction,
+                                submitting = interaction.id in submittingInteractions,
+                                workspaceName = workspaceName,
+                                shape = stackShape(stackPosition(firstInteraction + index, segmentCount)),
+                                onApprove = actions.onApproveTool,
+                                onRespond = actions.onRespondQuestion
+                            )
                         }
                     }
+                    if (attachments.isNotEmpty()) {
+                        AttachmentStrip(attachments, enabled = canSend, onRemove = actions.onRemoveAttachment)
+                    }
                 }
-                if (expanded) {
+            }
+            Surface(
+                shape = stackShape(stackPosition(segmentCount - 1, segmentCount)),
+                color = scheme.surfaceContainer,
+                contentColor = scheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = if (expanded) {
+                        Modifier.padding(8.dp)
+                    } else {
+                        Modifier.padding(horizontal = 8.dp)
+                    }
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = if (expanded) 42.dp else 56.dp)
                     ) {
-                        if (dictation.listening) {
-                            OrchIconButton(
-                                glyph = Symbols.Close,
-                                contentDescription = "Cancel dictation",
-                                onClick = actions.onCancelDictation,
-                                size = 40.dp,
-                                iconSize = 20.dp,
-                                containerColor = scheme.surfaceContainerHigh
-                            )
-                            LevelBars(
-                                levelsFlow = dictationLevels,
-                                active = dictation.recording,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 6.dp)
-                            )
-                            if (dictation.recording) {
-                                Text(
-                                    text = String.format(Locale.US, "%d:%02d", dictation.elapsedSeconds / 60, dictation.elapsedSeconds % 60),
-                                    style = OrchTextStyles.CodeTabular.copy(fontSize = 13.sp),
-                                    color = colors.accentInk
-                                )
-                            }
-                            if (dictation.connecting || dictation.stopping) {
+                        if (!expanded) {
+                            addButton()
+                        }
+                        BasicTextField(
+                            state = state,
+                            enabled = canSend,
+                            interactionSource = interactionSource,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = if (canSend) scheme.onSurface else scheme.onSurfaceVariant
+                            ),
+                            cursorBrush = SolidColor(scheme.primary),
+                            lineLimits = if (expanded) {
+                                TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6)
+                            } else {
+                                TextFieldLineLimits.SingleLine
+                            },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            decorator = { inner ->
                                 Box(
-                                    contentAlignment = Alignment.Center,
+                                    contentAlignment = Alignment.CenterStart,
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .semantics { contentDescription = if (dictation.connecting) "Connecting" else "Finishing" }
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = if (expanded) 12.dp else 4.dp,
+                                            end = if (expanded) 12.dp else 4.dp,
+                                            top = if (expanded) 10.dp else 0.dp,
+                                            bottom = if (expanded) 4.dp else 0.dp
+                                        )
                                 ) {
-                                    OrchLoader(size = 22.dp, color = scheme.primary)
+                                    if (isTextEmpty) {
+                                        Text(
+                                            text = placeholder,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(max = editorLimit)
+                                .focusRequester(focusRequester)
+                        )
+                        if (!expanded) {
+                            micButton()
+                            stopButton()
+                        }
+                    }
+                    if (expanded) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            if (dictation.listening) {
+                                OrchIconButton(
+                                    glyph = Symbols.Close,
+                                    contentDescription = "Cancel dictation",
+                                    onClick = actions.onCancelDictation,
+                                    tone = IconTone.Tonal,
+                                )
+                                LevelBars(
+                                    levelsFlow = dictationLevels,
+                                    active = dictation.recording,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 6.dp)
+                                )
+                                if (dictation.recording) {
+                                    Text(
+                                        text = String.format(Locale.US, "%d:%02d", dictation.elapsedSeconds / 60, dictation.elapsedSeconds % 60),
+                                        style = OrchTextStyles.CodeTabular,
+                                        color = scheme.onPrimaryContainer
+                                    )
+                                }
+                                if (dictation.connecting || dictation.stopping) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .semantics { contentDescription = if (dictation.connecting) "Connecting" else "Finishing" }
+                                    ) {
+                                        OrchLoader(size = 22.dp, color = scheme.primary)
+                                    }
+                                } else {
+                                    OrchIconButton(
+                                        glyph = Symbols.Check,
+                                        contentDescription = "Finish dictation",
+                                        onClick = actions.onFinishDictation,
+                                        tone = IconTone.Primary,
+                                    )
                                 }
                             } else {
-                                OrchIconButton(
-                                    glyph = Symbols.Check,
-                                    contentDescription = "Finish dictation",
-                                    onClick = actions.onFinishDictation,
-                                    size = 40.dp,
-                                    iconSize = 22.dp,
-                                    containerColor = scheme.primary,
-                                    contentColor = scheme.onPrimary
-                                )
-                            }
-                        } else {
-                            OrchIconButton(
-                                glyph = Symbols.Add,
-                                contentDescription = "Add to run",
-                                onClick = actions.onAttach,
-                                enabled = controlsEnabled,
-                                size = 40.dp,
-                                iconSize = 22.dp,
-                                containerColor = scheme.surfaceContainerHigh
-                            )
-                            if (modelLabel.isNotBlank()) {
-                                ModelGroup(
-                                    modelLabel = modelLabel,
-                                    effort = effort,
-                                    effortOptions = effortOptions,
-                                    enabled = controlsEnabled,
-                                    onPickModel = actions.onPickModel,
-                                    onSelectEffort = actions.onSelectEffort,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                            if (!hasContent && !sending) {
-                                OrchIconButton(
-                                    glyph = Symbols.Mic,
-                                    contentDescription = "Dictate",
-                                    onClick = startDictation,
-                                    enabled = dictationAllowed,
-                                    size = 40.dp,
-                                    iconSize = 22.dp,
-                                    containerColor = Color.Transparent,
-                                    contentColor = scheme.onSurfaceVariant
-                                )
-                            } else if (sending) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(scheme.primary)
-                                        .semantics { contentDescription = "Sending" }
-                                ) {
-                                    OrchLoader(size = 20.dp, color = scheme.onPrimary)
+                                addButton()
+                                if (modelLabel.isNotBlank()) {
+                                    ModelGroup(
+                                        modelLabel = modelLabel,
+                                        effort = effort,
+                                        effortOptions = effortOptions,
+                                        enabled = canSend,
+                                        onPickModel = actions.onPickModel,
+                                        onSelectEffort = actions.onSelectEffort,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
                                 }
-                            } else {
-                                OrchIconButton(
-                                    glyph = Symbols.ArrowUpward,
-                                    contentDescription = if (streaming) "Steer" else "Send",
-                                    onClick = submit,
-                                    enabled = sendEnabled,
-                                    size = 40.dp,
-                                    iconSize = 22.dp,
-                                    containerColor = if (sendEnabled) scheme.primary else scheme.surfaceContainerHigh,
-                                    contentColor = if (sendEnabled) scheme.onPrimary else colors.textTertiary
-                                )
-                            }
-                            if (streaming) {
-                                StopRunButton(onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    actions.onStop()
-                                })
+                                if (!hasContent && !sending) {
+                                    micButton()
+                                } else {
+                                    OrchIconButton(
+                                        glyph = Symbols.ArrowUpward,
+                                        contentDescription = when {
+                                            sending -> stringResource(R.string.sending)
+                                            streaming -> stringResource(R.string.steer)
+                                            else -> stringResource(R.string.send)
+                                        },
+                                        loading = sending,
+                                        onClick = submit,
+                                        enabled = sendEnabled,
+                                        tone = IconTone.Primary,
+                                    )
+                                }
+                                stopButton()
                             }
                         }
                     }
@@ -583,21 +575,6 @@ fun Composer(
             }
         }
     }
-}
-
-@Composable
-private fun StopRunButton(onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    OrchIconButton(
-        glyph = Symbols.Stop,
-        contentDescription = "Stop",
-        onClick = onClick,
-        size = 40.dp,
-        iconSize = 20.dp,
-        containerColor = scheme.inverseSurface,
-        contentColor = scheme.inverseOnSurface,
-        filled = true
-    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -611,33 +588,19 @@ private fun ModelGroup(
     onSelectEffort: (ThinkingLevel) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
     val showEffort = effort != null && effortOptions.size > 1
-    val buttonColors = ButtonDefaults.filledTonalButtonColors(
-        containerColor = scheme.surfaceContainerHigh,
-        contentColor = scheme.onSurface,
-        disabledContainerColor = scheme.surfaceContainerHigh,
-        disabledContentColor = colors.textTertiary
-    )
     Row(
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         modifier = modifier
     ) {
-        Button(
+        FilledTonalButton(
             onClick = onPickModel,
             enabled = enabled,
-            shapes = ButtonShapes(
-                shape = segmentShape(if (showEffort) SegmentPosition.Leading else SegmentPosition.Single, 18.dp, 6.dp),
-                pressedShape = MaterialTheme.shapes.medium
-            ),
-            colors = buttonColors,
-            elevation = null,
+            shapes = if (showEffort) ButtonGroupDefaults.connectedLeadingButtonShapes().asButtonShapes() else ButtonDefaults.shapes(),
             contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier
-                .heightIn(min = 36.dp)
-                .weight(1f, fill = false)
+            modifier = Modifier.weight(1f, fill = false)
         ) {
             Text(
                 text = modelLabel,
@@ -648,42 +611,28 @@ private fun ModelGroup(
         }
         if (showEffort) {
             Box {
-                Button(
+                FilledTonalButton(
                     onClick = { menuOpen = true },
                     enabled = enabled,
-                    shapes = ButtonShapes(
-                        shape = segmentShape(SegmentPosition.Trailing, 18.dp, 6.dp),
-                        pressedShape = MaterialTheme.shapes.medium
-                    ),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurfaceVariant,
-                        disabledContainerColor = scheme.surfaceContainerHigh,
-                        disabledContentColor = colors.textTertiary
-                    ),
-                    elevation = null,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes().asButtonShapes(),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
                     Text(text = effort.label(), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
                 DropdownMenu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
-                    shape = OrchShapes.Menu,
-                    containerColor = colors.menu,
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp
                 ) {
                     effortOptions.forEach { option ->
                         DropdownMenuItem(
+                            modifier = Modifier.semantics { selected = option == effort },
                             text = { Text(text = option.label(), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface) },
                             onClick = {
                                 menuOpen = false
                                 onSelectEffort(option)
                             },
                             trailingIcon = if (option == effort) {
-                                { Symbol(Symbols.Check, contentDescription = "Selected", size = 18.dp, tint = scheme.primary) }
+                                { Symbol(Symbols.Check, contentDescription = stringResource(R.string.selected), size = 18.dp, tint = scheme.primary) }
                             } else {
                                 null
                             }
@@ -694,6 +643,9 @@ private fun ModelGroup(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun ToggleButtonShapes.asButtonShapes() = ButtonShapes(shape = shape, pressedShape = pressedShape)
 
 @Composable
 private fun MentionSegment(
@@ -775,48 +727,27 @@ private fun AttachmentStrip(
                             contentDescription = "Remove ${attachment.name}",
                             onClick = { onRemove(attachment.uri) },
                             enabled = enabled,
-                            size = 24.dp,
-                            iconSize = 14.dp,
-                            containerColor = scheme.inverseSurface,
-                            contentColor = scheme.inverseOnSurface,
-                            enforceMinTouchTarget = false,
+                            tone = IconTone.Inverse,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(x = (-4).dp, y = 4.dp)
                         )
                     }
                 } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurface
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(start = 10.dp, end = 4.dp)
-                        ) {
-                            FileIcon(name = attachment.name, size = 16.dp)
+                    InputChip(
+                        selected = true,
+                        enabled = enabled,
+                        onClick = { onRemove(attachment.uri) },
+                        leadingIcon = { FileIcon(name = attachment.name, size = 16.dp) },
+                        trailingIcon = { Symbol(Symbols.Close, contentDescription = "Remove", size = 18.dp) },
+                        label = {
                             Text(
                                 text = attachment.name,
-                                style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.widthIn(max = 160.dp)
                             )
-                            OrchIconButton(
-                                glyph = Symbols.Close,
-                                contentDescription = "Remove ${attachment.name}",
-                                onClick = { onRemove(attachment.uri) },
-                                enabled = enabled,
-                                size = 32.dp,
-                                iconSize = 16.dp,
-                                containerColor = Color.Transparent,
-                                contentColor = scheme.onSurfaceVariant,
-                                enforceMinTouchTarget = false
-                            )
                         }
-                    }
+                    )
                 }
             }
         }

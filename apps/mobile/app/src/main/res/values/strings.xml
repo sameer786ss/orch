@@ -1,3 +1,33 @@
 <resources>
     <string name="app_name">Orch</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry">Retry</string>
+    <string name="try_again">Try again</string>
+    <string name="back">Back</string>
+    <string name="close">Close</string>
+    <string name="download">Download</string>
+    <string name="search">Search</string>
+    <string name="add_to_run">Add to run</string>
+    <string name="new_workspace">New workspace</string>
+    <string name="connected">Connected</string>
+    <string name="waiting_for_you">Waiting for you</string>
+    <string name="working">Working</string>
+    <string name="clear_search">Clear search</string>
+    <string name="sign_out">Sign out</string>
+    <string name="dictate">Dictate</string>
+    <string name="stop">Stop</string>
+    <string name="send">Send</string>
+    <string name="steer">Steer</string>
+    <string name="sending">Sending</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="install">Install</string>
+    <string name="copied">Copied</string>
+    <string name="selected">Selected</string>
+    <string name="files">Files</string>
+    <string name="terminal">Terminal</string>
+    <string name="search_runs">Search runs</string>
+    <string name="new_run">New run</string>
+    <string name="connectors">Connectors</string>
 </resources>

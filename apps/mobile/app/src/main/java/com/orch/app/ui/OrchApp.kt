@@ -7,64 +7,71 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchSentry
+import com.orch.app.ui.chat.ComposerLaunch
 import com.orch.app.ui.chat.ComposerRequest
+import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.home.HomeTab
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.OrchTabBar
 import com.orch.app.ui.home.UserIdentity
 import com.orch.app.ui.icons.preloadSymbolIcons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private sealed interface Route {
     val key: String
@@ -91,8 +98,25 @@ private sealed interface Route {
     }
 }
 
+internal val LocalDestinationActive = staticCompositionLocalOf { true }
+
+private val RouteSaver = listSaver<List<Route>, String>(
+    save = { routes -> routes.map { it.key } },
+    restore = { keys ->
+        keys.map { key ->
+            when (key) {
+                Route.Tabs.key -> Route.Tabs
+                Route.Search.key -> Route.Search
+                Route.Chat.key -> Route.Chat
+                else -> Route.Workspace(key.removePrefix("workspace:"))
+            }
+        }
+    }
+)
+
 @Composable
 fun OrchApp(
+    updateVisible: Boolean,
     authManager: AuthManager,
     viewModelStoreOwner: ViewModelStoreOwner,
     userId: String,
@@ -113,30 +137,32 @@ fun OrchApp(
         factory = remember(application, authManager) { OrchViewModel.factory(application, authManager) }
     )
     val isExpanded = LocalOrchAdaptiveInfo.current.isExpandedLayout
-    val focusManager = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
     val routeStates = rememberSaveableStateHolder()
     val user = remember(userName, userEmail, userPhotoUrl) { UserIdentity(userName, userEmail, userPhotoUrl) }
-    val composerChannel = remember { Channel<ComposerRequest>(Channel.BUFFERED) }
-    val composerRequests = remember(composerChannel) { composerChannel.receiveAsFlow() }
-
     var tab by rememberSaveable { mutableStateOf(HomeTab.Runs) }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var workspaceRoute by rememberSaveable { mutableStateOf<String?>(null) }
-    var chatOpen by rememberSaveable { mutableStateOf(false) }
+    var history by rememberSaveable(stateSaver = RouteSaver) { mutableStateOf(listOf<Route>(Route.Tabs)) }
+    val route = history.last()
+    val chatOpen = route == Route.Chat
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
+    var tool by rememberSaveable { mutableStateOf<Tool?>(null) }
     var selectedWorkKey by rememberSaveable { mutableStateOf<String?>(null) }
     var toolsWorkspaceUri by rememberSaveable { mutableStateOf<String?>(null) }
     var newWorkspaceUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
-
-    val route: Route = when {
-        chatOpen -> Route.Chat
-        workspaceRoute != null -> Route.Workspace(workspaceRoute.orEmpty())
-        searchOpen -> Route.Search
-        else -> Route.Tabs
-    }
-    val chatToolsDocked = isExpanded && chatOpen && toolsWorkspaceUri == null
+    var pending by remember { mutableStateOf<ComposerLaunch?>(null) }
+    var pickerOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedThread by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedWorkspace by rememberSaveable { mutableStateOf<String?>(null) }
+    var restored by remember(vm) { mutableStateOf(!chatOpen) }
+    val artifactVisible by remember(vm) {
+        vm.artifactUi.map { it.state !is ArtifactState.Hidden }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.artifactUi.value.state !is ArtifactState.Hidden)
+    val docked = chatOpen && isExpanded
+    val modalTool = !docked && (tool != null || artifactVisible)
+    val modal = updateVisible || sheet != Sheet.None || modalTool
+    val navigation = remember { SeekableTransitionState(route) }
+    val transition = rememberTransition(navigation, label = "route")
+    val scope = rememberCoroutineScope()
 
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
         { url ->
@@ -147,73 +173,68 @@ fun OrchApp(
         }
     }
 
-    fun closeChatTools() {
+    fun closeTool() {
         selectedWorkKey = null
         toolsWorkspaceUri = null
-        if (sheet == Sheet.Work || sheet == Sheet.Files || sheet == Sheet.Terminal || sheet == Sheet.WorkspacePicker) {
-            sheet = Sheet.None
-        }
+        tool = null
     }
 
-    fun closeChat() {
-        closeChatTools()
+    fun clearPresentation() {
+        closeTool()
+        sheet = Sheet.None
+        pending = null
+        pickerOwner = null
         if (vm.artifactUi.value.state !is ArtifactState.Hidden) vm.workspaceController.closeArtifact()
-        routeStates.removeState(Route.Chat.key)
-        chatOpen = false
-    }
-
-    fun closeWorkspace() {
-        workspaceRoute?.let { routeStates.removeState(Route.Workspace(it).key) }
-        workspaceRoute = null
-    }
-
-    fun closeSearch() {
-        routeStates.removeState(Route.Search.key)
-        searchOpen = false
     }
 
     fun goBack() {
-        when {
-            chatOpen -> closeChat()
-            workspaceRoute != null -> closeWorkspace()
-            searchOpen -> closeSearch()
+        if (history.size == 1) {
+            tab = HomeTab.Runs
+            return
         }
+        clearPresentation()
+        routeStates.removeState(history.last().key)
+        history = history.dropLast(1)
     }
 
     fun showTab(target: HomeTab) {
-        if (chatOpen) closeChat()
-        closeWorkspace()
-        if (searchOpen) closeSearch()
-        sheet = Sheet.None
+        clearPresentation()
+        history.drop(1).forEach { routeStates.removeState(it.key) }
+        history = listOf(Route.Tabs)
         tab = target
     }
 
-    fun openRun(threadId: String) {
-        closeChatTools()
-        sheet = Sheet.None
+    fun showChat() {
+        clearPresentation()
         routeStates.removeState(Route.Chat.key)
+        savedThread = vm.chat.value.threadId
+        savedWorkspace = vm.chat.value.workspaceUri
+        restored = true
+        if (history.last() != Route.Chat) history = history + Route.Chat
+    }
+
+    fun openRun(threadId: String) {
         vm.chatController.openThread(threadId)
-        chatOpen = true
+        showChat()
+    }
+
+    fun requestInput(request: ComposerRequest) {
+        pending = ComposerLaunch(vm.chat.value.conversationKey, request)
     }
 
     fun launch(workspaceUri: String?, action: LaunchAction) {
-        closeChatTools()
-        sheet = Sheet.None
-        routeStates.removeState(Route.Chat.key)
-        vm.workspaceController.openNewChatInWorkspace(workspaceUri)
-        chatOpen = true
+        if (!vm.workspaceController.openNewChatInWorkspace(workspaceUri)) return
+        showChat()
         when (action) {
-            LaunchAction.Type -> composerChannel.trySend(ComposerRequest.Focus)
-            LaunchAction.Dictate -> composerChannel.trySend(ComposerRequest.Dictate)
+            LaunchAction.Type -> requestInput(ComposerRequest.Focus)
+            LaunchAction.Dictate -> requestInput(ComposerRequest.Dictate)
             LaunchAction.Attach -> sheet = Sheet.Attach
         }
     }
 
     fun openWorkspace(uri: String) {
-        workspaceRoute?.let { prev ->
-            if (prev != uri) routeStates.removeState(Route.Workspace(prev).key)
-        }
-        workspaceRoute = uri
+        if (history.last() is Route.Workspace) goBack()
+        history = history + Route.Workspace(uri)
     }
 
     fun openNewWorkspace(repoUrl: String?) {
@@ -222,20 +243,52 @@ fun OrchApp(
         sheet = Sheet.NewWorkspace
     }
 
-    fun openWorkspaceTool(entryUri: String, tool: Sheet) {
-        toolsWorkspaceUri = entryUri
-        sheet = tool
+    fun openTool(target: Tool, workspace: String? = null, workKey: String? = null) {
+        val close = docked && !artifactVisible && tool == target && selectedWorkKey == workKey
+        if (artifactVisible) vm.workspaceController.closeArtifact()
+        if (close) {
+            closeTool()
+        } else {
+            toolsWorkspaceUri = workspace
+            selectedWorkKey = workKey
+            tool = target
+        }
     }
 
-    fun openChatTool(tool: Sheet) {
-        toolsWorkspaceUri = null
-        selectedWorkKey = null
-        if (isExpanded) {
-            val showingSame = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == tool
-            vm.workspaceController.closeArtifact()
-            sheet = if (showingSame) Sheet.None else tool
-        } else {
-            sheet = tool
+    val onInsertMention: (String) -> Unit = { path ->
+        vm.workspaceController.closeArtifact()
+        requestInput(ComposerRequest.Insert("@$path "))
+    }
+
+    LaunchedEffect(route) { navigation.animateTo(route) }
+    LaunchedEffect(vm, chatOpen, restored) {
+        if (!chatOpen || !restored) return@LaunchedEffect
+        vm.chat.map { it.threadId to it.workspaceUri }.distinctUntilChanged().collect { (id, uri) ->
+            savedThread = id
+            savedWorkspace = uri
+        }
+    }
+    if (chatOpen && !restored) {
+        val workspace by vm.workspace.collectAsStateWithLifecycle()
+        LaunchedEffect(vm, workspace.workspaceSync) {
+            val id = savedThread
+            when {
+                id != null -> {
+                    if (vm.chat.value.threadId != id) vm.chatController.openThread(id)
+                }
+                workspace.workspaceSync == SyncState.Loading -> return@LaunchedEffect
+                workspace.workspaceSync == SyncState.Failed -> {
+                    vm.emitNotice("Couldn't restore workspace.")
+                    goBack()
+                    return@LaunchedEffect
+                }
+                savedWorkspace != vm.chat.value.workspaceUri &&
+                    !vm.workspaceController.openNewChatInWorkspace(savedWorkspace) -> {
+                    goBack()
+                    return@LaunchedEffect
+                }
+            }
+            restored = true
         }
     }
 
@@ -244,8 +297,6 @@ fun OrchApp(
     }
 
     LaunchedEffect(route.key, tab, sheet) {
-        predictiveBackProgress = 0f
-        if (route != Route.Chat && route != Route.Search) focusManager.clearFocus()
         OrchSentry.addBreadcrumb(
             category = "navigation",
             message = "View changed",
@@ -260,166 +311,129 @@ fun OrchApp(
     }
     LaunchedEffect(openThreadRequests, vm) {
         openThreadRequests.collect { threadId ->
-            closeChatTools()
-            sheet = Sheet.None
-            vm.workspaceController.closeArtifact()
-            routeStates.removeState(Route.Chat.key)
             vm.chatController.openThread(threadId, force = true)
-            chatOpen = true
+            showChat()
         }
     }
 
-    PredictiveBackHandler(enabled = route == Route.Tabs && tab != HomeTab.Runs) { progress ->
-        try {
-            progress.collect { }
-            tab = HomeTab.Runs
-        } catch (_: CancellationException) {
-        }
-    }
-    PredictiveBackHandler(enabled = route != Route.Tabs) { progress ->
+    PredictiveBackHandler(enabled = !modal && (history.size > 1 || tab != HomeTab.Runs || tool != null || artifactVisible)) { progress ->
+        val previous = history.dropLast(1).lastOrNull()
+        val preview = previous != null && tool == null && !artifactVisible
         try {
             progress.collect { event ->
-                predictiveBackProgress = event.progress.coerceIn(0f, 1f)
+                if (preview && previous != null) navigation.seekTo(event.progress.coerceIn(0f, 1f), previous)
             }
-            predictiveBackProgress = 0f
-            goBack()
-        } catch (ce: CancellationException) {
-            predictiveBackProgress = 0f
-            throw ce
+            when {
+                artifactVisible -> vm.workspaceController.closeArtifact()
+                tool != null -> closeTool()
+                history.last() == route -> goBack()
+            }
+        } catch (cancelled: CancellationException) {
+            if (preview && history.last() == route) scope.launch { navigation.animateTo(route) }
+            throw cancelled
         }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
-        vm.chatController.addAttachments(it)
+    fun acceptAttachments(uris: List<Uri>) {
+        val owner = pickerOwner
+        pickerOwner = null
+        if (history.last() == Route.Chat) vm.chatController.addAttachments(uris, owner)
     }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        vm.chatController.addAttachments(it)
-    }
-
-    val onInsertMention: (String) -> Unit = remember(vm, composerChannel) {
-        { path ->
-            vm.workspaceController.closeArtifact()
-            composerChannel.trySend(ComposerRequest.Insert("@$path "))
-        }
-    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), ::acceptAttachments)
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::acceptAttachments)
 
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(scheme.background)
+            .background(scheme.surface)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
-        AnimatedContent(
-            targetState = route,
+        transition.AnimatedContent(
             contentKey = { it.key },
             transitionSpec = {
                 val forward = targetState.depth >= initialState.depth
                 val enter = fadeIn(motion.defaultEffectsSpec()) +
-                    slideInHorizontally(tween(220)) { width -> if (forward) width / 6 else -width / 6 }
+                    slideInHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) width / 6 else -width / 6 }
                 val exit = fadeOut(motion.fastEffectsSpec()) +
-                    slideOutHorizontally(tween(180)) { width -> if (forward) -width / 8 else width / 8 }
+                    slideOutHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) -width / 8 else width / 8 }
                 (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
             },
-            label = "route",
             modifier = Modifier.fillMaxSize()
         ) { current ->
-            val hostSnackbar = snackbar.takeIf { current == route }
-            val backPreviewModifier = if (current == route && current != Route.Tabs) {
-                Modifier.graphicsLayer {
-                    val p = predictiveBackProgress
-                    if (p > 0f) {
-                        val scale = 1f - 0.05f * p
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = p * 36.dp.toPx()
-                    }
-                }
-            } else {
-                Modifier
-            }
+            val active = current == route && !modal
+            val hostSnackbar = snackbar.takeIf { active }
             routeStates.SaveableStateProvider(current.key) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(backPreviewModifier)
-                        .background(scheme.background)
-                ) {
-                    when (current) {
-                        Route.Tabs -> HomeTabs(
-                            vm = vm,
-                            tab = tab,
-                            user = user,
-                            snackbarHostState = hostSnackbar,
-                            launchOAuth = launchOAuth,
-                            onTabChange = { tab = it },
-                            onOpenRun = ::openRun,
-                            onOpenWorkspace = ::openWorkspace,
-                            onNewWorkspace = ::openNewWorkspace,
-                            onSearch = { searchOpen = true },
-                            onAccount = { sheet = Sheet.Account },
-                            onLaunch = { action -> launch(vm.workspace.value.activeWorkspaceUri, action) }
-                        )
-                        Route.Search -> SearchHost(
-                            vm = vm,
-                            onBack = ::closeSearch,
-                            onOpenRun = ::openRun,
-                            onOpenWorkspace = ::openWorkspace
-                        )
-                        is Route.Workspace -> WorkspaceRouteHost(
-                            vm = vm,
-                            uri = current.uri,
-                            snackbarHostState = hostSnackbar,
-                            onBack = ::closeWorkspace,
-                            onOpenRun = ::openRun,
-                            onOpenFiles = { entry -> openWorkspaceTool(entry.uri, Sheet.Files) },
-                            onOpenTerminal = { entry -> openWorkspaceTool(entry.uri, Sheet.Terminal) },
-                            onLaunch = ::launch
-                        )
-                        Route.Chat -> Row(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            ) {
-                                ChatPaneHost(
-                                    vm = vm,
-                                    user = user,
-                                    composerRequests = composerRequests,
-                                    snackbarHostState = hostSnackbar,
-                                    onBack = ::closeChat,
-                                    onAttach = { sheet = Sheet.Attach },
-                                    onPickModel = { sheet = Sheet.Models },
-                                    onPickWorkspace = { sheet = Sheet.WorkspacePicker },
-                                    onOpenFiles = { openChatTool(Sheet.Files) },
-                                    onOpenTerminal = { openChatTool(Sheet.Terminal) },
-                                    onOpenWork = { row ->
-                                        toolsWorkspaceUri = null
-                                        if (isExpanded) {
-                                            val showingSame = vm.artifactUi.value.state is ArtifactState.Hidden &&
-                                                sheet == Sheet.Work && selectedWorkKey == row.key
-                                            vm.workspaceController.closeArtifact()
-                                            selectedWorkKey = if (showingSame) null else row.key
-                                            sheet = if (showingSame) Sheet.None else Sheet.Work
-                                        } else {
-                                            selectedWorkKey = row.key
-                                            sheet = Sheet.Work
-                                        }
+                CompositionLocalProvider(LocalDestinationActive provides active) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(scheme.surface)
+                    ) {
+                        when (current) {
+                            Route.Tabs -> HomeTabs(
+                                vm = vm,
+                                tab = tab,
+                                user = user,
+                                snackbarHostState = hostSnackbar,
+                                launchOAuth = launchOAuth,
+                                onTabChange = { tab = it },
+                                onOpenRun = ::openRun,
+                                onOpenWorkspace = ::openWorkspace,
+                                onNewWorkspace = ::openNewWorkspace,
+                                onSearch = { history = history + Route.Search },
+                                onAccount = { sheet = Sheet.Account },
+                                onLaunch = { action -> launch(vm.workspace.value.activeWorkspaceUri, action) }
+                            )
+                            Route.Search -> SearchHost(
+                                vm = vm,
+                                snackbarHostState = hostSnackbar,
+                                onBack = ::goBack,
+                                onOpenRun = ::openRun,
+                                onOpenWorkspace = ::openWorkspace
+                            )
+                            is Route.Workspace -> WorkspaceRouteHost(
+                                vm = vm,
+                                uri = current.uri,
+                                snackbarHostState = hostSnackbar,
+                                onBack = ::goBack,
+                                onOpenRun = ::openRun,
+                                onOpenFiles = { entry -> openTool(Tool.Files, entry.uri) },
+                                onOpenTerminal = { entry -> openTool(Tool.Terminal, entry.uri) },
+                                onLaunch = ::launch
+                            )
+                            Route.Chat -> if (!restored) OrchCenteredLoader() else BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val paneWidth = (maxWidth * 0.42f).coerceAtMost(OrchDimens.SupportingPaneWidth)
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    ) {
+                                        ChatPaneHost(
+                                            vm = vm,
+                                            user = user,
+                                            launch = pending.takeIf { active && !artifactVisible },
+                                            onConsumed = { if (pending === it) pending = null },
+                                            snackbarHostState = hostSnackbar,
+                                            onBack = ::goBack,
+                                            onAttach = { sheet = Sheet.Attach },
+                                            onPickModel = { sheet = Sheet.Models },
+                                            onPickWorkspace = { sheet = Sheet.WorkspacePicker },
+                                            onOpenFiles = { openTool(Tool.Files) },
+                                            onOpenTerminal = { openTool(Tool.Terminal) },
+                                            onOpenWork = { row -> openTool(Tool.Work, workKey = row.key) }
+                                        )
                                     }
-                                )
-                            }
-                            if (isExpanded) {
-                                DockedInspectorHost(
-                                    vm = vm,
-                                    sheet = sheet,
-                                    selectedWorkKey = selectedWorkKey,
-                                    onInsertMention = onInsertMention,
-                                    onDismissSheet = {
-                                        sheet = Sheet.None
-                                        selectedWorkKey = null
+                                    if (docked) {
+                                        InspectorHost(
+                                            vm, tool, selectedWorkKey, toolsWorkspaceUri, artifactVisible,
+                                            paneWidth, onInsertMention, ::closeTool
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -428,31 +442,35 @@ fun OrchApp(
         }
     }
 
+    if (updateVisible || (chatOpen && !restored)) return
+    if (modalTool && sheet == Sheet.None) {
+        InspectorHost(
+            vm, tool, selectedWorkKey, toolsWorkspaceUri, artifactVisible,
+            null, onInsertMention.takeIf { chatOpen }, ::closeTool
+        )
+        return
+    }
     SheetsHost(
         vm = vm,
         sheet = sheet,
-        docked = chatToolsDocked,
-        selectedWorkKey = selectedWorkKey,
-        toolsWorkspaceUri = toolsWorkspaceUri,
         newWorkspaceUrl = newWorkspaceUrl,
         user = user,
         themeMode = themeMode,
         onThemeModeChange = onThemeModeChange,
-        onSheetChange = { next ->
-            sheet = next
-            if (next != Sheet.Work) selectedWorkKey = null
-        },
+        onSheetChange = { sheet = it },
         onPickImages = {
             sheet = Sheet.None
+            pickerOwner = vm.chat.value.conversationKey
             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onPickFiles = {
             sheet = Sheet.None
+            pickerOwner = vm.chat.value.conversationKey
             filePicker.launch(arrayOf("*/*"))
         },
         onMentionFile = {
             sheet = Sheet.None
-            composerChannel.trySend(ComposerRequest.Insert("@"))
+            requestInput(ComposerRequest.Insert("@"))
         },
         onOpenConnectors = {
             sheet = Sheet.None
@@ -467,13 +485,6 @@ fun OrchApp(
         }
     )
 
-    if (!(isExpanded && chatOpen)) {
-        ArtifactHost(
-            vm = vm,
-            chatOpen = chatOpen,
-            onInsertMention = onInsertMention
-        )
-    }
 }
 
 @Composable
@@ -494,8 +505,8 @@ private fun HomeTabs(
     val tabStates: SaveableStateHolder = rememberSaveableStateHolder()
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
-    val imeVisible by remember(density, imeInsets, tab) {
-        derivedStateOf { tab == HomeTab.Connectors && imeInsets.getBottom(density) > 0 }
+    val imeVisible by remember(density, imeInsets) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
     }
     val motion = MaterialTheme.motionScheme
     Column(modifier = Modifier.fillMaxSize()) {
@@ -537,11 +548,7 @@ private fun HomeTabs(
                 }
             }
         }
-        AnimatedVisibility(
-            visible = !imeVisible,
-            enter = fadeIn(motion.fastEffectsSpec()) + expandVertically(tween(180)),
-            exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(tween(140))
-        ) {
+        if (!imeVisible) {
             OrchTabBar(selected = tab, onSelect = onTabChange)
         }
     }

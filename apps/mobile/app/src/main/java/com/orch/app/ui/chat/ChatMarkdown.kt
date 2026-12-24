@@ -42,6 +42,7 @@ import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.SyntaxPalette
@@ -72,10 +73,10 @@ fun ChatMarkdown(
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val linkStyles = remember(colors.accentInk) {
-        TextLinkStyles(style = SpanStyle(color = colors.accentInk, textDecoration = TextDecoration.Underline))
+    val linkStyles = remember(scheme.onPrimaryContainer) {
+        TextLinkStyles(style = SpanStyle(color = scheme.onPrimaryContainer, textDecoration = TextDecoration.Underline))
     }
-    val styles = remember(color, compact, colors.inlineCode, typography) {
+    val styles = remember(color, compact, colors.inlineCode, typography, scheme.onSurfaceVariant) {
         val body = if (compact) {
             typography.bodyMedium.copy(color = color, fontSize = 14.sp, lineHeight = 20.sp)
         } else {
@@ -94,7 +95,7 @@ fun ChatMarkdown(
             body = body,
             code = CodeTextStyle.copy(color = color),
             inlineCode = CodeTextStyle.copy(color = colors.inlineCode, fontSize = if (compact) 13.sp else 13.5.sp),
-            quote = body.copy(color = color.copy(alpha = 0.72f)),
+            quote = body.copy(color = scheme.onSurfaceVariant),
             table = typography.bodyMedium.copy(color = color)
         )
     }
@@ -191,10 +192,10 @@ private fun CodeBlock(
     style: TextStyle,
     palette: SyntaxPalette
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val trimmed = remember(code) { code.trimEnd('\n', '\r') }
     val highlighted by produceState(initialValue = AnnotatedString(trimmed), trimmed, language, palette) {
+        value = AnnotatedString(trimmed)
         value = withContext(Dispatchers.Default) { highlightCodeBlock(trimmed, language, palette) }
     }
     val label = remember(language) {
@@ -217,7 +218,7 @@ private fun CodeBlock(
                 Text(
                     text = label,
                     style = OrchTextStyles.CodeSmall,
-                    color = colors.textTertiary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -226,8 +227,6 @@ private fun CodeBlock(
                     text = trimmed,
                     clipLabel = "code",
                     contentDescription = "Copy code",
-                    iconSize = 16.dp,
-                    size = 36.dp
                 )
             }
             Text(
@@ -237,7 +236,7 @@ private fun CodeBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)
+                    .padding(start = OrchDimens.GroupGutter, end = OrchDimens.GroupGutter, top = 2.dp, bottom = 14.dp)
             )
         }
     }

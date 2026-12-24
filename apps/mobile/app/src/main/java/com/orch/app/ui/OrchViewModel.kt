@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -162,6 +163,7 @@ class OrchViewModel(
         if (bootstrapJob?.isActive == true) return
         connectorsController.loadConnectors()
         refreshBudget()
+        workspaceState.update { it.copy(workspaceSync = it.workspaceSync.pending(), sessionSync = it.sessionSync.pending()) }
         sessionsController.beginBootstrapSync()
         bootstrapJob = viewModelScope.launch {
             val uid = authManager.user.value?.id.orEmpty()
@@ -176,8 +178,8 @@ class OrchViewModel(
                     }
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
                     workspaceState.value = workspaceState.value.copy(
-                        workspacesFailed = workspaceState.value.workspaces.isEmpty(),
-                        sessionsFailed = workspaceState.value.sessions.isEmpty(),
+                        workspaceSync = SyncState.Failed,
+                        sessionSync = SyncState.Failed,
                     )
                 }
                 .getOrNull() ?: return@launch

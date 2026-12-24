@@ -1,9 +1,12 @@
 package com.orch.app.ui.workspaces
 
+import androidx.compose.ui.res.stringResource
+import com.orch.app.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -34,14 +36,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.ui.SyncState
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchIconButton
-import com.orch.app.ui.components.OrchListScaffold
 import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchNotice
+import com.orch.app.ui.components.OrchScaffold
 import com.orch.app.ui.components.OrchTile
 import com.orch.app.ui.components.OrchTopBar
-import com.orch.app.ui.components.SegmentPosition
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.LauncherPill
@@ -52,14 +55,14 @@ import com.orch.app.ui.runs.DeleteRunConfirmSheet
 import com.orch.app.ui.runs.groupRuns
 import com.orch.app.ui.runs.runSections
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchShapes
-import com.orch.app.ui.theme.OrchTheme
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WorkspaceScreen(
     entry: WorkspaceEntry,
     sessions: List<ThreadSummary>,
+    sessionSync: SyncState,
+    onRetry: () -> Unit,
     deleting: Boolean,
     snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
@@ -70,7 +73,6 @@ fun WorkspaceScreen(
     onLaunch: (LaunchAction) -> Unit,
     onDelete: () -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
     val nowMillis = rememberNowMillis()
@@ -83,12 +85,12 @@ fun WorkspaceScreen(
     }
     val hasMenu = openRepo != null || !entry.isDefault
 
-    OrchListScaffold(
+    OrchScaffold(
         snackbarHostState = snackbarHostState,
         topBar = {
             OrchTopBar(
                 leading = {
-                    OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
+                    OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = stringResource(R.string.back), onClick = onBack, autoMirror = true)
                 },
                 actions = {
                     if (deleting) {
@@ -99,10 +101,6 @@ fun WorkspaceScreen(
                             DropdownMenu(
                                 expanded = menuOpen,
                                 onDismissRequest = { menuOpen = false },
-                                shape = OrchShapes.Menu,
-                                containerColor = colors.menu,
-                                shadowElevation = 0.dp,
-                                tonalElevation = 0.dp
                             ) {
                                 if (openRepo != null) {
                                     DropdownMenuItem(
@@ -134,12 +132,11 @@ fun WorkspaceScreen(
             LauncherPill(
                 placeholder = "Start a run in ${entry.label}",
                 onLaunch = onLaunch,
-                modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)
             )
         }
-    ) { topBarInset ->
+    ) {
         LazyColumn(
-            contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
+            contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
             modifier = Modifier
                 .widthIn(max = OrchDimens.ContentMaxWidth)
                 .fillMaxSize()
@@ -151,46 +148,46 @@ fun WorkspaceScreen(
                 )
             }
             item(key = "actions") {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = OrchDimens.PageGutter)
                 ) {
                     OrchButton(
-                        text = "Files",
+                        text = stringResource(R.string.files),
                         onClick = onOpenFiles,
                         style = OrchButtonStyle.Tonal,
                         glyph = Symbols.FolderOpen,
-                        position = SegmentPosition.Leading,
-                        tonalColor = scheme.surfaceContainer,
-                        modifier = Modifier.weight(1f)
                     )
                     OrchButton(
-                        text = "Terminal",
+                        text = stringResource(R.string.terminal),
                         onClick = onOpenTerminal,
                         style = OrchButtonStyle.Tonal,
                         glyph = Symbols.Terminal,
-                        position = SegmentPosition.Middle,
-                        tonalColor = scheme.surfaceContainer,
-                        modifier = Modifier.weight(1f)
                     )
                     OrchButton(
-                        text = "New run",
+                        text = stringResource(R.string.new_run),
                         onClick = { onLaunch(LaunchAction.Type) },
                         glyph = Symbols.Add,
-                        position = SegmentPosition.Trailing,
-                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-            if (sessions.isEmpty()) {
+            if (sessionSync == SyncState.Failed) {
+                item(key = "load-error") {
+                    OrchNotice("Couldn't load runs", actionLabel = stringResource(R.string.retry), onAction = onRetry)
+                }
+            }
+            if (sessions.isEmpty() && sessionSync == SyncState.Loading) {
+                item(key = "loading") { OrchLoader() }
+            } else if (sessions.isEmpty() && sessionSync == SyncState.Ready) {
                 item(key = "empty") {
                     Text(
                         text = "No runs here yet. Start one below and it shows up here.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textTertiary,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 24.dp)
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = OrchDimens.RowGutter, vertical = 24.dp)
                     )
                 }
             } else {
@@ -234,7 +231,7 @@ private fun WorkspaceHeader(entry: WorkspaceEntry, onOpenRepo: (() -> Unit)?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, top = 2.dp, bottom = 18.dp)
+            .padding(start = OrchDimens.RowGutter, end = OrchDimens.RowGutter, top = 2.dp, bottom = 18.dp)
     ) {
         OrchTile(size = 56.dp, shape = MaterialTheme.shapes.large) {
             WorkspaceGlyph(entry = entry, size = 26.dp)

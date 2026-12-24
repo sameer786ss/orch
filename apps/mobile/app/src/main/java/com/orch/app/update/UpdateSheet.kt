@@ -1,5 +1,8 @@
 package com.orch.app.update
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +25,6 @@ import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchWavyProgress
-import com.orch.app.ui.theme.OrchTheme
 
 @Composable
 fun UpdateSheet(
@@ -41,7 +43,6 @@ fun UpdateSheet(
         is UpdateState.Failed -> state.info
     }
     val context = LocalContext.current
-    val colors = OrchTheme.colors
     val totalLabel = info.sizeBytes.takeIf { it > 0L }?.let { Formatter.formatFileSize(context, it) }
     val status = when (state) {
         is UpdateState.Available -> listOfNotNull("Ready to download", totalLabel).joinToString(" · ")
@@ -69,7 +70,7 @@ fun UpdateSheet(
         else -> "Orch closes while Android installs the update. Open it again from your home screen when it's done."
     }
 
-    OrchSheet(onDismiss = onLater, dismissible = state !is UpdateState.Installing) {
+    OrchSheet(onDismiss = onLater, dismissible = state !is UpdateState.Installing) { actions ->
         OrchSheetHeader(
             title = "Orch ${info.tag}",
             subtitle = status,
@@ -87,6 +88,8 @@ fun UpdateSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, top = 6.dp)
         ) {
             if (state is UpdateState.Downloading) {
@@ -95,7 +98,7 @@ fun UpdateSheet(
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (state is UpdateState.Failed) colors.error else colors.textSecondary
+                color = if (state is UpdateState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Row(
@@ -115,19 +118,18 @@ fun UpdateSheet(
                     OrchButton(
                         text = when (state) {
                             is UpdateState.Downloading -> "Hide"
-                            is UpdateState.Failed -> "Close"
+                            is UpdateState.Failed -> stringResource(R.string.close)
                             else -> "Later"
                         },
-                        onClick = onLater,
+                        onClick = actions.close,
                         style = OrchButtonStyle.Tonal,
-                        tonalColor = colors.sheetContainer,
                         modifier = Modifier.weight(1f)
                     )
                     OrchButton(
                         text = when (state) {
-                            is UpdateState.Available -> "Download"
-                            is UpdateState.Failed -> "Try again"
-                            else -> "Install"
+                            is UpdateState.Available -> stringResource(R.string.download)
+                            is UpdateState.Failed -> stringResource(R.string.try_again)
+                            else -> stringResource(R.string.install)
                         },
                         onClick = when (state) {
                             is UpdateState.Available -> onDownload

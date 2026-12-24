@@ -21,8 +21,8 @@ import java.util.Locale
 import java.util.UUID
 
 sealed interface ArtifactContent {
-    data class Image(val file: File) : ArtifactContent
-    data class Pdf(val file: File) : ArtifactContent
+    data class Image(val file: File, val modifiedAt: Long = file.lastModified()) : ArtifactContent
+    data class Pdf(val file: File, val modifiedAt: Long = file.lastModified()) : ArtifactContent
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
     data object DownloadOnly : ArtifactContent
 }

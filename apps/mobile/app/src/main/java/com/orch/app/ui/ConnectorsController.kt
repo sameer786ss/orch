@@ -9,11 +9,14 @@ import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Immutable
 data class ConnectorItemUi(
@@ -51,7 +54,11 @@ class ConnectorsController(
         loadingActive = true
         connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
-            runCatchingSuspend { core.api.composioToolkits().toolkits }
+            runCatchingSuspend {
+                withContext(Dispatchers.Default) {
+                    core.api.composioToolkits().toolkits.sortedBy { it.name.lowercase(Locale.ROOT) }
+                }
+            }
                 .onSuccess { toolkits ->
                     loadingActive = false
                     val busySlugs = connectors.value.items

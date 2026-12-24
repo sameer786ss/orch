@@ -1,7 +1,5 @@
 package com.orch.app.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -28,7 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,19 +41,22 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.chat.WorkRow
+import com.orch.app.chat.isWriteTool
 import com.orch.app.protocol.WorkedItem
 import com.orch.app.protocol.model.ToolDisplay
 import com.orch.app.protocol.model.ToolIcon
 import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchEmptyState
+import com.orch.app.ui.components.OrchExpandable
 import com.orch.app.ui.components.OrchLoader
-import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import com.orch.app.ui.theme.OrchTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -72,25 +72,6 @@ private fun stringifyElement(el: JsonElement?): String = when (el) {
 }
 
 @Composable
-fun WorkSheet(
-    row: WorkRow,
-    connectorIcons: Map<String, String>,
-    onOpenFile: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    OrchSheet(onDismiss = onDismiss) {
-        WorkPanelContent(
-            row = row,
-            connectorIcons = connectorIcons,
-            docked = false,
-            onOpenFile = onOpenFile,
-            onDismiss = onDismiss
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
 fun WorkPanelContent(
     row: WorkRow,
     connectorIcons: Map<String, String>,
@@ -101,10 +82,6 @@ fun WorkPanelContent(
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = row.live)
     val header = formatWorkHeader(row, duration)
-    val openFile: (String) -> Unit = { path ->
-        if (!docked) onDismiss()
-        onOpenFile(path)
-    }
     Column(modifier = Modifier.fillMaxWidth()) {
         OrchSheetHeader(
             title = header.sheetTitle,
@@ -119,27 +96,20 @@ fun WorkPanelContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    when {
-                        docked -> Modifier.weight(1f)
-                        row.items.isEmpty() -> Modifier.heightIn(min = 160.dp)
-                        else -> Modifier.heightIn(max = 560.dp)
-                    }
-                )
+                .weight(1f, fill = docked)
         ) {
             if (row.items.isEmpty()) {
                 OrchEmptyState(title = "No steps recorded")
             } else {
                 LazyColumn(
-                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
                         val isLast = index == row.items.lastIndex
                         when (item) {
                             is WorkedItem.Thought -> ThoughtStep(item, isLast)
-                            is WorkedItem.ToolCall -> ToolStep(item, isLast, connectorIcons, openFile)
+                            is WorkedItem.ToolCall -> ToolStep(item, isLast, connectorIcons, onOpenFile)
                         }
                     }
                 }
@@ -154,7 +124,7 @@ private fun TimelineStep(
     icon: @Composable () -> Unit,
     body: @Composable () -> Unit
 ) {
-    val spine = OrchTheme.colors.sheetContainer
+    val spine = MaterialTheme.colorScheme.surfaceContainer
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
@@ -191,11 +161,10 @@ private fun StepIcon(
     running: Boolean = false,
     imageUrl: String? = null
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
-        color = if (failed) scheme.errorContainer else colors.sheetContainer,
+        color = if (failed) scheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
         contentColor = if (failed) scheme.error else scheme.onSurfaceVariant,
         modifier = Modifier.size(32.dp)
     ) {
@@ -245,7 +214,7 @@ private fun ThoughtStep(item: WorkedItem.Thought, isLast: Boolean) {
                         maxLines = 1
                     )
                 }
-                AnimatedVisibility(visible = open) {
+                OrchExpandable(visible = open) {
                     SelectionContainer {
                         Box(modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
                             ChatMarkdown(text = item.text.trimStart('\n'), color = scheme.onSurfaceVariant, compact = true)
@@ -264,7 +233,6 @@ private fun StepHeader(
     onToggle: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val colors = OrchTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -281,7 +249,7 @@ private fun StepHeader(
                 glyph = if (expanded) Symbols.ExpandLess else Symbols.ExpandMore,
                 contentDescription = if (expanded) "Collapse" else "Expand",
                 size = 18.dp,
-                tint = colors.textTertiary
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -305,10 +273,13 @@ private fun ToolStep(
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-    val output = remember(item.result) { stringifyElement(item.result).trim() }
+    val hasOutput = when (val result = item.result) {
+        null, JsonNull -> false
+        is JsonPrimitive -> !result.contentOrNull.isNullOrBlank()
+        else -> true
+    }
     val display = item.display
     val waiting = item.status == WorkedToolCallStatus.WAITING_APPROVAL
     val running = item.status == WorkedToolCallStatus.RUNNING || waiting
@@ -327,7 +298,7 @@ private fun ToolStep(
         body = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 StepHeader(
-                    expandable = output.isNotEmpty(),
+                    expandable = hasOutput,
                     expanded = expanded,
                     onToggle = { expanded = !expanded }
                 ) {
@@ -348,10 +319,13 @@ private fun ToolStep(
                         StepTarget(display = display, onOpenFile = onOpenFile, modifier = Modifier.weight(1f, fill = false))
                     }
                 }
-                AnimatedVisibility(visible = expanded && output.isNotEmpty()) {
+                OrchExpandable(visible = expanded && hasOutput) {
+                    val output by produceState("", item.result) {
+                        value = withContext(Dispatchers.Default) { stringifyElement(item.result).trim() }
+                    }
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = colors.sheetContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         contentColor = scheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -382,7 +356,6 @@ private fun StepTarget(
     onOpenFile: (String) -> Unit,
     modifier: Modifier
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val filename = display.filename
     if (display.connector == null && filename != null) {
@@ -406,7 +379,7 @@ private fun StepTarget(
             )
             display.lineRange?.let {
                 Spacer(Modifier.width(2.dp))
-                Text(text = it, style = OrchTextStyles.MetaTabular, color = colors.textTertiary, maxLines = 1)
+                Text(text = it, style = OrchTextStyles.MetaTabular, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
         return

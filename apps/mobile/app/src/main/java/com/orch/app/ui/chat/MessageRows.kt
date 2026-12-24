@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,7 +21,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -39,6 +37,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CompactionRow
@@ -59,8 +60,8 @@ import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -71,28 +72,6 @@ import java.util.Locale
 private val Whitespace = Regex("\\s+")
 private const val USER_PROMPT_COLLAPSED_LINES = 6
 private const val MAX_FILE_CHIPS = 3
-private val WriteToolNames = setOf("write_file", "replace_file_content", "multi_replace_file_content")
-
-@Immutable
-data class ChangedFile(val path: String, val name: String)
-
-fun changedFiles(items: List<WorkedItem>): List<ChangedFile> =
-    items.asSequence()
-        .filterIsInstance<WorkedItem.ToolCall>()
-        .filter { call ->
-            call.toolName in WriteToolNames &&
-                call.status != WorkedToolCallStatus.ERROR &&
-                call.status != WorkedToolCallStatus.DENIED
-        }
-        .mapNotNull { call ->
-            val path = call.display.fullPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ChangedFile(path = path, name = call.display.filename ?: path.substringAfterLast('/'))
-        }
-        .distinctBy { it.path }
-        .toList()
-
-fun isWriteTool(toolName: String): Boolean = toolName in WriteToolNames
-
 @Composable
 fun ChatRowView(
     row: ChatRow,
@@ -116,7 +95,6 @@ internal fun ActiveStatusRow(
     modifier: Modifier = Modifier,
     accent: Boolean = false
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -127,7 +105,7 @@ internal fun ActiveStatusRow(
         Text(
             text = label,
             style = OrchTextStyles.Status,
-            color = if (accent) colors.accentInk else scheme.onSurfaceVariant,
+            color = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else scheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -177,7 +155,7 @@ private fun UserMessage(row: UserRow) {
                         maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { result -> if (!expanded) overflowing = result.hasVisualOverflow },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        modifier = Modifier.padding(horizontal = OrchDimens.GroupGutter, vertical = 10.dp)
                     )
                 }
             }
@@ -295,12 +273,11 @@ private fun WorkLine(
     onOpenWork: (WorkRow) -> Unit,
     onOpenFile: (String) -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = row.live)
     val title = formatWorkHeader(row, duration).inlineSummary
-    val files = remember(row.items) { changedFiles(row.items) }
+    val files = row.files
     val hasItems = row.items.isNotEmpty()
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -338,7 +315,7 @@ private fun WorkLine(
                     glyph = Symbols.ChevronRight,
                     contentDescription = "View activity",
                     size = 18.dp,
-                    tint = colors.textTertiary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     autoMirror = true
                 )
             }
@@ -393,7 +370,6 @@ internal fun FileChip(
 
 @Composable
 private fun CompactionLine(block: TimelineBlock.Compaction) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val live = block.status == "running"
     val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
@@ -439,7 +415,7 @@ private fun CompactionLine(block: TimelineBlock.Compaction) {
                     glyph = if (expanded) Symbols.ExpandLess else Symbols.ExpandMore,
                     contentDescription = if (expanded) "Hide summary" else "Show summary",
                     size = 18.dp,
-                    tint = colors.textTertiary
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -465,7 +441,6 @@ private fun formatMessageTime(ts: Long?): String? {
 
 @Composable
 private fun TurnActions(text: String, ts: Long?) {
-    val colors = OrchTheme.colors
     val locale = Locale.getDefault()
     val time = remember(ts, locale) { formatMessageTime(ts) }
     if (text.isBlank() && time == null) return
@@ -474,22 +449,19 @@ private fun TurnActions(text: String, ts: Long?) {
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .offset(x = if (text.isNotBlank()) (-14).dp else 0.dp)
     ) {
         if (text.isNotBlank()) {
             OrchCopyButton(
                 text = text,
                 clipLabel = "response",
                 contentDescription = "Copy response",
-                size = 34.dp,
-                iconSize = 18.dp
             )
         }
         if (time != null) {
             Text(
                 text = time,
                 style = OrchTextStyles.LabelSmallTabular,
-                color = colors.textTertiary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -522,14 +494,16 @@ internal fun rememberLiveDurationMs(
     var liveMs by remember(active, startedAt) {
         mutableLongStateOf((System.currentTimeMillis() - startedAt).coerceAtLeast(0L))
     }
-    LaunchedEffect(active, startedAt) {
-        val baseMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-        val anchor = SystemClock.elapsedRealtime()
-        liveMs = baseMs
-        while (true) {
-            delay(500L)
-            liveMs = baseMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle, startedAt) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val base = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+            val anchor = SystemClock.elapsedRealtime()
+            while (true) {
+                liveMs = base + SystemClock.elapsedRealtime() - anchor
+                delay(1000L)
+            }
         }
     }
-    return liveMs.takeIf { it >= 0L }
+    return liveMs
 }

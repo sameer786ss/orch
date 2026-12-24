@@ -1,6 +1,5 @@
 package com.orch.app.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.model.TaskStepStatus
 import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.ui.components.OrchContextRing
+import com.orch.app.ui.components.OrchExpandable
 import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchProgressRing
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
@@ -49,7 +49,6 @@ fun TaskSegment(
 ) {
     val steps = status.steps
     if (steps.isEmpty()) return
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(resetKey) { mutableStateOf(false) }
     val activeStep = steps.firstOrNull { it.status == TaskStepStatus.IN_PROGRESS }
@@ -61,7 +60,7 @@ fun TaskSegment(
         ?: steps.last().title
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "taskChevron"
     )
     Surface(
@@ -83,10 +82,9 @@ fun TaskSegment(
                     .padding(horizontal = 14.dp, vertical = 13.dp)
                     .semantics { contentDescription = "$summary, $completed of ${steps.size} steps done" }
             ) {
-                OrchContextRing(
+                OrchProgressRing(
                     ratio = completed.toFloat() / steps.size,
                     color = if (failedStep != null) scheme.error else scheme.primary,
-                    warnAt = 2f
                 )
                 Text(
                     text = summary,
@@ -98,17 +96,17 @@ fun TaskSegment(
                 Text(
                     text = "$completed/${steps.size}",
                     style = OrchTextStyles.MetaTabular,
-                    color = colors.textTertiary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Symbol(
                     glyph = Symbols.ExpandLess,
                     contentDescription = null,
                     size = 18.dp,
-                    tint = colors.textTertiary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.rotate(rotation)
                 )
             }
-            AnimatedVisibility(visible = expanded) {
+            OrchExpandable(visible = expanded) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -134,7 +132,7 @@ fun TaskSegment(
                                 color = when (step.status) {
                                     TaskStepStatus.IN_PROGRESS -> scheme.onSurface
                                     TaskStepStatus.FAILED -> scheme.error
-                                    TaskStepStatus.COMPLETED -> colors.textTertiary
+                                    TaskStepStatus.COMPLETED -> MaterialTheme.colorScheme.onSurfaceVariant
                                     TaskStepStatus.PENDING -> scheme.onSurfaceVariant
                                 },
                                 maxLines = 2,
@@ -158,7 +156,7 @@ private fun StepGlyph(status: TaskStepStatus) {
             TaskStepStatus.COMPLETED -> Symbol(Symbols.CheckCircle, contentDescription = "Done", size = 18.dp, tint = colors.success, filled = true)
             TaskStepStatus.IN_PROGRESS -> OrchLoader(size = 16.dp, color = scheme.primary)
             TaskStepStatus.FAILED -> Symbol(Symbols.Warning, contentDescription = "Failed", size = 18.dp, tint = scheme.error)
-            TaskStepStatus.PENDING -> Symbol(Symbols.RadioButtonUnchecked, contentDescription = "Pending", size = 18.dp, tint = colors.textTertiary)
+            TaskStepStatus.PENDING -> Symbol(Symbols.RadioButtonUnchecked, contentDescription = "Pending", size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

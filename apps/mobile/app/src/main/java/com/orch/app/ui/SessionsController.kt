@@ -26,6 +26,7 @@ class SessionsController(
     private var refreshJob: Job? = null
     private var listGeneration: Int = 0
     private var refreshing = false
+    private val timestamps = HashMap<String, Long>()
 
     fun beginBootstrapSync() {
         refreshJob?.cancel()
@@ -47,10 +48,8 @@ class SessionsController(
         commitMerged(list)
     }
 
-    private fun sortByUpdatedDesc(items: Iterable<ThreadSummary>): List<ThreadSummary> {
-        val withTs = items.map { it to sessionUpdatedMillis(it.updatedAt) }
-        return withTs.sortedByDescending { it.second }.map { it.first }
-    }
+    private fun updatedAt(thread: ThreadSummary): Long =
+        timestamps.getOrPut(thread.id) { sessionUpdatedMillis(thread.updatedAt) }
 
     fun upsertThread(thread: ThreadSummary) {
         if (thread.id in deleting) return
@@ -58,9 +57,18 @@ class SessionsController(
         if (refreshing) {
             mutatedDuringRefresh[thread.id] = thread
         }
+        val time = sessionUpdatedMillis(thread.updatedAt)
+        timestamps[thread.id] = time
         workspaceState.update { state ->
-            val updated = sortByUpdatedDesc(state.sessions.filterNot { it.id == thread.id } + thread)
-            state.copy(sessions = updated, sessionsFailed = false)
+            val updated = state.sessions.toMutableList()
+            val old = updated.indexOfFirst { it.id == thread.id }
+            if (old >= 0) {
+                if (updated[old] == thread) return@update state
+                updated.removeAt(old)
+            }
+            val index = updated.binarySearch { time.compareTo(updatedAt(it)) }
+            updated.add(if (index < 0) -index - 1 else index, thread)
+            state.copy(sessions = updated)
         }
     }
 
@@ -80,6 +88,7 @@ class SessionsController(
         val generation = ++listGeneration
         mutatedDuringRefresh.clear()
         refreshing = true
+        workspaceState.update { it.copy(sessionSync = it.sessionSync.pending()) }
         refreshJob = scope.launch {
             val res = runCatchingSuspend { core.api.listThreads() }
             if (generation != listGeneration) return@launch
@@ -92,7 +101,7 @@ class SessionsController(
                 OrchSentry.captureError(err, area = "sessions", action = "refresh")
                 workspaceState.update { state ->
                     state.copy(
-                        sessionsFailed = state.sessions.isEmpty(),
+                        sessionSync = SyncState.Failed,
                     )
                 }
             }
@@ -117,11 +126,12 @@ class SessionsController(
         }
         mutatedDuringRefresh.clear()
         deletedTombstones.clear()
-        val fresh = sortByUpdatedDesc(merged.values)
+        timestamps.clear()
+        val fresh = merged.values.sortedByDescending(::updatedAt)
         workspaceState.update { state ->
             state.copy(
                 sessions = fresh,
-                sessionsFailed = false,
+                sessionSync = SyncState.Ready,
             )
         }
     }
@@ -134,6 +144,7 @@ class SessionsController(
 
     fun removeDeleted(id: String) {
         deleting.remove(id)
+        timestamps.remove(id)
         mutatedDuringRefresh.remove(id)
         if (refreshing) deletedTombstones.add(id)
         workspaceState.update { state ->

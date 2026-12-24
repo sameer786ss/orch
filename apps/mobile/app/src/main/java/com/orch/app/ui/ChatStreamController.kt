@@ -2,7 +2,9 @@ package com.orch.app.ui
 
 import android.content.ContentResolver
 import android.net.Uri
-import com.orch.app.chat.rowsOfTimeline
+import com.orch.app.chat.TimelineBuffer
+import com.orch.app.chat.TimelineProjector
+import com.orch.app.chat.TimelineRows
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
@@ -84,18 +86,35 @@ class ChatStreamController(
         imageExtensions = OrchConstants.IMAGE_ATTACHMENT_EXTENSIONS.toList(),
     )
 
-    private inline fun updateChat(transform: (ChatUi) -> ChatUi) {
-        chat.update { prev ->
-            val next = transform(prev)
-            if (next.blocks === prev.blocks &&
-                next.activeRun?.status == prev.activeRun?.status &&
-                next.errorMessage == prev.errorMessage
-            ) {
-                next
-            } else {
-                next.copy(rows = rowsOfTimeline(next.blocks, next.activeRun?.status, next.errorMessage))
+    private val timeline = TimelineBuffer()
+    val rows: StateFlow<TimelineRows?> field = MutableStateFlow(null)
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            val projector = TimelineProjector()
+            var previous: ChatUi? = null
+            chat.collect { next ->
+                val old = previous
+                if (old == null || old.conversationKey != next.conversationKey ||
+                    old.timeline !== next.timeline || old.activeRun?.status != next.activeRun?.status ||
+                    old.errorMessage != next.errorMessage
+                ) {
+                    val result = projector.project(next.conversationKey, next.timeline, next.activeRun?.status, next.errorMessage)
+                    val current = chat.value
+                    if (current.conversationKey == result.conversation &&
+                        current.timeline.revision == result.revision &&
+                        current.activeRun?.status == next.activeRun?.status && current.errorMessage == next.errorMessage
+                    ) {
+                        rows.value = result
+                    }
+                    previous = next
+                }
             }
         }
+    }
+
+    private inline fun updateChat(transform: (ChatUi) -> ChatUi) {
+        chat.value = transform(chat.value)
     }
 
     fun setLimits(next: ClientLimits) {
@@ -191,6 +210,7 @@ class ChatStreamController(
         val uri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE }
         val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
         chat.value = ChatUi(
+            timeline = timeline.reset(),
             workspaceUri = uri,
             workspaceLabel = label,
         )
@@ -220,8 +240,9 @@ class ChatStreamController(
         val fallbackLabel = cached?.workspaceLabel ?: workspaceState.value.activeWorkspaceLabel
         loadingThreadId = cleanId
         pendingLoadEvents.clear()
-        if (!sameThread || previous.loading || previous.loadFailed) {
+        if (!sameThread || previous.timeline.blocks.isEmpty()) {
             chat.value = ChatUi(
+                timeline = timeline.reset(),
                 conversationKey = if (sameThread) previous.conversationKey else UUID.randomUUID().toString(),
                 threadId = cleanId,
                 thread = cached,
@@ -238,6 +259,8 @@ class ChatStreamController(
                     sessionsController.upsertThread(snap.thread)
                     onWorkspaceResolved(snap.thread.workspaceUri, snap.thread.workspaceLabel)
                     applyRemoteModelChange(snap.thread.modelId, snap.thread.thinkingLevel)
+                    val sortedBlocks = withContext(Dispatchers.Default) { snap.blocks.sortedBy { it.seq } }
+                    if (chat.value.threadId != cleanId) return@onSuccess
                     val buffered = pendingLoadEvents.toList()
                     loadingThreadId = null
                     pendingLoadEvents.clear()
@@ -257,7 +280,7 @@ class ChatStreamController(
                             thread = snap.thread,
                             activeRun = activeRun,
                             taskStatus = snap.thread.taskStatus,
-                            blocks = snap.blocks.sortedBy { b -> b.seq },
+                            timeline = timeline.reset(sortedBlocks),
                             pendingInteractions = snap.pendingInteractions,
                             appliedSeq = snap.snapshotSeq,
                             promptTokens = snap.thread.lastPromptTokens,
@@ -266,7 +289,7 @@ class ChatStreamController(
                             workspaceLabel = snap.thread.workspaceLabel,
                             compacting = snap.blocks.any { b -> b is TimelineBlock.Compaction && b.status == "running" },
                             loading = false,
-                            loadFailed = false,
+                            loadError = null,
                             errorMessage = if (activeRun?.status == RunStatus.FAILED) activeRun.errorMessage ?: "Run failed" else null,
                         )
                     }
@@ -284,8 +307,7 @@ class ChatStreamController(
                         if (it.threadId != cleanId) return@updateChat it
                         it.copy(
                             loading = false,
-                            loadFailed = true,
-                            errorMessage = err.toApiError().message,
+                            loadError = err.toApiError().message,
                         )
                     }
                 }
@@ -301,7 +323,7 @@ class ChatStreamController(
         val trimmed = text.trim()
         val pendingFiles = attachments.value
         val current = chat.value
-        if (current.sending || current.loading || current.loadFailed) return false
+        if (!current.canSend) return false
         if (trimmed.isEmpty() && pendingFiles.isEmpty()) return false
 
         val expectedThreadId = current.threadId
@@ -361,7 +383,7 @@ class ChatStreamController(
                         )
                     )
                     updateChat { state ->
-                        if (state.threadId != threadId) return@updateChat state
+                        if (state.threadId != threadId || state.conversationKey != startConversationKey) return@updateChat state
                         val nextRun = when {
                             state.activeRun == null -> started.run
                             state.activeRun.id == started.run.id &&
@@ -370,7 +392,7 @@ class ChatStreamController(
                         }
                         state.copy(
                             activeRun = nextRun,
-                            blocks = upsertBlock(state.blocks, started.userBlock),
+                            timeline = timeline.put(started.userBlock),
                             errorMessage = null,
                         )
                     }
@@ -476,8 +498,8 @@ class ChatStreamController(
         }
     }
 
-    fun addAttachments(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    fun addAttachments(uris: List<Uri>, conversationKey: String?) {
+        if (uris.isEmpty() || conversationKey != chat.value.conversationKey) return
         val activeLimits = activeLimits()
         val existing = attachments.value.mapTo(HashSet()) { it.uri }
         scope.launch {
@@ -486,6 +508,7 @@ class ChatStreamController(
                     if (uri in existing) null else uploader.describe(uri, activeLimits)
                 }
             }
+            if (conversationKey != chat.value.conversationKey) return@launch
             val selectedId = modelUi.value.selectedModelId
             val modelSupportsVision = modelUi.value.models.firstOrNull { it.id == selectedId }?.vision
                 ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == selectedId }?.vision
@@ -493,6 +516,10 @@ class ChatStreamController(
             var runningBytes = attachments.value.sumOf { it.size }
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
+                if (attachments.value.size + added.size >= activeLimits.maxAttachmentCount) {
+                    emitNotice("Attachment limit reached.")
+                    break
+                }
                 if (desc.size > activeLimits.maxAttachmentFileBytes) {
                     emitNotice("${desc.name} exceeds the file size limit.")
                     continue
@@ -603,13 +630,7 @@ class ChatStreamController(
             is UserEvent.BlockDelta -> {
                 updateChat { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    val idx = state.blocks.indexOfFirst { it.id == ev.blockId }
-                    if (idx < 0) return@updateChat state.copy(appliedSeq = ev.seq)
-                    val target = state.blocks[idx] as? TimelineBlock.Response
-                        ?: return@updateChat state.copy(appliedSeq = ev.seq)
-                    val updated = state.blocks.toMutableList()
-                    updated[idx] = target.copy(text = target.text + ev.delta)
-                    state.copy(blocks = updated, appliedSeq = ev.seq)
+                    state.copy(timeline = timeline.appendResponse(ev.blockId, ev.delta), appliedSeq = ev.seq)
                 }
             }
             is UserEvent.WorkedItemStarted -> applyWorkedItemEvent(ev.threadId, ev.seq, ev.blockId, ev.item)
@@ -617,15 +638,7 @@ class ChatStreamController(
             is UserEvent.WorkedItemDelta -> {
                 updateChat { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    val updated = updateWorkedBlock(state.blocks, ev.blockId) { items ->
-                        val itemIdx = items.indexOfFirst { it.id == ev.itemId }
-                        if (itemIdx < 0) items
-                        else {
-                            val thought = items[itemIdx] as? WorkedItem.Thought ?: return@updateWorkedBlock items
-                            items.toMutableList().also { it[itemIdx] = thought.copy(text = thought.text + ev.delta) }
-                        }
-                    }
-                    state.copy(blocks = updated, appliedSeq = ev.seq)
+                    state.copy(timeline = timeline.appendThought(ev.blockId, ev.itemId, ev.delta), appliedSeq = ev.seq)
                 }
             }
             is UserEvent.InteractionRequired -> {
@@ -660,7 +673,7 @@ class ChatStreamController(
                 updateChat { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
                     state.copy(
-                        blocks = upsertBlock(state.blocks, ev.block),
+                        timeline = timeline.put(ev.block),
                         compacting = true,
                         appliedSeq = ev.seq,
                     )
@@ -672,7 +685,7 @@ class ChatStreamController(
                     val comp = ev.block as? TimelineBlock.Compaction
                     val nextCtx = comp?.contextWindow?.takeIf { it > 0L } ?: state.contextWindow
                     state.copy(
-                        blocks = upsertBlock(state.blocks, ev.block),
+                        timeline = timeline.put(ev.block),
                         compacting = false,
                         promptTokens = comp?.tokensAfter ?: state.promptTokens,
                         contextWindow = nextCtx,
@@ -697,18 +710,14 @@ class ChatStreamController(
     private fun applyBlockEvent(threadId: String, seq: Long, block: TimelineBlock) {
         updateChat { state ->
             if (state.threadId != threadId || seq <= state.appliedSeq) return@updateChat state
-            state.copy(blocks = upsertBlock(state.blocks, block), appliedSeq = seq)
+            state.copy(timeline = timeline.put(block), appliedSeq = seq)
         }
     }
 
     private fun applyWorkedItemEvent(threadId: String, seq: Long, blockId: String, item: WorkedItem) {
         updateChat { state ->
             if (state.threadId != threadId || seq <= state.appliedSeq) return@updateChat state
-            val updated = updateWorkedBlock(state.blocks, blockId) { items ->
-                if (items.any { it.id == item.id }) items.map { if (it.id == item.id) item else it }
-                else items + item
-            }
-            state.copy(blocks = updated, appliedSeq = seq)
+            state.copy(timeline = timeline.putItem(blockId, item), appliedSeq = seq)
         }
     }
 
@@ -851,31 +860,6 @@ class ChatStreamController(
         threadConfigJob?.cancel()
         cancelDictation()
         recorder.shutdown()
-    }
-
-    private fun upsertBlock(blocks: List<TimelineBlock>, block: TimelineBlock): List<TimelineBlock> {
-        val idx = blocks.indexOfFirst { it.id == block.id }
-        if (idx >= 0) {
-            val prevSeq = blocks[idx].seq
-            val next = blocks.toMutableList()
-            next[idx] = block
-            return if (prevSeq == block.seq) next else next.sortedBy { it.seq }
-        }
-        val next = blocks + block
-        return if (blocks.isEmpty() || block.seq >= blocks.last().seq) next else next.sortedBy { it.seq }
-    }
-
-    private inline fun updateWorkedBlock(
-        blocks: List<TimelineBlock>,
-        blockId: String,
-        transform: (List<WorkedItem>) -> List<WorkedItem>,
-    ): List<TimelineBlock> {
-        val idx = blocks.indexOfFirst { it.id == blockId }
-        if (idx < 0) return blocks
-        val worked = blocks[idx] as? TimelineBlock.Worked ?: return blocks
-        val nextItems = transform(worked.items)
-        if (nextItems === worked.items) return blocks
-        return blocks.toMutableList().also { it[idx] = worked.copy(items = nextItems) }
     }
 }
 

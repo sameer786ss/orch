@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -34,18 +35,23 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class SyncState {
+    Loading, Ready, Refreshing, Failed;
+
+    fun pending() = if (this == Ready || this == Refreshing) Refreshing else Loading
+}
+
 @Immutable
 data class WorkspaceUi(
     val workspaces: List<WorkspaceRef> = emptyList(),
-    val workspacesLoaded: Boolean = false,
-    val workspacesFailed: Boolean = false,
+    val workspaceSync: SyncState = SyncState.Loading,
     val activeWorkspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
     val activeWorkspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
     val workspaceBusy: Boolean = false,
     val deletingWorkspaceUri: String? = null,
     val workspaceError: String? = null,
     val sessions: List<ThreadSummary> = emptyList(),
-    val sessionsFailed: Boolean = false,
+    val sessionSync: SyncState = SyncState.Loading,
 )
 
 @Immutable
@@ -59,7 +65,6 @@ data class FilesUi(
     val workspace: String = "",
     val currentPath: String = "",
     val query: String = "",
-    val loadedKey: String = "",
     val treeEntries: List<DirEntry> = emptyList(),
     val treeTruncated: Boolean = false,
     val searchEntries: List<FileSearchMatch> = emptyList(),
@@ -102,7 +107,7 @@ class WorkspaceController(
         val uid = core.currentUserId().orEmpty()
         val savedUri = preferences.activeWorkspaceUri(uid).first()
         if (selectionEpoch != epoch) {
-            workspaceState.update { it.copy(workspaces = remote, workspacesLoaded = true, workspacesFailed = false) }
+            workspaceState.update { it.copy(workspaces = remote, workspaceSync = SyncState.Ready) }
             return
         }
         val preferredUri = if (isThreadStarted()) currentWorkspaceUri() else savedUri
@@ -112,8 +117,7 @@ class WorkspaceController(
         workspaceState.update {
             it.copy(
                 workspaces = remote,
-                workspacesLoaded = true,
-                workspacesFailed = false,
+                workspaceSync = SyncState.Ready,
                 activeWorkspaceUri = activeUri,
                 activeWorkspaceLabel = activeLabel,
             )
@@ -125,12 +129,13 @@ class WorkspaceController(
 
     fun refreshWorkspaces() {
         workspacesJob?.cancel()
+        workspaceState.update { it.copy(workspaceSync = it.workspaceSync.pending()) }
         workspacesJob = scope.launch {
             runCatchingSuspend { core.api.listWorkspaces() }
                 .onSuccess { applyWorkspaces(it) }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "workspace", action = "refresh_workspaces")
-                    workspaceState.update { it.copy(workspacesFailed = it.workspaces.isEmpty()) }
+                    workspaceState.update { it.copy(workspaceSync = SyncState.Failed) }
                 }
         }
     }
@@ -158,7 +163,7 @@ class WorkspaceController(
         if (files.value.workspace.isNotEmpty() && normalizeWorkspacePath(files.value.workspace) != normTarget) {
             filesJob?.cancel()
             fileRefreshJob?.cancel()
-            files.value = FilesUi(workspace = workspace, loading = false)
+            files.value = FilesUi()
         }
         val openState = artifactUi.value.state
         val openRemoteWorkspace = when (openState) {
@@ -199,7 +204,6 @@ class WorkspaceController(
                     val withoutDup = state.workspaces.filterNot { normalizeWorkspacePath(it.workspaceUri) == normCreated }
                     state.copy(
                         workspaces = listOf(created) + withoutDup,
-                        workspacesFailed = false,
                         activeWorkspaceUri = created.workspaceUri,
                         activeWorkspaceLabel = created.label,
                         workspaceBusy = false,
@@ -220,14 +224,20 @@ class WorkspaceController(
         }
     }
 
-    fun selectWorkspace(workspaceUri: String?) = activateWorkspace(workspaceUri, forceNewChat = false)
+    fun selectWorkspace(workspaceUri: String?) {
+        activateWorkspace(workspaceUri, forceNewChat = false)
+    }
 
     fun openNewChatInWorkspace(workspaceUri: String?) = activateWorkspace(workspaceUri, forceNewChat = true)
 
-    private fun activateWorkspace(workspaceUri: String?, forceNewChat: Boolean) {
+    private fun activateWorkspace(workspaceUri: String?, forceNewChat: Boolean): Boolean {
         selectionEpoch += 1
         val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
             workspaceState.value.workspaces.findByUri(uri)
+        }
+        if (workspaceUri != null && !isScratchWorkspace(workspaceUri) && target == null) {
+            emitNotice("This workspace is unavailable.")
+            return false
         }
         val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
         val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
@@ -237,6 +247,7 @@ class WorkspaceController(
         scope.launch { preferences.setActiveWorkspaceUri(uid, if (target == null) null else nextUri) }
         scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
         dispatchChatWorkspace(nextUri, nextLabel, forceNewChat)
+        return true
     }
 
     private fun dispatchChatWorkspace(uri: String, label: String, forceNewChat: Boolean) {
@@ -303,59 +314,33 @@ class WorkspaceController(
         }
     }
 
-    fun browseFiles(workspace: String, dir: String = "", query: String = "") {
-        val cleanQuery = query.trim()
-        val requestKey = filesRequestKey(workspace, dir, cleanQuery)
+    fun browseFiles(workspace: String, dir: String, query: String) {
+        val requested = FilesUi(workspace = workspace, currentPath = dir, query = query.trim())
+        val current = files.value
+        val sameRequest = current.workspace == workspace &&
+            current.currentPath == dir && current.query == requested.query
+        val pending = if (sameRequest) current.copy(loading = true, error = null) else requested
         filesJob?.cancel()
-        files.update {
-            it.copy(
-                workspace = workspace,
-                currentPath = dir,
-                query = query,
-                loading = true,
-                error = null,
-            )
-        }
+        files.value = pending
         filesJob = scope.launch {
-            runCatchingSuspend {
-                if (cleanQuery.isNotEmpty()) {
-                    val hits = core.files(workspace, cleanQuery, FILE_LIST_LIMIT)
-                    FilesUi(
-                        workspace = workspace,
-                        currentPath = dir,
-                        query = query,
-                        loadedKey = requestKey,
-                        treeEntries = emptyList(),
-                        treeTruncated = false,
-                        searchEntries = hits,
-                        loading = false,
-                    )
+            if (!sameRequest && requested.query.isNotEmpty()) delay(FILE_SEARCH_DEBOUNCE_MS)
+            val result = runCatchingSuspend {
+                if (requested.query.isNotEmpty()) {
+                    val hits = withContext(Dispatchers.Default) {
+                        core.files(workspace, requested.query, FILE_LIST_LIMIT).distinctBy { it.path }
+                    }
+                    requested.copy(searchEntries = hits, loading = false)
                 } else {
                     val (entries, truncated) = core.fileTree(workspace, dir.ifBlank { null })
-                    FilesUi(
-                        workspace = workspace,
-                        currentPath = dir,
-                        query = query,
-                        loadedKey = requestKey,
-                        treeEntries = entries,
-                        treeTruncated = truncated,
-                        searchEntries = emptyList(),
-                        loading = false,
-                    )
+                    requested.copy(treeEntries = entries, treeTruncated = truncated, loading = false)
                 }
-            }.onSuccess { next ->
-                files.value = next
-            }.onFailure { err ->
+            }.getOrElse { err ->
                 OrchSentry.captureError(err, area = "files", action = "browse")
-                files.update { it.copy(loadedKey = requestKey, loading = false, error = err.toApiError().message) }
+                pending.copy(loading = false, error = err.toApiError().message)
             }
+            ensureActive()
+            files.value = result
         }
-    }
-
-    fun browseUp() {
-        val current = files.value.currentPath.trimEnd('/')
-        if (current.isEmpty()) return
-        browseFiles(files.value.workspace, current.substringBeforeLast('/', ""), "")
     }
 
     fun onFilesChanged(workspaceUri: String, paths: List<String>) {
@@ -416,7 +401,11 @@ class WorkspaceController(
         val name = artifactDisplayName(path)
         val subtitle = if (isLocalUri) name else path
         artifactJob?.cancel()
-        artifactUi.update { it.copy(state = ArtifactState.Loading(name, subtitle)) }
+        artifactUi.update { current ->
+            val ready = current.state as? ArtifactState.Ready
+            if (ready?.sourceKey == path && ready.workspace == workspace) current
+            else current.copy(state = ArtifactState.Loading(name, subtitle))
+        }
         artifactJob = scope.launch {
             val state = try {
                 artifactLoader.load(workspace, path)
@@ -442,10 +431,10 @@ class WorkspaceController(
     }
 
     fun saveArtifact(state: ArtifactState.Ready, destination: Uri) {
-        if (artifactUi.value.saving) return
+        if (artifactUi.value.saving || artifactUi.value.state !== state) return
         val path = state.sourceKey
         val name = state.name
-        val workspace = state.workspace.ifBlank { openArtifactWorkspace ?: currentWorkspaceUri() }
+        val workspace = state.workspace
         artifactUi.update { it.copy(saving = true) }
         saveJob = scope.launch {
             val message = try {
@@ -473,17 +462,10 @@ class WorkspaceController(
         }
     }
 
-    suspend fun searchWorkspaceFiles(query: String): List<FileSearchMatch> {
-        val workspace = currentWorkspaceUri()
-        return runCatchingSuspend { core.searchFileNames(workspace, query.trim(), 20) }
-            .onFailure { err ->
-                OrchSentry.captureError(err, area = "files", action = "search_mentions")
-            }
-            .getOrDefault(emptyList())
-    }
+    suspend fun searchWorkspaceFiles(workspace: String, query: String): List<FileSearchMatch> =
+        withContext(Dispatchers.Default) { core.searchFileNames(workspace, query, 20) }
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
-    fun resizeTerminal(cols: Int, rows: Int) = terminal.resize(cols, rows)
     fun sendTerminalInput(data: String) = terminal.sendInput(data)
     fun clearTerminal() = terminal.clearOutput()
     fun disconnectTerminal() = terminal.disconnect()
@@ -500,13 +482,11 @@ class WorkspaceController(
     }
 
     private companion object {
+        const val FILE_SEARCH_DEBOUNCE_MS = 250L
         const val FILE_REFRESH_DEBOUNCE_MS = 400L
         const val FILE_LIST_LIMIT = 500
     }
 }
-
-fun filesRequestKey(workspace: String, dir: String, query: String): String =
-    "${normalizeWorkspacePath(workspace)}|${dir.trim('/')}|${query.trim()}"
 
 fun isScratchWorkspace(workspacePath: String?): Boolean {
     val norm = normalizeWorkspacePath(workspacePath)

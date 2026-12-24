@@ -1,10 +1,9 @@
 package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
-import com.orch.app.chat.ChatRow
+import com.orch.app.chat.TimelineSnapshot
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.TimelineBlock
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.RunInfo
 import com.orch.app.protocol.model.RunStatus
@@ -38,8 +37,7 @@ data class ChatUi(
     val thread: ThreadSummary? = null,
     val activeRun: RunInfo? = null,
     val taskStatus: ThreadStatus? = null,
-    val blocks: List<TimelineBlock> = emptyList(),
-    val rows: List<ChatRow> = emptyList(),
+    val timeline: TimelineSnapshot = TimelineSnapshot.Empty,
     val pendingInteractions: List<Interaction> = emptyList(),
     val appliedSeq: Long = 0L,
     val promptTokens: Long = 0L,
@@ -48,10 +46,17 @@ data class ChatUi(
     val workspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
     val workspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
     val loading: Boolean = false,
-    val loadFailed: Boolean = false,
+    val loadError: String? = null,
     val sending: Boolean = false,
     val errorMessage: String? = null,
 ) {
+    val loadFailed: Boolean get() = loadError != null
+
+    internal fun controls() = ChatControls(
+        conversationKey, threadId, workspaceUri, workspaceName, loading, loadError, sending, canSend,
+        streaming, taskStatus, pendingInteractions, promptTokens, contextWindow, compacting, timeline.blocks.isNotEmpty()
+    )
+
     val streaming: Boolean
         get() = activeRun?.status == RunStatus.RUNNING || activeRun?.status == RunStatus.WAITING_INTERACTION
 
@@ -60,6 +65,27 @@ data class ChatUi(
 
     val workspaceName: String
         get() = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+}
+
+@Immutable
+data class ChatControls(
+    val conversationKey: String,
+    val threadId: String?,
+    val workspaceUri: String,
+    val workspaceName: String,
+    val loading: Boolean,
+    val loadError: String?,
+    val sending: Boolean,
+    val canSend: Boolean,
+    val streaming: Boolean,
+    val taskStatus: ThreadStatus?,
+    val pendingInteractions: List<Interaction>,
+    val promptTokens: Long,
+    val contextWindow: Long,
+    val compacting: Boolean,
+    val hasBlocks: Boolean
+) {
+    val loadFailed get() = loadError != null
 }
 
 internal const val DICTATION_LEVEL_BARS = 22

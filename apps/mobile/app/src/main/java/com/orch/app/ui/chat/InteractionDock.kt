@@ -1,8 +1,6 @@
 package com.orch.app.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,24 +12,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -42,12 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,13 +48,12 @@ import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
+import com.orch.app.ui.components.OrchExpandable
+import com.orch.app.ui.components.OrchField
 import com.orch.app.ui.components.OrchLoader
-import com.orch.app.ui.components.orchTextFieldColors
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchShapes
 import com.orch.app.ui.theme.OrchTextStyles
-import com.orch.app.ui.theme.OrchTheme
 
 @Composable
 fun InteractionSegment(
@@ -90,14 +81,13 @@ fun InteractionSegment(
 
 @Composable
 private fun SegmentHeader(glyph: String, label: String, trailing: String? = null) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Symbol(glyph = glyph, contentDescription = null, size = 18.dp, tint = colors.accentInk, filled = true)
+        Symbol(glyph = glyph, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onPrimaryContainer, filled = true)
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
@@ -108,7 +98,7 @@ private fun SegmentHeader(glyph: String, label: String, trailing: String? = null
             Text(
                 text = trailing,
                 style = OrchTextStyles.CodeSmall,
-                color = colors.textTertiary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.StartEllipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -124,12 +114,11 @@ private fun ApprovalContent(
     workspaceName: String,
     onApprove: (String, ApprovalDecision) -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     var menuOpen by remember(interaction.id) { mutableStateOf(false) }
     val chevron by animateFloatAsState(
         targetValue = if (menuOpen) 180f else 0f,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "approvalMenu"
     )
     Column(
@@ -181,29 +170,18 @@ private fun ApprovalContent(
                 modifier = Modifier.weight(1f)
             )
             Box(modifier = Modifier.weight(1.5f)) {
-                val primaryButtonColors = ButtonDefaults.buttonColors(
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary,
-                    disabledContainerColor = scheme.primary.copy(alpha = 0.5f),
-                    disabledContentColor = scheme.onPrimary
-                )
                 SplitButtonLayout(
                     leadingButton = {
                         SplitButtonDefaults.LeadingButton(
                             onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
                             enabled = !submitting,
-                            shapes = SplitButtonDefaults.leadingButtonShapesFor(ApprovalButtonHeight),
-                            colors = primaryButtonColors,
-                            elevation = null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = ApprovalButtonHeight)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             if (submitting) {
-                                OrchLoader(size = 18.dp, color = scheme.onPrimary)
+                                OrchLoader(size = 18.dp, color = scheme.primary)
                                 Spacer(Modifier.widthIn(min = 8.dp))
                             }
-                            Text(text = "Allow once", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text(text = "Allow once", style = MaterialTheme.typography.labelLarge)
                         }
                     },
                     trailingButton = {
@@ -211,10 +189,6 @@ private fun ApprovalContent(
                             checked = menuOpen,
                             onCheckedChange = { menuOpen = it },
                             enabled = !submitting,
-                            shapes = SplitButtonDefaults.trailingButtonShapesFor(ApprovalButtonHeight),
-                            colors = primaryButtonColors,
-                            elevation = null,
-                            modifier = Modifier.heightIn(min = ApprovalButtonHeight)
                         ) {
                             Symbol(
                                 glyph = Symbols.ExpandMore,
@@ -229,10 +203,6 @@ private fun ApprovalContent(
                 DropdownMenu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
-                    shape = OrchShapes.Menu,
-                    containerColor = colors.menu,
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp
                 ) {
                     DropdownMenuItem(
                         leadingIcon = { Symbol(Symbols.Terminal, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
@@ -280,15 +250,12 @@ private fun ApprovalContent(
     }
 }
 
-private val ApprovalButtonHeight = 48.dp
-
 @Composable
 private fun QuestionContent(
     interaction: Interaction.Question,
     submitting: Boolean,
     onRespond: (String, String) -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
     val hasOptions = interaction.options.isNotEmpty()
@@ -354,29 +321,18 @@ private fun QuestionContent(
             }
         }
         if (allowCustom) {
-            AnimatedVisibility(visible = custom) {
-                TextField(
+            OrchExpandable(visible = custom) {
+                OrchField(
                     state = answerState,
                     enabled = !submitting,
                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    placeholder = {
-                        Text(
-                            text = "Type your answer",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textTertiary
-                        )
-                    },
+                    placeholder = "Type your answer",
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Send
                     ),
-                    onKeyboardAction = KeyboardActionHandler { send() },
-                    shape = MaterialTheme.shapes.large,
-                    colors = orchTextFieldColors(scheme.surfaceContainerHigh),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
+                    onSubmit = ::send,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
         }
@@ -391,7 +347,6 @@ private fun QuestionContent(
                 onClick = ::send,
                 enabled = canSend,
                 loading = submitting,
-                height = 40.dp
             )
         }
     }
@@ -405,32 +360,17 @@ private fun OptionRow(
     glyph: String? = null,
     content: @Composable () -> Unit
 ) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(if (selected) scheme.surfaceContainerHigh else Color.Transparent)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        if (glyph != null) {
-            Symbol(
-                glyph = glyph,
-                contentDescription = null,
-                size = 20.dp,
-                tint = if (selected) scheme.primary else OrchTheme.colors.textTertiary
-            )
-        } else {
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                enabled = enabled
-            )
-        }
-        Box(modifier = Modifier.weight(1f)) { content() }
-    }
+    ListItem(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        leadingContent = {
+            if (glyph != null) {
+                Symbol(glyph, contentDescription = null, size = 20.dp)
+            } else {
+                RadioButton(selected = selected, onClick = null, enabled = enabled)
+            }
+        },
+        content = content
+    )
 }
