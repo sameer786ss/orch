@@ -142,3 +142,27 @@ jobs:
             '
             gh release upload "$tag" Orch-Windows-Setup.exe Orch-Windows-Setup.exe.sig latest.json --clobber
           fi
+
+  publish-release:
+    name: Promote Release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    needs: [build-tauri]
+    steps:
+      - name: Verify release assets and promote
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="code-v${{ inputs.version }}"
+          assets="$(gh release view "$tag" -R "${{ github.repository }}" --json assets --jq '.assets[].name')"
+          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe Orch-Windows-Setup.exe.sig latest.json; do
+            case $'\n'"$assets"$'\n' in
+              *$'\n'"$required"$'\n'*) ;;
+              *)
+                echo "Missing required release asset: $required" >&2
+                exit 1
+                ;;
+            esac
+          done
+          gh release edit "$tag" -R "${{ github.repository }}" --draft=false --latest
