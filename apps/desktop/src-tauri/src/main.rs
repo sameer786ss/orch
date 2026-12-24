@@ -172,10 +172,7 @@ fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn check_for_updates(
-    app: AppHandle,
-    state: State<'_, DesktopAppState>,
-) -> Result<UpdaterStatusPayload, String> {
+async fn check_for_updates(app: AppHandle) -> Result<UpdaterStatusPayload, String> {
     if cfg!(debug_assertions) {
         return Ok(UpdaterStatusPayload {
             status: "idle".to_string(),
@@ -190,7 +187,7 @@ async fn check_for_updates(
         version: String,
     }
 
-    let resp = match state.local.http.get(RELEASES_LATEST_JSON_URL).send().await {
+    let resp = match reqwest::get(RELEASES_LATEST_JSON_URL).await {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             return Ok(UpdaterStatusPayload {
