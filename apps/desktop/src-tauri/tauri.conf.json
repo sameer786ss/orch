@@ -2,12 +2,13 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Orch",
   "version": "2.0.0",
-  "identifier": "dev.orch.desktop",
+  "identifier": "code.orch.live",
   "build": {
     "beforeDevCommand": "pnpm --filter @orch/ui dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm --filter @orch/ui build",
-    "frontendDist": "../../ui/dist"
+    "frontendDist": "../../ui/dist",
+    "removeUnusedCommands": true
   },
   "app": {
     "withGlobalTauri": true,
@@ -21,7 +22,11 @@
         "minHeight": 480,
         "backgroundColor": "#0a0909",
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 13
+        }
       }
     ],
     "security": {

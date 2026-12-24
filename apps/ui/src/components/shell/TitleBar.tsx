@@ -26,17 +26,17 @@ function Crumb() {
   const requestDelete = useDeleteThread((s) => s.request);
   const { label } = useCurrentWorkspace();
 
-  if (view === "integrations") return <span className="crumb-title">Integrations</span>;
-  if (isHome) return <span className="crumb-title">New thread</span>;
+  if (view === "integrations") return <span className="crumb-title" data-tauri-drag-region="">Integrations</span>;
+  if (isHome) return <span className="crumb-title" data-tauri-drag-region="">New thread</span>;
   const title = thread?.title || "New conversation";
 
   return (
     <>
-      <span className="crumb-ws">
+      <span className="crumb-ws" data-tauri-drag-region="">
         <Icon name={runtime.target === "cloud" ? "cloud" : "folder"} />
-        <span className="truncate">{thread?.workspaceLabel ?? label}</span>
+        <span className="truncate" data-tauri-drag-region="">{thread?.workspaceLabel ?? label}</span>
       </span>
-      <span className="crumb-sep">/</span>
+      <span className="crumb-sep" data-tauri-drag-region="">/</span>
       <Menu>
         <MenuTrigger asChild>
           <button type="button" className="crumb-title" disabled={!threadId}>
@@ -61,9 +61,9 @@ function StageControls() {
   const panelOpen = useArtifactsStore((s) => s.panelOpen);
   const setPanelOpen = useArtifactsStore((s) => s.setPanelOpen);
   return (
-    <div className="titlebar-main">
+    <div className="titlebar-main" data-tauri-drag-region="">
       <Crumb />
-      <span className="grow" />
+      <span className="grow" data-tauri-drag-region="" />
       {runtime.supportsUpdater && <UpdateBadge />}
       {view === "chat" && (
         <IconButton size="sm" label={panelOpen ? "Hide workbench" : "Show workbench"} active={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
@@ -79,18 +79,18 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
   const toggleSidebar = useShell((s) => s.toggleSidebar);
   const showPalette = usePalette((s) => s.show);
   return (
-    <header className="titlebar" data-side={(shell && sidebarOpen) || undefined}>
-      <div className="titlebar-side">
-        {runtime.showTrafficSpacer && <div className="traffic" />}
+    <header className="titlebar" data-tauri-drag-region="" data-side={(shell && sidebarOpen) || undefined}>
+      <div className="titlebar-side" data-tauri-drag-region="">
+        {runtime.showTrafficSpacer && <div className="traffic" data-tauri-drag-region="" />}
         {runtime.showWindowBrand && (
-          <span className="titlebar-brand">
+          <span className="titlebar-brand" data-tauri-drag-region="">
             <img src="/icon.png" alt="" />
             <span>Orch</span>
           </span>
         )}
         {shell && (
           <>
-            <span className="grow" />
+            <span className="grow" data-tauri-drag-region="" />
             <IconButton size="sm" label="Search" tip={`Search threads, files and commands (${MOD}K)`} onClick={() => showPalette("all")}>
               <Icon name="search" />
             </IconButton>

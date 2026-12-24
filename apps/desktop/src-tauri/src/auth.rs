@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-const KEYRING_SERVICE: &str = "dev.orch.desktop";
+const KEYRING_SERVICE: &str = "Orch";
 const KEYRING_ACCOUNT: &str = "auth_tokens";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,10 +170,10 @@ impl DesktopAuthVault {
             .build()
             .map_err(|e| OrchError::internal(format!("Failed to build auth HTTP client: {e}")))?;
 
-        let api_key = std::env::var("FIREBASE_API_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let api_key = option_env!("FIREBASE_API_KEY")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
 
         let initial = load_from_keyring();
 

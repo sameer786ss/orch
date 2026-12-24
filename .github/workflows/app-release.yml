@@ -27,13 +27,14 @@ jobs:
             echo "${JAVA_HOME_21_X64}/bin" >> "$GITHUB_PATH"
           fi
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          gradle-version: "9.3.1"
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-cleanup: on-success
 

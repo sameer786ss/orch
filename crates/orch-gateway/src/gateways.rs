@@ -458,15 +458,16 @@ impl CloudGateways {
             .header("x-api-key", &self.config.composio_api_key)
             .json(&json!({
                 "user_id": user_id,
-                "manage_connections": true
+                "manage_connections": { "enabled": true }
             }))
             .send()
             .await
             .map_err(|e| OrchError::upstream(format!("Composio session create failed: {e}")))?;
         if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
             return Err(OrchError::upstream(format!(
-                "Composio session HTTP {}",
-                resp.status()
+                "Composio session HTTP {status}: {detail}"
             )));
         }
         let body: Value = resp

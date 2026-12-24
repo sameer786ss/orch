@@ -16,27 +16,30 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: "1.100.1"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cloud-server
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build release orch-cloud binary
-        run: cargo build --release --bin orch-cloud
+        run: cargo build --locked --profile server --bin orch-cloud
 
       - name: Assemble ultra-lean deployment bundle
         run: |
           set -euo pipefail
-          test -x target/release/orch-cloud
+          test -x target/server/orch-cloud
           rm -rf /tmp/orch-deploy /tmp/orch-deploy.tar.gz
           mkdir -p /tmp/orch-deploy/infra
-          cp target/release/orch-cloud /tmp/orch-deploy/orch-cloud
+          cp target/server/orch-cloud /tmp/orch-deploy/orch-cloud
           chmod 755 /tmp/orch-deploy/orch-cloud
           cp infra/cloud/orch.service /tmp/orch-deploy/infra/orch.service
           cp infra/cloud/Caddyfile /tmp/orch-deploy/infra/Caddyfile
