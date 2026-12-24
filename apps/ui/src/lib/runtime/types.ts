@@ -84,4 +84,9 @@ export interface AppRuntime {
   };
   auth: AuthRuntime;
   updater?: UpdaterRuntime;
+  readonly windowControls?: {
+    minimize: () => Promise<void>;
+    toggleMaximize: () => Promise<void>;
+    close: () => Promise<void>;
+  };
 }

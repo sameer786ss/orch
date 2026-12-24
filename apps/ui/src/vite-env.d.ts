@@ -17,6 +17,13 @@ export interface TauriGlobalApi {
       handler: (event: TauriEvent<T>) => void,
     ) => Promise<() => void>;
   };
+  window: {
+    getCurrentWindow: () => {
+      minimize: () => Promise<void>;
+      toggleMaximize: () => Promise<void>;
+      close: () => Promise<void>;
+    };
+  };
 }
 
 export interface TauriUpdaterPayload {

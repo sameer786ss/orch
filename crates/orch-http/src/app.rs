@@ -247,9 +247,13 @@ fn build_cors_layer(allowed_origins: &[&str]) -> CorsLayer {
 
     let origin_rule = if parsed_origins.is_empty() {
         AllowOrigin::predicate(|origin, _| {
-            origin
-                .to_str()
-                .is_ok_and(|s| s.starts_with("http://localhost:") || s.starts_with("http://127.0.0.1:") || s == "tauri://localhost")
+            origin.to_str().is_ok_and(|s| {
+                s.starts_with("http://localhost:")
+                    || s.starts_with("http://127.0.0.1:")
+                    || s == "tauri://localhost"
+                    || s == "http://tauri.localhost"
+                    || s == "https://tauri.localhost"
+            })
         })
     } else {
         AllowOrigin::list(parsed_origins)

@@ -74,6 +74,45 @@ function StageControls() {
   );
 }
 
+function WindowControls() {
+  const controls = runtime.windowControls;
+  if (!controls) return null;
+  return (
+    <div className="win-controls" aria-label="Window controls">
+      <button
+        type="button"
+        className="win-btn"
+        aria-label="Minimize"
+        onClick={() => void controls.minimize()}
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="win-btn"
+        aria-label="Maximize"
+        onClick={() => void controls.toggleMaximize()}
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="win-btn win-btn-close"
+        aria-label="Close"
+        onClick={() => void controls.close()}
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path d="M1.5 1.5l7 7m0-7l-7 7" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export function TitleBar({ shell = false }: { shell?: boolean }) {
   const sidebarOpen = useShell((s) => s.sidebarOpen);
   const toggleSidebar = useShell((s) => s.toggleSidebar);
@@ -100,7 +139,8 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
           </>
         )}
       </div>
-      {shell && <StageControls />}
+      {shell ? <StageControls /> : <span className="grow" data-tauri-drag-region="" />}
+      <WindowControls />
     </header>
   );
 }

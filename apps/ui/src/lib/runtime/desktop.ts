@@ -407,5 +407,14 @@ export function createDesktopRuntime(): AppRuntime {
         await invokeTauri<boolean>("install_update");
       },
     },
+    ...(isWin
+      ? {
+          windowControls: {
+            minimize: () => getTauri().window.getCurrentWindow().minimize(),
+            toggleMaximize: () => getTauri().window.getCurrentWindow().toggleMaximize(),
+            close: () => getTauri().window.getCurrentWindow().close(),
+          },
+        }
+      : {}),
   };
 }

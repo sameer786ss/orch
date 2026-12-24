@@ -485,6 +485,8 @@ fn main() {
             .map_err(|e| std::io::Error::other(e.to_string()))?;
 
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                let _ = win.set_decorations(false);
                 emit_window_state(&win);
             }
 
