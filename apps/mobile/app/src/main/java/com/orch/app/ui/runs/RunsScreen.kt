@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +64,7 @@ fun RunsScreen(
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val filterEntry = remember(entries, filterUri) { entries.findEntry(filterUri) }
     val nowMillis = rememberNowMillis()
+    val listState = rememberLazyListState()
 
     LaunchedEffect(workspacesLoaded, filterEntry, filterUri) {
         if (workspacesLoaded && filterUri != null && filterEntry == null) filterUri = null
@@ -75,6 +77,7 @@ fun RunsScreen(
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { visible.isNotEmpty() && listState.canScrollBackward },
         topBar = {
             HomeTopBar(
                 user = user,
@@ -115,6 +118,7 @@ fun RunsScreen(
                 glyph = Symbols.Stacks,
             )
             else -> LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth)

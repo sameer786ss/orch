@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -58,6 +59,7 @@ fun SearchScreen(
 ) {
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
     val searchState = rememberTextFieldState()
     val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
     val nowMillis = rememberNowMillis()
@@ -79,6 +81,7 @@ fun SearchScreen(
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { query.isNotEmpty() && listState.canScrollBackward },
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 OrchTopBar(
@@ -120,6 +123,7 @@ fun SearchScreen(
             )
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth)

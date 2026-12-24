@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -77,6 +78,7 @@ fun WorkspacesScreen(
     val deletingKey = remember(deletingWorkspaceUri) { deletingWorkspaceUri?.let { normalizeWorkspacePath(it) } }
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingEntry = remember(entries, pendingDelete) { entries.findEntry(pendingDelete) }
+    val listState = rememberLazyListState()
     val urlState = rememberTextFieldState()
     val submitUrl = {
         val url = urlState.text.toString().trim().takeIf { it.isNotEmpty() }
@@ -86,6 +88,7 @@ fun WorkspacesScreen(
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { listState.canScrollBackward },
         topBar = {
             HomeTopBar(
                 user = user,
@@ -127,6 +130,7 @@ fun WorkspacesScreen(
             return@OrchScaffold
         }
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
             modifier = Modifier
                 .widthIn(max = OrchDimens.ContentMaxWidth)

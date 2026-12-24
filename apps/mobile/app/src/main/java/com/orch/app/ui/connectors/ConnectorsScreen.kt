@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -119,6 +120,7 @@ fun ConnectorsScreen(
     onAccount: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val listState = rememberLazyListState()
     val searchState = rememberTextFieldState()
     val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
     var filter by rememberSaveable { mutableStateOf(FilterAll) }
@@ -176,6 +178,7 @@ fun ConnectorsScreen(
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { listState.canScrollBackward },
         topBar = {
             HomeTopBar(
                 user = user,
@@ -201,6 +204,7 @@ fun ConnectorsScreen(
         }
     ) {
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
             modifier = Modifier
                 .widthIn(max = OrchDimens.ContentMaxWidth)

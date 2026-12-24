@@ -139,9 +139,11 @@ fun ChatScreen(
     var showUsage by rememberSaveable(chat.conversationKey) { mutableStateOf(false) }
     val isNewRun = chat.threadId == null && !chat.loading && !chat.loadFailed && !chat.sending
     val isDefaultWorkspace = isScratchWorkspace(chat.workspaceUri)
+    val listState = key(chat.conversationKey) { rememberLazyListState() }
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { listState.canScrollBackward },
         topBar = {
             OrchTopBar(
                 leading = {
@@ -305,7 +307,7 @@ fun ChatScreen(
                         )
                     }
                     Box(Modifier.weight(1f)) {
-                        MessageList(current, actions.onOpenWork, actions.onOpenFile)
+                        MessageList(current, listState, actions.onOpenWork, actions.onOpenFile)
                     }
                 }
             }
@@ -350,11 +352,11 @@ private suspend fun LazyListState.scrollToBottomExact() {
 @Composable
 private fun BoxScope.MessageList(
     projection: TimelineRows,
+    listState: LazyListState,
     onOpenWork: (WorkRow) -> Unit,
     onOpenFile: (String) -> Unit
 ) {
     val rows = projection.rows
-    val listState = rememberLazyListState()
     var follow by rememberSaveable { mutableStateOf(true) }
     var lastPrompt by rememberSaveable { mutableStateOf(projection.latestPrompt) }
     val showJump by remember(listState) { derivedStateOf { !follow && listState.canScrollForward } }

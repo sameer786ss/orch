@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -76,6 +77,7 @@ fun WorkspaceScreen(
     val scheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
     val nowMillis = rememberNowMillis()
+    val listState = rememberLazyListState()
     val groups = remember(sessions) { groupRuns(sessions) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +89,7 @@ fun WorkspaceScreen(
 
     OrchScaffold(
         snackbarHostState = snackbarHostState,
+        scrolled = { listState.canScrollBackward },
         topBar = {
             OrchTopBar(
                 leading = {
@@ -136,6 +139,7 @@ fun WorkspaceScreen(
         }
     ) {
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(bottom = OrchDimens.ListBottom),
             modifier = Modifier
                 .widthIn(max = OrchDimens.ContentMaxWidth)
