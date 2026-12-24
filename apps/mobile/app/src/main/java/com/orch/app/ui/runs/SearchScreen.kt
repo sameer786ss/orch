@@ -14,11 +14,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.model.WorkspaceRef
@@ -45,6 +46,7 @@ fun SearchScreen(
     onOpenWorkspace: (String) -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val searchState = rememberTextFieldState()
     val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
@@ -64,8 +66,9 @@ fun SearchScreen(
     }
 
     LaunchedEffect(Unit) {
-        withFrameNanos {}
+        delay(220)
         focusRequester.requestFocus()
+        keyboardController?.show()
     }
 
     OrchListScaffold(

@@ -245,7 +245,7 @@ fun OrchApp(
 
     LaunchedEffect(route.key, tab, sheet) {
         predictiveBackProgress = 0f
-        if (route != Route.Chat) focusManager.clearFocus()
+        if (route != Route.Chat && route != Route.Search) focusManager.clearFocus()
         OrchSentry.addBreadcrumb(
             category = "navigation",
             message = "View changed",
@@ -494,8 +494,8 @@ private fun HomeTabs(
     val tabStates: SaveableStateHolder = rememberSaveableStateHolder()
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
-    val imeVisible by remember(density, imeInsets) {
-        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    val imeVisible by remember(density, imeInsets, tab) {
+        derivedStateOf { tab == HomeTab.Connectors && imeInsets.getBottom(density) > 0 }
     }
     val motion = MaterialTheme.motionScheme
     Column(modifier = Modifier.fillMaxSize()) {
