@@ -542,7 +542,8 @@ async fn doc_gateway_chat_completions() {}
     info(
         title = "Orch Cloud & Local API",
         version = ORCH_VERSION,
-        description = "Unified Orch API for Cloud (Postgres + E2B) and Local (SQLite + Local OS) built on Rust, Axum 0.8, and utoipa."
+        description = "Unified Orch API for Cloud (Postgres + E2B) and Local (SQLite + Local OS) built on Rust, Axum 0.8, and utoipa.",
+        license(name = "Proprietary", identifier = "LicenseRef-Proprietary")
     ),
     paths(
         doc_health,

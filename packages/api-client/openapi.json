@@ -4,7 +4,8 @@
     "title": "Orch Cloud & Local API",
     "description": "Unified Orch API for Cloud (Postgres + E2B) and Local (SQLite + Local OS) built on Rust, Axum 0.8, and utoipa.",
     "license": {
-      "name": ""
+      "name": "Proprietary",
+      "identifier": "LicenseRef-Proprietary"
     },
     "version": "2.0.0"
   },
