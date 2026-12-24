@@ -647,6 +647,9 @@ pub async fn start_local_server(
             .await
             .map_err(|e| OrchError::internal(format!("Failed to create the data directory: {e}")))?;
     }
+    tokio::fs::create_dir_all(&default_workspace_dir)
+        .await
+        .map_err(|e| OrchError::internal(format!("Failed to create the default workspace directory: {e}")))?;
     let storage = Storage::open_sqlite(db_path).await?;
 
     let events = Arc::new(UserEventHub::default());
