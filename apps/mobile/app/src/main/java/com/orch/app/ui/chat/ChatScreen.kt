@@ -125,8 +125,7 @@ fun ChatScreen(
     dictation: DictationUi,
     dictationLevels: StateFlow<List<Float>>,
     dictationCommands: Flow<DictationCommand>,
-    launch: ComposerLaunch?,
-    onConsumed: (ComposerLaunch) -> Unit,
+    requests: Flow<ComposerRequest>,
     snackbarHostState: SnackbarHostState?,
     actions: ChatScreenActions
 ) {
@@ -281,8 +280,7 @@ fun ChatScreen(
                         dictation = dictation,
                         dictationLevels = dictationLevels,
                         dictationCommands = dictationCommands,
-                        launch = launch,
-                        onConsumed = onConsumed,
+                        requests = requests,
                         actions = actions.composer,
                     )
                 }

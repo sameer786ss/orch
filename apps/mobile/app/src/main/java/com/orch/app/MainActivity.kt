@@ -31,8 +31,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
+import com.orch.app.data.AuthUser
 import com.orch.app.data.OrchPreferences
 import com.orch.app.notifications.OrchFirebaseMessagingService
 import com.orch.app.protocol.OrchNetwork
@@ -223,7 +227,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class RootStage { Splash, Auth, Workspace }
+private sealed interface RootStage {
+    data object Splash : RootStage
+    data object Auth : RootStage
+    data class Workspace(val user: AuthUser, val sessionId: Long) : RootStage {
+        val sessionKey: String get() = "${user.id}:$sessionId"
+    }
+}
 
 private class UserViewModelScope : ViewModel() {
     private val stores = HashMap<String, ViewModelStoreOwner>()
@@ -266,22 +276,11 @@ private fun AppRoot(
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
-    val lastUser = remember { mutableStateOf(user) }
-    val sessionEpoch = remember { mutableStateOf(0L) }
-    val activeSessionKey = remember { mutableStateOf<String?>(null) }
+    var sessionId by rememberSaveable { mutableLongStateOf(0L) }
 
-    LaunchedEffect(user) {
-        if (user != null) {
-            val nextKey = "${user!!.id}:${sessionEpoch.value}"
-            if (activeSessionKey.value == null || !activeSessionKey.value!!.startsWith("${user!!.id}:")) {
-                sessionEpoch.value += 1
-                activeSessionKey.value = "${user!!.id}:${sessionEpoch.value}"
-            } else if (activeSessionKey.value != nextKey) {
-                activeSessionKey.value = nextKey
-            }
-            lastUser.value = user
-        } else {
-            activeSessionKey.value = null
+    LaunchedEffect(user?.id) {
+        if (user == null) {
+            sessionId += 1
             onClearPendingEvents()
         }
     }
@@ -300,8 +299,9 @@ private fun AppRoot(
     val stage = when {
         !initialized -> RootStage.Splash
         user == null -> RootStage.Auth
-        else -> RootStage.Workspace
+        else -> RootStage.Workspace(user!!, sessionId)
     }
+    val latestActiveKey by rememberUpdatedState((stage as? RootStage.Workspace)?.sessionKey)
 
     Box(
         modifier = Modifier
@@ -310,6 +310,13 @@ private fun AppRoot(
     ) {
         AnimatedContent(
             targetState = stage,
+            contentKey = { target ->
+                when (target) {
+                    RootStage.Splash -> "splash"
+                    RootStage.Auth -> "auth"
+                    is RootStage.Workspace -> target.sessionKey
+                }
+            },
             transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
             label = "appRootStage"
         ) { currentStage ->
@@ -322,16 +329,13 @@ private fun AppRoot(
                         onSignIn = onStartSignIn
                     )
                 }
-                RootStage.Workspace -> {
-                    val current = user ?: lastUser.value ?: return@AnimatedContent
-                    val sessionKey = remember(current.id) {
-                        activeSessionKey.value?.takeIf { it.startsWith("${current.id}:") }
-                            ?: "${current.id}:${sessionEpoch.value}"
-                    }
+                is RootStage.Workspace -> {
+                    val current = user ?: currentStage.user
+                    val sessionKey = currentStage.sessionKey
                     val owner = remember(sessionKey) { userScope.ownerFor(sessionKey) }
                     DisposableEffect(sessionKey) {
                         onDispose {
-                            if (activeSessionKey.value != sessionKey) {
+                            if (latestActiveKey != sessionKey) {
                                 userScope.release(sessionKey)
                             }
                         }

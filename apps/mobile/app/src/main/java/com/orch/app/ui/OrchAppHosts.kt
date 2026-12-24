@@ -18,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.orch.app.chat.TimelineRows
 import com.orch.app.chat.TimelineSnapshot
@@ -27,7 +29,7 @@ import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.chat.ChatScreenActions
 import com.orch.app.ui.chat.ComposerActions
-import com.orch.app.ui.chat.ComposerLaunch
+import com.orch.app.ui.chat.ComposerRequest
 import com.orch.app.ui.chat.WorkPanelContent
 import com.orch.app.ui.components.ArtifactPanelContent
 import com.orch.app.ui.components.OrchCenteredLoader
@@ -55,8 +57,10 @@ import com.orch.app.ui.workspaces.WorkspacesScreen
 import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.sessionsInWorkspace
 import com.orch.app.ui.workspaces.workspaceEntries
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 internal enum class Sheet { None, Attach, NewWorkspace, Models, Account, WorkspacePicker }
@@ -182,8 +186,10 @@ internal fun WorkspaceRouteHost(
     val entries = remember(workspace.workspaces) { workspaceEntries(workspace.workspaces) }
     val entry = remember(entries, uri) { entries.findEntry(uri) }
     if (entry == null) {
-        if (workspace.workspaceSync == SyncState.Ready && LocalDestinationActive.current) {
-            LaunchedEffect(uri) {
+        if (workspace.workspaceSync == SyncState.Ready) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            LaunchedEffect(uri, lifecycleOwner) {
+                lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 vm.emitNotice("This workspace is unavailable.")
                 onBack()
             }
@@ -223,8 +229,7 @@ internal fun WorkspaceRouteHost(
 internal fun ChatPaneHost(
     vm: OrchViewModel,
     user: UserIdentity,
-    launch: ComposerLaunch?,
-    onConsumed: (ComposerLaunch) -> Unit,
+    requests: Flow<ComposerRequest>,
     snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
     onAttach: () -> Unit,
@@ -302,8 +307,7 @@ internal fun ChatPaneHost(
         dictation = dictation,
         dictationLevels = vm.dictationLevels,
         dictationCommands = vm.dictationCommands,
-        launch = launch,
-        onConsumed = onConsumed,
+        requests = requests,
         snackbarHostState = snackbarHostState,
         actions = actions
     )

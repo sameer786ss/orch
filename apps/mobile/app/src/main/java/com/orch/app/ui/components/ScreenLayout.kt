@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import com.orch.app.ui.LocalDestinationActive
 import com.orch.app.ui.theme.OrchDimens
 
 @Composable
@@ -69,7 +68,6 @@ fun OrchScaffold(
     bottomBar: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
-    val active = LocalDestinationActive.current
     val surface = MaterialTheme.colorScheme.surface
     val isScrolled by remember(scrolled) { derivedStateOf(scrolled) }
     val fadeAlpha by animateFloatAsState(
@@ -78,11 +76,7 @@ fun OrchScaffold(
         label = "topEdgeFade"
     )
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-    val bottomInsets = if (active) {
-        WindowInsets.navigationBars.union(WindowInsets.ime)
-    } else {
-        WindowInsets.navigationBars
-    }
+    val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
     Scaffold(
         containerColor = surface,
         topBar = topBar,

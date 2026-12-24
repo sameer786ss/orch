@@ -43,7 +43,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.orch.app.ui.LocalDestinationActive
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
@@ -74,7 +73,6 @@ fun OrchSheet(
     dismissible: Boolean = true,
     content: @Composable ColumnScope.(SheetActions) -> Unit
 ) {
-    if (!LocalDestinationActive.current) return
     val latestDismissible by rememberUpdatedState(dismissible)
     val latestDismiss by rememberUpdatedState(onDismiss)
     val scope = rememberCoroutineScope()
@@ -101,12 +99,12 @@ fun OrchSheet(
         SheetActions(close = { finish { latestDismiss() } }, finish = finish)
     }
     ModalBottomSheet(
-        onDismissRequest = { if (latestDismissible && !closing) latestDismiss() },
+        onDismissRequest = { if (latestDismissible) latestDismiss() },
         sheetState = sheetState,
-        sheetGesturesEnabled = dismissible && !closing,
+        sheetGesturesEnabled = dismissible,
         properties = ModalBottomSheetProperties(
-            shouldDismissOnBackPress = dismissible && !closing,
-            shouldDismissOnClickOutside = dismissible && !closing
+            shouldDismissOnBackPress = dismissible,
+            shouldDismissOnClickOutside = dismissible
         ),
         shape = OrchShapes.Sheet,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

@@ -20,7 +20,10 @@ import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,8 +83,8 @@ class AuthManager private constructor(context: Context) {
     private var pendingPkce: PendingPkce? = null
     @Volatile
     private var profileSynced = false
-    @Volatile
-    private var authEpoch = 0L
+    private var authJob: Job? = null
+    private var profileJob: Job? = null
     @Volatile
     private var sessionResetOwner: Any? = null
     @Volatile
@@ -94,7 +97,7 @@ class AuthManager private constructor(context: Context) {
         if (existing != null) {
             _user.value = existing.toAuthUser()
             _initialized.value = true
-            scope.launch { refreshProfileInternal() }
+            profileJob = scope.launch { refreshProfileInternal() }
         } else {
             _initialized.value = true
         }
@@ -117,51 +120,51 @@ class AuthManager private constructor(context: Context) {
     }
 
     suspend fun createSignInUri(): Uri? {
-        val epoch = synchronized(stateLock) {
+        val deferred = synchronized(stateLock) {
             if (_signingIn.value) return null
             _error.value = null
             _signingIn.value = true
-            ++authEpoch
+            scope.async {
+                OrchSentry.addBreadcrumb("auth", "Starting mobile OAuth sign-in")
+                val pkce = generatePkce()
+                val attempt = PendingPkce(
+                    codeVerifier = pkce.codeVerifier,
+                    state = pkce.state
+                )
+                pkceMutex.withLock {
+                    ensureActive()
+                    preferences.setPendingPkce(attempt.codeVerifier, attempt.state)
+                    pendingPkce = attempt
+                }
+                buildSigninUri(
+                    webBase = OrchNetwork.webAppBaseUrl,
+                    platform = "android",
+                    redirectUri = callbackUri(),
+                    codeChallenge = pkce.codeChallenge,
+                    state = pkce.state
+                )
+            }.also { authJob = it }
         }
         return try {
-            OrchSentry.addBreadcrumb("auth", "Starting mobile OAuth sign-in")
-            val pkce = generatePkce()
-            val attempt = PendingPkce(
-                codeVerifier = pkce.codeVerifier,
-                state = pkce.state
-            )
-            val saved = pkceMutex.withLock {
-                if (authEpoch != epoch) return@withLock false
-                preferences.setPendingPkce(attempt.codeVerifier, attempt.state)
-                if (authEpoch != epoch) {
-                    preferences.clearPendingPkce()
-                    return@withLock false
-                }
-                pendingPkce = attempt
-                true
-            }
-            if (!saved) {
+            deferred.await().also {
                 synchronized(stateLock) {
-                    if (authEpoch == epoch) _signingIn.value = false
+                    if (authJob === deferred) authJob = null
                 }
-                return null
             }
-            buildSigninUri(
-                webBase = OrchNetwork.webAppBaseUrl,
-                platform = "android",
-                redirectUri = callbackUri(),
-                codeChallenge = pkce.codeChallenge,
-                state = pkce.state
-            )
         } catch (ce: CancellationException) {
             synchronized(stateLock) {
-                if (authEpoch == epoch) _signingIn.value = false
+                if (authJob === deferred) {
+                    authJob = null
+                    _signingIn.value = false
+                }
             }
+            deferred.cancel()
             throw ce
         } catch (err: Throwable) {
             OrchSentry.captureError(err, area = "auth", action = "start_sign_in")
             synchronized(stateLock) {
-                if (authEpoch == epoch) {
+                if (authJob === deferred) {
+                    authJob = null
                     _signingIn.value = false
                     _error.value = err.localizedMessage ?: "Unable to start sign-in."
                 }
@@ -172,7 +175,8 @@ class AuthManager private constructor(context: Context) {
 
     fun cancelSignIn() {
         synchronized(stateLock) {
-            authEpoch += 1
+            authJob?.cancel()
+            authJob = null
             _signingIn.value = false
         }
         scheduleClearPendingPkce()
@@ -180,7 +184,8 @@ class AuthManager private constructor(context: Context) {
 
     fun failSignIn(message: String) {
         synchronized(stateLock) {
-            authEpoch += 1
+            authJob?.cancel()
+            authJob = null
             _signingIn.value = false
             _error.value = message
         }
@@ -192,100 +197,85 @@ class AuthManager private constructor(context: Context) {
         val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
         val code = uri.getQueryParameter("code")
         val state = uri.getQueryParameter("state")
-        val epoch = synchronized(stateLock) {
+        synchronized(stateLock) {
+            authJob?.cancel()
             _error.value = null
             _signingIn.value = true
-            ++authEpoch
-        }
-
-        scope.launch {
-            val attempt = consumePendingPkce()
-            if (authEpoch != epoch) return@launch
-            if (attempt == null || state.isNullOrBlank() || state != attempt.state) {
-                OrchSentry.captureMessage(
-                    message = "Mobile sign-in PKCE verification failed",
-                    area = "auth",
-                    action = "callback_pkce_mismatch",
-                    extras = mapOf(
-                        "hasAttempt" to (attempt != null),
-                        "hasCode" to !code.isNullOrBlank(),
-                        "stateMatches" to (state != null && state == attempt?.state)
+            lateinit var job: Job
+            job = scope.launch {
+                val attempt = consumePendingPkce()
+                if (attempt == null || state.isNullOrBlank() || state != attempt.state) {
+                    OrchSentry.captureMessage(
+                        message = "Mobile sign-in PKCE verification failed",
+                        area = "auth",
+                        action = "callback_pkce_mismatch",
+                        extras = mapOf(
+                            "hasAttempt" to (attempt != null),
+                            "hasCode" to !code.isNullOrBlank(),
+                            "stateMatches" to (state != null && state == attempt?.state)
+                        )
                     )
-                )
-                synchronized(stateLock) {
-                    if (authEpoch == epoch) {
-                        _signingIn.value = false
-                        _error.value = "Sign-in verification failed. Please try again."
-                    }
+                    finishCallbackFailure("Sign-in verification failed. Please try again.", job)
+                    return@launch
                 }
-                return@launch
-            }
-            if (!err.isNullOrBlank()) {
-                OrchSentry.captureMessage("OAuth callback returned error", area = "auth", action = "callback_error")
-                synchronized(stateLock) {
-                    if (authEpoch == epoch) {
-                        _signingIn.value = false
-                        _error.value = err
-                    }
+                if (!err.isNullOrBlank()) {
+                    OrchSentry.captureMessage("OAuth callback returned error", area = "auth", action = "callback_error")
+                    finishCallbackFailure(err, job)
+                    return@launch
                 }
-                return@launch
-            }
-            if (code.isNullOrBlank()) {
-                synchronized(stateLock) {
-                    if (authEpoch == epoch) {
-                        _signingIn.value = false
-                        _error.value = "Sign-in verification failed. Please try again."
-                    }
+                if (code.isNullOrBlank()) {
+                    finishCallbackFailure("Sign-in verification failed. Please try again.", job)
+                    return@launch
                 }
-                return@launch
-            }
-            var signedInFirebase = false
-            runCatchingSuspend {
-                val exchanged = api.exchangeAuth(
-                    AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
-                )
-                val result = awaitTask(firebaseAuth.signInWithCustomToken(exchanged.customToken))
-                signedInFirebase = true
-                val fbUser = result.user ?: firebaseAuth.currentUser
-                    ?: throw apiError(401, "Failed to establish Firebase session", OrchErrorCodes.UNAUTHENTICATED)
-                awaitTask(fbUser.getIdToken(true))
-                AuthUser(
-                    id = exchanged.user.id,
-                    email = exchanged.user.email?.takeIf { it.isNotBlank() } ?: fbUser.email,
-                    displayName = exchanged.user.displayName?.takeIf { it.isNotBlank() } ?: fbUser.displayName,
-                    photoUrl = exchanged.user.photoUrl?.trim()?.takeIf { it.isNotEmpty() } ?: fbUser.photoUrl?.toString()
-                )
-            }.onSuccess { authUser ->
-                if (authEpoch != epoch) {
+                var signedInFirebase = false
+                try {
+                    val exchanged = api.exchangeAuth(
+                        AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
+                    )
+                    val result = awaitTask(firebaseAuth.signInWithCustomToken(exchanged.customToken))
+                    signedInFirebase = true
+                    val fbUser = result.user ?: firebaseAuth.currentUser
+                        ?: throw apiError(401, "Failed to establish Firebase session", OrchErrorCodes.UNAUTHENTICATED)
+                    awaitTask(fbUser.getIdToken(true))
+                    val authUser = AuthUser(
+                        id = exchanged.user.id,
+                        email = exchanged.user.email?.takeIf { it.isNotBlank() } ?: fbUser.email,
+                        displayName = exchanged.user.displayName?.takeIf { it.isNotBlank() } ?: fbUser.displayName,
+                        photoUrl = exchanged.user.photoUrl?.trim()?.takeIf { it.isNotEmpty() } ?: fbUser.photoUrl?.toString()
+                    )
+                    withContext(Dispatchers.Main.immediate) {
+                        synchronized(stateLock) {
+                            if (authJob !== job) return@withContext
+                            authJob = null
+                            profileSynced = true
+                            onSessionResetListener?.invoke()
+                            _user.value = authUser
+                            _signingIn.value = false
+                        }
+                    }
+                } catch (ce: CancellationException) {
                     if (signedInFirebase && _user.value == null && !_signingIn.value) {
                         firebaseAuth.signOut()
                     }
-                    return@onSuccess
-                }
-                profileSynced = true
-                withContext(Dispatchers.Main.immediate) {
-                    if (authEpoch != epoch) {
-                        if (_user.value == null && !_signingIn.value) {
-                            firebaseAuth.signOut()
-                        }
-                        return@withContext
+                    throw ce
+                } catch (failure: Throwable) {
+                    if (signedInFirebase && _user.value == null && !_signingIn.value) {
+                        firebaseAuth.signOut()
                     }
-                    onSessionResetListener?.invoke()
-                    _user.value = authUser
-                    _signingIn.value = false
+                    OrchSentry.captureError(failure, area = "auth", action = "exchange_auth")
+                    finishCallbackFailure(failure.toApiError().message, job)
                 }
-            }.onFailure { failure ->
-                if (signedInFirebase && _user.value == null && !_signingIn.value) {
-                    firebaseAuth.signOut()
-                }
-                if (authEpoch != epoch) return@onFailure
-                OrchSentry.captureError(failure, area = "auth", action = "exchange_auth")
-                synchronized(stateLock) {
-                    if (authEpoch == epoch) {
-                        _signingIn.value = false
-                        _error.value = failure.toApiError().message
-                    }
-                }
+            }
+            authJob = job
+        }
+    }
+
+    private fun finishCallbackFailure(message: String, job: Job) {
+        synchronized(stateLock) {
+            if (authJob === job) {
+                authJob = null
+                _signingIn.value = false
+                _error.value = message
             }
         }
     }
@@ -309,21 +299,21 @@ class AuthManager private constructor(context: Context) {
 
     fun syncProfileIfNeeded() {
         if (profileSynced || _user.value == null) return
-        scope.launch {
-            refreshProfileInternal()
+        synchronized(stateLock) {
+            if (profileJob?.isActive == true) return
+            profileJob = scope.launch { refreshProfileInternal() }
         }
     }
 
     private suspend fun refreshProfileInternal() {
         profileMutex.withLock {
             if (profileSynced) return
-            val epoch = authEpoch
             val current = _user.value ?: return
             val fetchedDto = runCatchingSuspend {
                 api.authMe()
             }.onFailure { err ->
                 if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
-                    if (authEpoch == epoch && _user.value?.id == current.id) {
+                    if (_user.value?.id == current.id) {
                         withContext(Dispatchers.Main.immediate) {
                             signOut(err.message)
                         }
@@ -338,7 +328,7 @@ class AuthManager private constructor(context: Context) {
                 displayName = fetchedDto.displayName?.takeIf { it.isNotBlank() },
                 photoUrl = fetchedDto.photoUrl?.trim()?.takeIf { it.isNotEmpty() }
             )
-            if (authEpoch != epoch || _user.value?.id != current.id || fetched.id != current.id) return
+            if (_user.value?.id != current.id || fetched.id != current.id) return
             if (fetched != current) {
                 _user.value = fetched
             }
@@ -352,7 +342,10 @@ class AuthManager private constructor(context: Context) {
 
     fun signOut(errorMessage: String? = null) {
         synchronized(stateLock) {
-            authEpoch += 1
+            authJob?.cancel()
+            authJob = null
+            profileJob?.cancel()
+            profileJob = null
             profileSynced = false
             _user.value = null
             _signingIn.value = false

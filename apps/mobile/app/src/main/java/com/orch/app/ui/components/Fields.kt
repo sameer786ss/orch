@@ -28,16 +28,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.ui.LocalDestinationActive
-import com.orch.app.ui.LocalDestinationSettled
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 
 @Composable
 fun RequestInitialFocus(requester: FocusRequester, enabled: Boolean = true) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = enabled &&
-        LocalDestinationActive.current &&
-        LocalDestinationSettled.current &&
+        lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
         LocalWindowInfo.current.isWindowFocused
     var requested by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(active, requester) {

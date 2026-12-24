@@ -60,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +86,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
@@ -109,10 +113,9 @@ import com.orch.app.ui.theme.OrchTextStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Locale
-
-class ComposerLaunch(val conversation: String, val request: ComposerRequest)
 
 sealed interface ComposerRequest {
     data object Focus : ComposerRequest
@@ -184,8 +187,7 @@ fun Composer(
     dictation: DictationUi,
     dictationLevels: StateFlow<List<Float>>,
     dictationCommands: Flow<DictationCommand>,
-    launch: ComposerLaunch?,
-    onConsumed: (ComposerLaunch) -> Unit,
+    requests: Flow<ComposerRequest>,
     actions: ComposerActions,
     modifier: Modifier = Modifier
 ) {
@@ -289,30 +291,32 @@ fun Composer(
     }
 
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(launch, state, canSend, windowFocused) {
-        if (launch == null) return@LaunchedEffect
-        if (launch.conversation != conversationKey) {
-            onConsumed(launch)
-            return@LaunchedEffect
-        }
-        if (!canSend || !windowFocused) return@LaunchedEffect
-        when (val request = launch.request) {
-            ComposerRequest.Dictate -> startDictation()
-            ComposerRequest.Focus, is ComposerRequest.Insert -> {
-                if (!focusRequester.requestFocus()) return@LaunchedEffect
-                if (request is ComposerRequest.Insert) {
-                    state.edit {
-                        val at = selection.end.coerceIn(0, length)
-                        val prefix = if (at > 0 && !asCharSequence()[at - 1].isWhitespace()) " " else ""
-                        val inserted = prefix + request.text
-                        replace(at, at, inserted)
-                        selection = TextRange(at + inserted.length)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestCanSend by rememberUpdatedState(canSend)
+    val latestWindowFocused by rememberUpdatedState(windowFocused)
+    val latestStartDictation by rememberUpdatedState(startDictation)
+    LaunchedEffect(requests, lifecycleOwner, state) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            requests.collect { request ->
+                snapshotFlow { latestCanSend && latestWindowFocused }.first { it }
+                when (request) {
+                    ComposerRequest.Dictate -> latestStartDictation()
+                    ComposerRequest.Focus, is ComposerRequest.Insert -> {
+                        focusRequester.requestFocus()
+                        if (request is ComposerRequest.Insert) {
+                            state.edit {
+                                val at = selection.end.coerceIn(0, length)
+                                val prefix = if (at > 0 && !asCharSequence()[at - 1].isWhitespace()) " " else ""
+                                val inserted = prefix + request.text
+                                replace(at, at, inserted)
+                                selection = TextRange(at + inserted.length)
+                            }
+                        }
+                        keyboardController?.show()
                     }
                 }
-                keyboardController?.show()
             }
         }
-        onConsumed(launch)
     }
 
     val submit: () -> Unit = {
