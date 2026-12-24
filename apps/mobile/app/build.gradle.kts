@@ -116,7 +116,7 @@ sentry {
 openApiGenerate {
   generatorName.set("kotlin")
   library.set("jvm-okhttp4")
-  inputSpec.set("${rootProject.projectDir}/../../packages/protocol/openapi.json")
+  inputSpec.set("${rootProject.projectDir}/../../packages/api-client/openapi.json")
   outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
   cleanupOutput.set(true)
   packageName.set("com.orch.app.protocol")
