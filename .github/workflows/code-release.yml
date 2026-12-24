@@ -42,7 +42,7 @@ jobs:
           - platform: Windows x64
             os: windows-2025-vs2026
             target: x86_64-pc-windows-msvc
-            bundle_args: ""
+            bundle_args: --bundles nsis
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -93,16 +93,52 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
 
-      - name: Build and upload Tauri bundles
-        uses: tauri-apps/tauri-action@v0
+      - name: Build Tauri bundle
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          projectPath: apps/desktop/src-tauri
-          tagName: code-v${{ inputs.version }}
-          releaseName: "Orch Desktop v${{ inputs.version }}"
-          releaseDraft: true
-          prerelease: false
-          args: --target ${{ matrix.target }} ${{ matrix.bundle_args }} --config '{"build":{"beforeBuildCommand":""}}'
+        run: |
+          set -euo pipefail
+          pnpm dlx @tauri-apps/cli@2 build --target "${{ matrix.target }}" ${{ matrix.bundle_args }} --config '{"build":{"beforeBuildCommand":""}}'
+
+      - name: Upload fixed-name release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          tag="code-v${RELEASE_VERSION}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Orch Desktop v${RELEASE_VERSION}" --notes ""
+          bundle_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          if [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            dmg="$(find "$bundle_dir/dmg" -maxdepth 1 -name '*.dmg' | head -n1)"
+            cp "$dmg" Orch-macOS-arm64.dmg
+            gh release upload "$tag" Orch-macOS-arm64.dmg --clobber
+          elif [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            dmg="$(find "$bundle_dir/dmg" -maxdepth 1 -name '*.dmg' | head -n1)"
+            cp "$dmg" Orch-macOS-x64.dmg
+            gh release upload "$tag" Orch-macOS-x64.dmg --clobber
+          else
+            exe="$(find "$bundle_dir/nsis" -maxdepth 1 -name '*-setup.exe' | head -n1)"
+            sig="$(find "$bundle_dir/nsis" -maxdepth 1 -name '*-setup.exe.sig' | head -n1)"
+            cp "$exe" Orch-Windows-Setup.exe
+            cp "$sig" Orch-Windows-Setup.exe.sig
+            export SIG_CONTENT="$(cat Orch-Windows-Setup.exe.sig)"
+            node -e '
+              const fs = require("node:fs");
+              const manifest = {
+                version: process.env.RELEASE_VERSION,
+                pub_date: new Date().toISOString(),
+                platforms: {
+                  "windows-x86_64": {
+                    signature: process.env.SIG_CONTENT,
+                    url: `https://github.com/${process.env.GH_REPO}/releases/download/code-v${process.env.RELEASE_VERSION}/Orch-Windows-Setup.exe`
+                  }
+                }
+              };
+              fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+            '
+            gh release upload "$tag" Orch-Windows-Setup.exe Orch-Windows-Setup.exe.sig latest.json --clobber
+          fi
