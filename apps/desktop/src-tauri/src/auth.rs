@@ -25,8 +25,7 @@ const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// ID tokens are refreshed this long before they expire.
 const REFRESH_MARGIN_MS: i64 = 60_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 struct StoredVaultRecord {
     refresh_token: String,
     id_token: String,
@@ -34,7 +33,21 @@ struct StoredVaultRecord {
     user: AuthUserDto,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedVaultRecord {
+    refresh_token: String,
+    user: AuthUserDto,
+}
+
 impl StoredVaultRecord {
+    fn to_persisted(&self) -> PersistedVaultRecord {
+        PersistedVaultRecord {
+            refresh_token: self.refresh_token.clone(),
+            user: self.user.clone(),
+        }
+    }
+
     fn to_tokens(&self) -> DesktopAuthTokens {
         DesktopAuthTokens {
             id_token: self.id_token.clone(),
@@ -367,13 +380,19 @@ fn load_from_keyring() -> Option<StoredVaultRecord> {
             return None;
         }
     };
-    serde_json::from_str(&raw)
+    serde_json::from_str::<PersistedVaultRecord>(&raw)
         .inspect_err(|err| tracing::warn!(error = %err, "stored desktop session is unreadable"))
         .ok()
+        .map(|persisted| StoredVaultRecord {
+            refresh_token: persisted.refresh_token,
+            id_token: String::new(),
+            expires_at: 0,
+            user: persisted.user,
+        })
 }
 
 fn save_to_keyring(record: &StoredVaultRecord) -> OrchResult<()> {
-    let serialized = serde_json::to_string(record)
+    let serialized = serde_json::to_string(&record.to_persisted())
         .map_err(|e| OrchError::internal(format!("Failed to serialize auth tokens: {e}")))?;
     keyring_entry()?
         .set_password(&serialized)
