@@ -72,26 +72,35 @@ fn kill_process_tree(pid: u32, force: bool) {
 }
 
 #[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
 fn kill_process_tree(pid: u32, _force: bool) {
+    use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
         .status();
 }
 
 /// Shell used for agent commands: PowerShell on Windows, the user's login shell elsewhere.
+#[cfg(windows)]
 fn shell_command(command: &str) -> Command {
-    if cfg!(windows) {
-        let mut c = Command::new("powershell.exe");
-        c.args(["-NoLogo", "-NoProfile", "-Command", command]);
-        c
-    } else {
-        let mut c = Command::new(user_shell());
-        c.args(["-lc", command]);
-        c
-    }
+    let mut c = Command::new("powershell.exe");
+    c.args(["-NoLogo", "-NoProfile", "-Command", command]);
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+/// Shell used for agent commands: PowerShell on Windows, the user's login shell elsewhere.
+#[cfg(not(windows))]
+fn shell_command(command: &str) -> Command {
+    let mut c = Command::new(user_shell());
+    c.args(["-lc", command]);
+    c
 }
 
 /// The user's login shell on Unix (`$SHELL`, else the platform default).
@@ -118,10 +127,13 @@ pub fn local_shell_description() -> String {
 }
 
 pub async fn init_local_git_repo(dir: &Path) -> OrchResult<()> {
-    let status = Command::new("git")
-        .args(["init", "-q"])
+    let mut cmd = Command::new("git");
+    cmd.args(["init", "-q"])
         .current_dir(dir)
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let status = cmd
         .status()
         .await
         .map_err(|e| OrchError::internal(format!("Failed to run git init: {e}")))?;
