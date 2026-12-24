@@ -455,6 +455,7 @@ private fun TurnActions(text: String, ts: Long?) {
                 text = text,
                 clipLabel = "response",
                 contentDescription = "Copy response",
+                compact = true,
             )
         }
         if (time != null) {

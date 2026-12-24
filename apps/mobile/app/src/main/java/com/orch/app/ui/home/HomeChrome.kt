@@ -7,16 +7,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarArrangement
+import androidx.compose.material3.ShortNavigationBarDefaults
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchTopBar
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.delay
 
@@ -231,29 +233,31 @@ fun OrchTabBar(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    NavigationBar(
+    val isExpanded = LocalOrchAdaptiveInfo.current.isExpandedLayout
+    ShortNavigationBar(
         containerColor = scheme.surface,
-        tonalElevation = 0.dp,
-        windowInsets = WindowInsets(0),
+        windowInsets = ShortNavigationBarDefaults.windowInsets,
+        arrangement = if (isExpanded) ShortNavigationBarArrangement.Centered else ShortNavigationBarArrangement.EqualWeight,
         modifier = modifier.fillMaxWidth()
     ) {
         HomeTab.entries.forEach { tab ->
             val isSelected = tab == selected
-            NavigationBarItem(
+            ShortNavigationBarItem(
                 selected = isSelected,
                 onClick = { onSelect(tab) },
                 icon = {
                     Symbol(
                         glyph = tab.glyph,
                         contentDescription = tab.label,
-                        size = 26.dp,
+                        size = 24.dp,
                         filled = isSelected
                     )
                 },
-                colors = NavigationBarItemDefaults.colors(
+                label = null,
+                colors = ShortNavigationBarItemDefaults.colors(
                     selectedIconColor = scheme.onSurface,
                     unselectedIconColor = scheme.onSurfaceVariant,
-                    indicatorColor = scheme.surfaceContainerHigh
+                    selectedIndicatorColor = scheme.surfaceContainerHigh
                 )
             )
         }

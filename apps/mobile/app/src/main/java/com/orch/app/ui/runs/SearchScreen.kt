@@ -1,9 +1,11 @@
 package com.orch.app.ui.runs
 
-import androidx.compose.ui.res.stringResource
-import com.orch.app.R
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,10 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.orch.app.R
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.model.WorkspaceRef
@@ -75,29 +80,32 @@ fun SearchScreen(
     OrchScaffold(
         snackbarHostState = snackbarHostState,
         topBar = {
-            OrchTopBar(
-                leading = {
-                    OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = stringResource(R.string.back), onClick = onBack, autoMirror = true)
-                },
-                title = {
-                    Text(
-                        text = stringResource(R.string.search),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 4.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OrchTopBar(
+                    leading = {
+                        OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = stringResource(R.string.back), onClick = onBack, autoMirror = true)
+                    },
+                    title = {
+                        Text(
+                            text = stringResource(R.string.search),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                )
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+                    OrchSearchField(
+                        state = searchState,
+                        placeholder = "Search runs and workspaces",
+                        focusRequester = focusRequester,
+                        onSubmit = { focusManager.clearFocus() },
+                        modifier = Modifier
+                            .widthIn(max = OrchDimens.DockMaxWidth)
+                            .padding(start = OrchDimens.DockGutter, end = OrchDimens.DockGutter, bottom = 8.dp)
                     )
                 }
-            )
-        },
-        bottomBar = {
-            OrchSearchField(
-                state = searchState,
-                placeholder = "Search runs and workspaces",
-                focusRequester = focusRequester,
-                onSubmit = { focusManager.clearFocus() },
-                modifier = Modifier
-                    .padding(OrchDimens.DockPadding)
-            )
+            }
         }
     ) {
         if (loading) {
@@ -107,6 +115,8 @@ fun SearchScreen(
                 title = "Search runs and workspaces",
                 body = "Matches run titles, workspace names and repositories.",
                 glyph = Symbols.Search,
+                verticalArrangement = Arrangement.Top,
+                modifier = Modifier.padding(top = 56.dp),
             )
         } else {
             LazyColumn(

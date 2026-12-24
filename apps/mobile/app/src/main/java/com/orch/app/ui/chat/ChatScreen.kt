@@ -104,8 +104,6 @@ private val CopyGap = 2.dp
 data class ChatScreenActions(
     val onBack: () -> Unit,
     val onPickWorkspace: () -> Unit,
-    val onOpenFiles: () -> Unit,
-    val onOpenTerminal: () -> Unit,
     val onOpenWork: (WorkRow) -> Unit,
     val onOpenFile: (String) -> Unit,
     val onRetryLoad: () -> Unit,
@@ -140,7 +138,6 @@ fun ChatScreen(
     }
     var showUsage by rememberSaveable(chat.conversationKey) { mutableStateOf(false) }
     val isNewRun = chat.threadId == null && !chat.loading && !chat.loadFailed && !chat.sending
-    val toolsEnabled = chat.workspaceUri.isNotBlank() && !chat.loading && !chat.loadFailed
     val isDefaultWorkspace = isScratchWorkspace(chat.workspaceUri)
 
     OrchScaffold(
@@ -185,8 +182,8 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    OrchIconGroup {
-                        if (contextRatio > 0f || chat.compacting) {
+                    if (contextRatio > 0f || chat.compacting) {
+                        OrchIconGroup {
                             OrchIconGroupItem(
                                 contentDescription = "Context usage",
                                 onClick = { showUsage = true }
@@ -204,20 +201,6 @@ fun ChatScreen(
                                     )
                                 }
                             }
-                        }
-                        OrchIconGroupItem(
-                            contentDescription = "Workspace files",
-                            onClick = actions.onOpenFiles,
-                            enabled = toolsEnabled
-                        ) {
-                            Symbol(glyph = Symbols.FolderOpen, contentDescription = null, size = 20.dp)
-                        }
-                        OrchIconGroupItem(
-                            contentDescription = stringResource(R.string.terminal),
-                            onClick = actions.onOpenTerminal,
-                            enabled = toolsEnabled
-                        ) {
-                            Symbol(glyph = Symbols.Terminal, contentDescription = null, size = 20.dp)
                         }
                     }
                 }

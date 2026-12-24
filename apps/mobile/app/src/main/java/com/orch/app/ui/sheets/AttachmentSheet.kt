@@ -34,9 +34,12 @@ import com.orch.app.ui.theme.OrchDimens
 @Composable
 fun AttachmentSheet(
     connectedConnectors: List<String>,
+    toolsEnabled: Boolean,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
     onMentionFile: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onOpenConnectors: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -55,32 +58,64 @@ fun AttachmentSheet(
                 SourceTarget(glyph = Symbols.Description, label = stringResource(R.string.files), onClick = { actions.finish(onPickFiles) })
                 SourceTarget(glyph = Symbols.AlternateEmail, label = "Mention file", onClick = { actions.finish(onMentionFile) })
             }
-            SegmentedListItem(
-                onClick = { actions.finish(onOpenConnectors) },
-                shapes = ListItemDefaults.segmentedShapes(0, 1),
-                leadingContent = {
-                    Symbol(glyph = Symbols.Extension, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
-                },
-                trailingContent = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (summary != null) {
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = scheme.onSurfaceVariant, autoMirror = true)
-                    }
-                },
-                modifier = Modifier.padding(horizontal = OrchDimens.GroupGutter)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OrchDimens.GroupGutter)
             ) {
-                Text(text = stringResource(R.string.connectors), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                SegmentedListItem(
+                    onClick = { actions.finish(onOpenFiles) },
+                    enabled = toolsEnabled,
+                    shapes = ListItemDefaults.segmentedShapes(0, 3),
+                    leadingContent = {
+                        Symbol(glyph = Symbols.FolderOpen, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
+                    },
+                    trailingContent = {
+                        Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = scheme.onSurfaceVariant, autoMirror = true)
+                    },
+                ) {
+                    Text(text = "Workspace files", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                }
+                SegmentedListItem(
+                    onClick = { actions.finish(onOpenTerminal) },
+                    enabled = toolsEnabled,
+                    shapes = ListItemDefaults.segmentedShapes(1, 3),
+                    leadingContent = {
+                        Symbol(glyph = Symbols.Terminal, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
+                    },
+                    trailingContent = {
+                        Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = scheme.onSurfaceVariant, autoMirror = true)
+                    },
+                ) {
+                    Text(text = stringResource(R.string.terminal), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                }
+                SegmentedListItem(
+                    onClick = { actions.finish(onOpenConnectors) },
+                    shapes = ListItemDefaults.segmentedShapes(2, 3),
+                    leadingContent = {
+                        Symbol(glyph = Symbols.Extension, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
+                    },
+                    trailingContent = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (summary != null) {
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = scheme.onSurfaceVariant, autoMirror = true)
+                        }
+                    },
+                ) {
+                    Text(text = stringResource(R.string.connectors), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                }
             }
         }
     }

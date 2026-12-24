@@ -29,12 +29,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.LocalDestinationActive
+import com.orch.app.ui.LocalDestinationSettled
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 
 @Composable
 fun RequestInitialFocus(requester: FocusRequester, enabled: Boolean = true) {
-    val active = enabled && LocalDestinationActive.current && LocalWindowInfo.current.isWindowFocused
+    val active = enabled &&
+        LocalDestinationActive.current &&
+        LocalDestinationSettled.current &&
+        LocalWindowInfo.current.isWindowFocused
     var requested by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(active, requester) {
         if (active && !requested) requested = requester.requestFocus()

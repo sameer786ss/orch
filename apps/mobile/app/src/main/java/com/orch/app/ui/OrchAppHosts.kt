@@ -230,8 +230,6 @@ internal fun ChatPaneHost(
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
     onPickWorkspace: () -> Unit,
-    onOpenFiles: () -> Unit,
-    onOpenTerminal: () -> Unit,
     onOpenWork: (WorkRow) -> Unit
 ) {
     val chat by remember(vm) {
@@ -264,15 +262,11 @@ internal fun ChatPaneHost(
         onAttach,
         onPickModel,
         onPickWorkspace,
-        onOpenFiles,
-        onOpenTerminal,
         onOpenWork
     ) {
         ChatScreenActions(
             onBack = onBack,
             onPickWorkspace = onPickWorkspace,
-            onOpenFiles = onOpenFiles,
-            onOpenTerminal = onOpenTerminal,
             onOpenWork = onOpenWork,
             onOpenFile = { path -> vm.workspaceController.openFile(vm.chat.value.workspaceUri, path) },
             onRetryLoad = { vm.chat.value.threadId?.let { vm.chatController.openThread(it, force = true) } },
@@ -512,6 +506,8 @@ internal fun SheetsHost(
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
     onMentionFile: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onOpenConnectors: () -> Unit,
     onNewWorkspace: () -> Unit,
     onWorkspaceCreated: (String) -> Unit,
@@ -524,11 +520,19 @@ internal fun SheetsHost(
             val connected by remember(vm) {
                 vm.connectors.map { state -> state.items.filter { it.connected }.map { it.definition.name } }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = emptyList())
+            val toolsEnabled by remember(vm) {
+                vm.chat.map { it.workspaceUri.isNotBlank() && !it.loading && !it.loadFailed }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = vm.chat.value.let { it.workspaceUri.isNotBlank() && !it.loading && !it.loadFailed }
+            )
             AttachmentSheet(
                 connectedConnectors = connected,
+                toolsEnabled = toolsEnabled,
                 onPickImages = onPickImages,
                 onPickFiles = onPickFiles,
                 onMentionFile = onMentionFile,
+                onOpenFiles = onOpenFiles,
+                onOpenTerminal = onOpenTerminal,
                 onOpenConnectors = onOpenConnectors,
                 onDismiss = dismiss
             )

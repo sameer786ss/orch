@@ -8,7 +8,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -17,24 +19,18 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -99,6 +97,12 @@ private sealed interface Route {
 }
 
 internal val LocalDestinationActive = staticCompositionLocalOf { true }
+internal val LocalDestinationSettled = staticCompositionLocalOf { true }
+
+private val RouteSlideSpec = spring<IntOffset>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
 
 private val RouteSaver = listSaver<List<Route>, String>(
     save = { routes -> routes.map { it.key } },
@@ -137,6 +141,8 @@ fun OrchApp(
         factory = remember(application, authManager) { OrchViewModel.factory(application, authManager) }
     )
     val isExpanded = LocalOrchAdaptiveInfo.current.isExpandedLayout
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val snackbar = remember { SnackbarHostState() }
     val routeStates = rememberSaveableStateHolder()
     val user = remember(userName, userEmail, userPhotoUrl) { UserIdentity(userName, userEmail, userPhotoUrl) }
@@ -192,12 +198,16 @@ fun OrchApp(
             tab = HomeTab.Runs
             return
         }
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         clearPresentation()
         routeStates.removeState(history.last().key)
         history = history.dropLast(1)
     }
 
     fun showTab(target: HomeTab) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         clearPresentation()
         history.drop(1).forEach { routeStates.removeState(it.key) }
         history = listOf(Route.Tabs)
@@ -205,6 +215,7 @@ fun OrchApp(
     }
 
     fun showChat() {
+        focusManager.clearFocus(force = true)
         clearPresentation()
         routeStates.removeState(Route.Chat.key)
         savedThread = vm.chat.value.threadId
@@ -233,6 +244,7 @@ fun OrchApp(
     }
 
     fun openWorkspace(uri: String) {
+        focusManager.clearFocus(force = true)
         if (history.last() is Route.Workspace) goBack()
         history = history + Route.Workspace(uri)
     }
@@ -343,30 +355,35 @@ fun OrchApp(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::acceptAttachments)
 
     val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(scheme.surface)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         transition.AnimatedContent(
             contentKey = { it.key },
             transitionSpec = {
                 val forward = targetState.depth >= initialState.depth
-                val enter = fadeIn(motion.defaultEffectsSpec()) +
-                    slideInHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) width / 6 else -width / 6 }
-                val exit = fadeOut(motion.fastEffectsSpec()) +
-                    slideOutHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) -width / 8 else width / 8 }
-                (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                if (forward) {
+                    val enter = slideInHorizontally(RouteSlideSpec) { width -> width }
+                    val exit = slideOutHorizontally(RouteSlideSpec) { width -> -width / 5 }
+                    (enter togetherWith exit).apply { targetContentZIndex = 1f }
+                } else {
+                    val enter = slideInHorizontally(RouteSlideSpec) { width -> -width / 5 }
+                    val exit = slideOutHorizontally(RouteSlideSpec) { width -> width }
+                    (enter togetherWith exit).apply { targetContentZIndex = -1f }
+                }
             },
             modifier = Modifier.fillMaxSize()
         ) { current ->
             val active = current == route && !modal
+            val settled = current == route && transition.currentState == transition.targetState
             val hostSnackbar = snackbar.takeIf { active }
             routeStates.SaveableStateProvider(current.key) {
-                CompositionLocalProvider(LocalDestinationActive provides active) {
+                CompositionLocalProvider(
+                    LocalDestinationActive provides active,
+                    LocalDestinationSettled provides settled
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -383,7 +400,10 @@ fun OrchApp(
                                 onOpenRun = ::openRun,
                                 onOpenWorkspace = ::openWorkspace,
                                 onNewWorkspace = ::openNewWorkspace,
-                                onSearch = { history = history + Route.Search },
+                                onSearch = {
+                                    focusManager.clearFocus(force = true)
+                                    history = history + Route.Search
+                                },
                                 onAccount = { sheet = Sheet.Account },
                                 onLaunch = { action -> launch(vm.workspace.value.activeWorkspaceUri, action) }
                             )
@@ -415,15 +435,13 @@ fun OrchApp(
                                         ChatPaneHost(
                                             vm = vm,
                                             user = user,
-                                            launch = pending.takeIf { active && !artifactVisible },
+                                            launch = pending.takeIf { active && settled && !artifactVisible },
                                             onConsumed = { if (pending === it) pending = null },
                                             snackbarHostState = hostSnackbar,
                                             onBack = ::goBack,
                                             onAttach = { sheet = Sheet.Attach },
                                             onPickModel = { sheet = Sheet.Models },
                                             onPickWorkspace = { sheet = Sheet.WorkspacePicker },
-                                            onOpenFiles = { openTool(Tool.Files) },
-                                            onOpenTerminal = { openTool(Tool.Terminal) },
                                             onOpenWork = { row -> openTool(Tool.Work, workKey = row.key) }
                                         )
                                     }
@@ -472,6 +490,14 @@ fun OrchApp(
             sheet = Sheet.None
             requestInput(ComposerRequest.Insert("@"))
         },
+        onOpenFiles = {
+            sheet = Sheet.None
+            openTool(Tool.Files)
+        },
+        onOpenTerminal = {
+            sheet = Sheet.None
+            openTool(Tool.Terminal)
+        },
         onOpenConnectors = {
             sheet = Sheet.None
             showTab(HomeTab.Connectors)
@@ -503,18 +529,21 @@ private fun HomeTabs(
     onLaunch: (LaunchAction) -> Unit
 ) {
     val tabStates: SaveableStateHolder = rememberSaveableStateHolder()
-    val density = LocalDensity.current
-    val imeInsets = WindowInsets.ime
-    val imeVisible by remember(density, imeInsets) {
-        derivedStateOf { imeInsets.getBottom(density) > 0 }
-    }
     val motion = MaterialTheme.motionScheme
-    Column(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0),
+        bottomBar = { OrchTabBar(selected = tab, onSelect = onTabChange) },
+        modifier = Modifier.fillMaxSize()
+    ) { padding ->
         AnimatedContent(
             targetState = tab,
             transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
             label = "homeTab",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
         ) { current ->
             val hostSnackbar = snackbarHostState.takeIf { current == tab }
             tabStates.SaveableStateProvider(current.name) {
@@ -547,9 +576,6 @@ private fun HomeTabs(
                     )
                 }
             }
-        }
-        if (!imeVisible) {
-            OrchTabBar(selected = tab, onSelect = onTabChange)
         }
     }
 }

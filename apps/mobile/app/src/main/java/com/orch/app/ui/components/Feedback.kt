@@ -70,12 +70,13 @@ fun OrchEmptyState(
     glyph: String? = null,
     isError: Boolean = false,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Center
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = verticalArrangement,
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 32.dp)
