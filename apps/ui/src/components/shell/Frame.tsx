@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, useTransition } from "react";
 import { lazyWithReload } from "../../lib/lazy";
 import { runtime } from "../../lib/runtime";
 import { useChatStore } from "../../lib/store";
@@ -37,7 +37,7 @@ function DeleteThreadDialog() {
   const threadId = useDeleteThread((s) => s.threadId);
   const requestDelete = useDeleteThread((s) => s.request);
   const deleteThread = useChatStore((s) => s.deleteThread);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, startDelete] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
   return (
@@ -54,18 +54,17 @@ function DeleteThreadDialog() {
       confirmLabel="Delete"
       pending={deleting}
       error={error}
-      onConfirm={async () => {
-        if (!threadId) return;
-        setDeleting(true);
+      onConfirm={() => {
+        if (!threadId || deleting) return;
         setError(null);
-        try {
-          await deleteThread(threadId);
-          requestDelete(null);
-        } catch (err) {
-          setError(errorMessage(err));
-        } finally {
-          setDeleting(false);
-        }
+        startDelete(async () => {
+          try {
+            await deleteThread(threadId);
+            requestDelete(null);
+          } catch (err) {
+            setError(errorMessage(err));
+          }
+        });
       }}
     />
   );
@@ -75,12 +74,8 @@ export function Frame() {
   useViewportObserver();
   usePaletteShortcuts();
   const setSidebarOpen = useShell((s) => s.setSidebarOpen);
-  const paletteOpen = usePalette((s) => s.open);
-  const cloudOpen = useCloudDialog((s) => s.open);
-  const [paletteMounted, setPaletteMounted] = useState(paletteOpen);
-  const [cloudMounted, setCloudMounted] = useState(cloudOpen);
-  if (paletteOpen && !paletteMounted) setPaletteMounted(true);
-  if (cloudOpen && !cloudMounted) setCloudMounted(true);
+  const paletteMounted = usePalette((s) => s.hasOpened);
+  const cloudMounted = useCloudDialog((s) => s.hasOpened);
 
   return (
     <>

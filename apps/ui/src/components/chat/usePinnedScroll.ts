@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 const AUTO_PIN_PX = 24;
 
@@ -17,16 +17,16 @@ export function usePinnedScroll<T extends HTMLElement>({
   const pinnedRef = useRef(true);
   const lastScrollTopRef = useRef(0);
 
-  const scrollToBottom = useCallback(() => {
+  const scrollToBottom = () => {
     const el = ref.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
     pinnedRef.current = true;
     onScrollDistance?.(true, 0);
-  }, [onScrollDistance]);
+  };
 
-  const onScroll = useCallback(() => {
+  const onScroll = () => {
     const el = ref.current;
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -37,7 +37,7 @@ export function usePinnedScroll<T extends HTMLElement>({
     }
     lastScrollTopRef.current = el.scrollTop;
     onScrollDistance?.(pinnedRef.current, distFromBottom);
-  }, [onScrollDistance]);
+  };
 
   useEffect(() => {
     if (!active) return;

@@ -517,7 +517,7 @@ impl CloudGateways {
             .post(format!("{COMPOSIO_API_BASE}/tool_router/session"))
             .header("x-api-key", &self.inner.config.composio_api_key)
             .timeout(REQUEST_TIMEOUT)
-            .json(&json!({ "user_id": user_id, "manage_connections": { "enabled": true } }))
+            .json(&json!({ "user_id": user_id, "manage_connections": { "enable": true } }))
             .send()
             .await
             .map_err(|e| OrchError::upstream(format!("Composio session create failed: {e}")))?;

@@ -88,6 +88,7 @@ function WindowControls() {
         <Icon name="minus" />
       </button>
       <button
+        id="win-max-btn"
         type="button"
         className="win-btn"
         aria-label="Maximize"

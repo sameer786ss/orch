@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import { readBinaryFile } from "../../../lib/files";
 import { runtime } from "../../../lib/runtime";
@@ -58,7 +58,7 @@ export function DocxViewer({ path }: { path: string }) {
   const ready = !loading && !error;
   const { width: viewportWidth } = useContainerSize(viewRef, ready);
 
-  const measureContent = useCallback(() => {
+  const measureContent = () => {
     const content = contentRef.current;
     if (!content) return;
     const width = Math.ceil(content.scrollWidth);
@@ -66,7 +66,7 @@ export function DocxViewer({ path }: { path: string }) {
     if (width > 0 && height > 0) {
       setNatural((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
     }
-  }, []);
+  };
 
   useEffect(() => {
     let cancelled = false;

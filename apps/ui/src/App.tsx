@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useAuthStore } from "./lib/auth";
 import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
@@ -77,9 +77,7 @@ function Root() {
   const initializeAuth = useAuthStore((s) => s.initialize);
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const startUpdater = useUpdaterStore((s) => s.start);
-  const settingsOpen = useSettings((s) => s.open);
-  const [settingsMounted, setSettingsMounted] = useState(settingsOpen);
-  if (settingsOpen && !settingsMounted) setSettingsMounted(true);
+  const settingsMounted = useSettings((s) => s.hasOpened);
 
   const updaterStartedRef = useRef(false);
   const autoRedirectWebSignIn =
@@ -129,6 +127,11 @@ function Root() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => runtime.revealWindow());
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   return (
     <Sentry.ErrorBoundary
       fallback={({ error, resetError }) => (

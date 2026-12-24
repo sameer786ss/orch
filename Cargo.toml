@@ -72,6 +72,9 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-opener = "2.7.3"
+tauri-plugin-window-state = "2.5.1"
+tauri-plugin-prevent-default = { version = "6.0.2", features = ["platform-windows"] }
+tauri-plugin-snap-layout = "1.0.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

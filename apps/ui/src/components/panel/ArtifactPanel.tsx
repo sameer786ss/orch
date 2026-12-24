@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { basenameOfPath, fileExt } from "@orch/api-client";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
@@ -94,8 +94,11 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
 }
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
-  const [rendered, setRendered] = useState(active);
-  if (active && !rendered) setRendered(true);
+  const [mounted, setMounted] = useState(active);
+  const rendered = active || mounted;
+  useEffect(() => {
+    if (active && !mounted) setMounted(true);
+  }, [active, mounted]);
   const ext = tab.path ? fileExt(tab.path) || "none" : "terminal";
 
   return (

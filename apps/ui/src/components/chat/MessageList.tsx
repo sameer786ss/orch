@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TimelineBlockDto } from "@orch/api-client";
 import { isRunActive, useChatStore } from "../../lib/store";
 import { Icon } from "../ui/Icon";
@@ -98,10 +98,10 @@ export function MessageList() {
   const [showJump, setShowJump] = useState(false);
   const lastBlockCount = useRef(0);
 
-  const onScrollDistance = useCallback((isPinned: boolean, distFromBottom: number) => {
+  const onScrollDistance = (isPinned: boolean, distFromBottom: number) => {
     const nextJump = !isPinned && distFromBottom > NEAR_BOTTOM_PX;
     setShowJump((prev) => (prev === nextJump ? prev : nextJump));
-  }, []);
+  };
 
   const { ref, pinnedRef, onScroll, scrollToBottom } = usePinnedScroll<HTMLDivElement>({
     active: Boolean(innerEl),
@@ -119,30 +119,27 @@ export function MessageList() {
     }
   }, [blocks.length, lastBlock?.kind, running, pinnedRef, scrollToBottom]);
 
-  const turns = useMemo<RenderTurn[]>(() => {
-    const out: RenderTurn[] = [];
-    for (const block of blocks) {
-      if (block.kind === "user") {
-        out.push({ kind: "user", key: block.id, block });
-        continue;
-      }
-      const prev = out[out.length - 1];
-      if (prev && prev.kind === "bot") {
-        prev.blocks.push(block);
-      } else {
-        out.push({ kind: "bot", key: block.id, blocks: [block], pending: false });
-      }
+  const turns: RenderTurn[] = [];
+  for (const block of blocks) {
+    if (block.kind === "user") {
+      turns.push({ kind: "user", key: block.id, block });
+      continue;
     }
-    if (showPendingThinking) {
-      const prev = out[out.length - 1];
-      if (prev && prev.kind === "bot") {
-        prev.pending = true;
-      } else {
-        out.push({ kind: "bot", key: "pending-working", blocks: [], pending: true });
-      }
+    const prev = turns[turns.length - 1];
+    if (prev && prev.kind === "bot") {
+      prev.blocks.push(block);
+    } else {
+      turns.push({ kind: "bot", key: block.id, blocks: [block], pending: false });
     }
-    return out;
-  }, [blocks, showPendingThinking]);
+  }
+  if (showPendingThinking) {
+    const prev = turns[turns.length - 1];
+    if (prev && prev.kind === "bot") {
+      prev.pending = true;
+    } else {
+      turns.push({ kind: "bot", key: "pending-working", blocks: [], pending: true });
+    }
+  }
 
   if (loadingThread && blocks.length === 0) {
     return (

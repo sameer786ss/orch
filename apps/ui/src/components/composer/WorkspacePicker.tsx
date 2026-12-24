@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, useTransition, type FormEvent } from "react";
 import { DEFAULT_WORKSPACE_LABEL } from "@orch/api-client";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
@@ -17,7 +17,7 @@ export function CloudWorkspaceDialog() {
   const [label, setLabel] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [initGit, setInitGit] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, startCreate] = useTransition();
   const [err, setErr] = useState<string | null>(null);
 
   const close = (next: boolean) => {
@@ -29,24 +29,24 @@ export function CloudWorkspaceDialog() {
     setErr(null);
   };
 
-  const create = async (e: FormEvent) => {
+  const create = (e: FormEvent) => {
     e.preventDefault();
-    if (!label.trim() || busy) return;
-    setBusy(true);
+    const trimmedLabel = label.trim();
+    if (!trimmedLabel || busy) return;
     setErr(null);
-    try {
-      await createCloudWorkspace({ label: label.trim(), repoUrl: repoUrl.trim() || undefined, initGit });
-      close(false);
-    } catch (error) {
-      setErr(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    startCreate(async () => {
+      try {
+        await createCloudWorkspace({ label: trimmedLabel, repoUrl: repoUrl.trim() || undefined, initGit });
+        close(false);
+      } catch (error) {
+        setErr(errorMessage(error));
+      }
+    });
   };
 
   return (
     <Dialog open={open} onOpenChange={close} title="New cloud workspace" subtitle="Each cloud workspace runs in its own sandbox.">
-      <form onSubmit={(e) => void create(e)}>
+      <form onSubmit={create}>
         <div className="dialog-body">
           <label className="form-field">
             <span className="form-label">Workspace name</span>

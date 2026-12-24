@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { basenameOfPath, type DirEntryDto } from "@orch/api-client";
-import { getDirname } from "../../lib/utils";
+import { getDirname, notifyOverlayChange } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 
 interface SuggestionsProps {
@@ -22,40 +22,45 @@ export function Suggestions({
   onSelectFile,
   onHighlight,
 }: SuggestionsProps) {
-  const [rendered, setRendered] = useState(open);
-  if (open && !rendered) setRendered(true);
+  const [visible, setVisible] = useState(open);
+  const shouldRender = open || visible;
 
   const popRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const el = popRef.current;
-    if (!el || !el.isConnected) return;
+    if (!el || !el.isConnected || !shouldRender) return;
     if (open) {
+      if (!visible) setVisible(true);
       if (!el.matches(":popover-open")) el.showPopover();
     } else if (el.matches(":popover-open")) {
       el.hidePopover();
     }
-  }, [open, rendered]);
+    notifyOverlayChange();
+  }, [open, visible, shouldRender]);
 
   useEffect(() => {
     const el = popRef.current;
-    if (open || !rendered || !el) return;
+    if (open || !visible || !el) return;
     let cancelled = false;
     void Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {
-      if (!cancelled) setRendered(false);
+      if (!cancelled) {
+        setVisible(false);
+        notifyOverlayChange();
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [open, rendered]);
+  }, [open, visible]);
 
   useEffect(() => {
     if (!open) return;
     listRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open]);
 
-  if (!rendered) return null;
+  if (!shouldRender) return null;
 
   const empty = loadingFiles
     ? "Searching workspace…"

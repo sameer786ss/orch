@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { cx } from "../../lib/utils";
+import { cx, notifyOverlayChange } from "../../lib/utils";
 import { Alert } from "./Alert";
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
@@ -32,8 +32,8 @@ export function Dialog({
   ariaDescribedBy,
   children,
 }: DialogProps) {
-  const [rendered, setRendered] = useState(open);
-  if (open && !rendered) setRendered(true);
+  const [visible, setVisible] = useState(open);
+  const shouldRender = open || visible;
 
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -41,27 +41,32 @@ export function Dialog({
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !rendered) return;
+    if (!el || !shouldRender) return;
     if (open) {
+      if (!visible) setVisible(true);
       if (!el.open) el.showModal();
     } else if (el.open) {
       el.close();
     }
-  }, [open, rendered]);
+    notifyOverlayChange();
+  }, [open, visible, shouldRender]);
 
   useEffect(() => {
     const el = ref.current;
-    if (open || !rendered || !el) return;
+    if (open || !visible || !el) return;
     let cancelled = false;
     void Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {
-      if (!cancelled) setRendered(false);
+      if (!cancelled) {
+        setVisible(false);
+        notifyOverlayChange();
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [open, rendered]);
+  }, [open, visible]);
 
-  if (!rendered) return null;
+  if (!shouldRender) return null;
 
   return (
     <dialog
@@ -75,6 +80,7 @@ export function Dialog({
         if (closedBy === "none") e.preventDefault();
       }}
       onClose={() => {
+        notifyOverlayChange();
         if (open) onOpenChange(false);
       }}
     >

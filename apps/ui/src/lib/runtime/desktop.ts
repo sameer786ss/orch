@@ -1,3 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   createOrchClient,
   LOCAL_DEFAULT_WORKSPACE,
@@ -6,7 +9,6 @@ import {
   type TerminalServerFrameDto,
 } from "@orch/api-client";
 import type {
-  TauriGlobalApi,
   TauriUpdaterPayload,
   TauriWindowStatePayload,
 } from "../../vite-env";
@@ -23,25 +25,16 @@ interface LocalApiInfo {
 
 const LOOPBACK_ORIGIN_PLACEHOLDER = "http://orch.local";
 
-function getTauri(): TauriGlobalApi {
-  const tauri = typeof window !== "undefined" ? window.__TAURI__ : undefined;
-  if (!tauri?.core?.invoke || !tauri?.event?.listen) {
-    throw new Error("Tauri runtime API unavailable");
-  }
-  return tauri;
-}
-
 function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return getTauri().core.invoke<T>(cmd, args);
+  return invoke<T>(cmd, args);
 }
 
 function listenTauri<T>(event: string, handler: (payload: T) => void): () => void {
   let cancelled = false;
   let unlistenFn: (() => void) | null = null;
-  void getTauri()
-    .event.listen<T>(event, (ev) => {
-      if (!cancelled) handler(ev.payload);
-    })
+  void listen<T>(event, (ev) => {
+    if (!cancelled) handler(ev.payload);
+  })
     .then((fn) => {
       if (cancelled) {
         fn();
@@ -104,19 +97,33 @@ export function createDesktopRuntime(): AppRuntime {
 
   /** Sends placeholder-origin requests to the local server with its per-launch token. */
   const localLoopbackFetch: typeof globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    if (!request.url.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
-      return globalThis.fetch(request);
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!rawUrl.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
+      return globalThis.fetch(input, init);
     }
     const { baseUrl, token } = await getLocalApi();
-    const headers = new Headers(request.headers);
+    const targetUrl = `${baseUrl}${rawUrl.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`;
+    if (typeof input === "string" || input instanceof URL) {
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${token}`);
+      return globalThis.fetch(targetUrl, { ...init, headers });
+    }
+    const headers = new Headers(init?.headers ?? input.headers);
     headers.set("Authorization", `Bearer ${token}`);
-    const hasBody = request.method !== "GET" && request.method !== "HEAD";
-    return globalThis.fetch(`${baseUrl}${request.url.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`, {
-      method: request.method,
+    const method = (init?.method ?? input.method).toUpperCase();
+    const hasBody = method !== "GET" && method !== "HEAD";
+    const body = !hasBody
+      ? undefined
+      : init?.body !== undefined
+        ? init.body
+        : input.body !== null
+          ? await input.arrayBuffer()
+          : undefined;
+    return globalThis.fetch(targetUrl, {
+      method,
       headers,
-      body: hasBody ? await request.arrayBuffer() : undefined,
-      signal: request.signal,
+      body,
+      signal: init?.signal ?? input.signal,
     });
   };
 
@@ -164,19 +171,14 @@ export function createDesktopRuntime(): AppRuntime {
           else root.dataset.unfocused = "true";
         },
       );
+    },
 
-      let resizeTimer: number | undefined;
-      window.addEventListener(
-        "resize",
-        () => {
-          if (!root.dataset.resizing) root.dataset.resizing = "true";
-          window.clearTimeout(resizeTimer);
-          resizeTimer = window.setTimeout(() => {
-            delete root.dataset.resizing;
-          }, 140);
-        },
-        { passive: true },
-      );
+    setWindowTheme(theme) {
+      void invokeTauri<void>("set_window_theme", { theme }).catch(() => {});
+    },
+
+    revealWindow() {
+      void invokeTauri<void>("reveal_main_window").catch(() => {});
     },
 
     async openExternal(url) {
@@ -411,9 +413,9 @@ export function createDesktopRuntime(): AppRuntime {
     ...(isWin
       ? {
           windowControls: {
-            minimize: () => getTauri().window.getCurrentWindow().minimize(),
-            toggleMaximize: () => getTauri().window.getCurrentWindow().toggleMaximize(),
-            close: () => getTauri().window.getCurrentWindow().close(),
+            minimize: () => getCurrentWindow().minimize(),
+            toggleMaximize: () => getCurrentWindow().toggleMaximize(),
+            close: () => getCurrentWindow().close(),
           },
         }
       : {}),

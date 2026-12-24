@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { DEFAULT_WORKSPACE_LABEL, type WorkspaceRefDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
@@ -93,7 +93,7 @@ function WorkspacesSection() {
   const { data: threads = [] } = useThreadsQuery();
   const openCloud = useCloudDialog((s) => s.setOpen);
   const [pendingDelete, setPendingDelete] = useState<WorkspaceRefDto | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, startDelete] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const others = workspaces.filter((w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri));
   const web = runtime.kind === "web";
@@ -151,21 +151,20 @@ function WorkspacesSection() {
         confirmLabel="Remove"
         pending={deleting}
         error={error}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          setDeleting(true);
+        onConfirm={() => {
+          if (!pendingDelete || deleting) return;
           setError(null);
           const uri = pendingDelete.workspaceUri;
-          try {
-            await deleteWorkspace(uri);
-            const chat = useChatStore.getState();
-            if (chat.thread?.workspaceUri === uri) chat.newChat();
-            setPendingDelete(null);
-          } catch (e) {
-            setError(errorMessage(e));
-          } finally {
-            setDeleting(false);
-          }
+          startDelete(async () => {
+            try {
+              await deleteWorkspace(uri);
+              const chat = useChatStore.getState();
+              if (chat.thread?.workspaceUri === uri) chat.newChat();
+              setPendingDelete(null);
+            } catch (e) {
+              setError(errorMessage(e));
+            }
+          });
         }}
       />
     </Section>
@@ -223,17 +222,24 @@ function RulesSection() {
   );
 }
 
+const notificationPermListeners = new Set<() => void>();
+
+function subscribeNotificationPerm(cb: () => void): () => void {
+  notificationPermListeners.add(cb);
+  window.addEventListener("focus", cb);
+  return () => {
+    notificationPermListeners.delete(cb);
+    window.removeEventListener("focus", cb);
+  };
+}
+
+function getNotificationPermSnapshot(): NotificationPermission {
+  return typeof Notification === "undefined" ? "denied" : Notification.permission;
+}
+
 function NotificationsSection() {
   const { data: bootstrap } = useBootstrapQuery();
-  const [perm, setPerm] = useState<NotificationPermission>(() => (typeof Notification === "undefined" ? "denied" : Notification.permission));
-
-  useEffect(() => {
-    const sync = () => {
-      if (typeof Notification !== "undefined") setPerm(Notification.permission);
-    };
-    window.addEventListener("focus", sync);
-    return () => window.removeEventListener("focus", sync);
-  }, []);
+  const perm = useSyncExternalStore(subscribeNotificationPerm, getNotificationPermSnapshot);
 
   return (
     <Section title="Notifications" desc="Get told when a run needs approval, asks a question or finishes while Orch is in the background.">
@@ -245,7 +251,15 @@ function NotificationsSection() {
             <span>{perm === "granted" ? "Allowed in this browser" : perm === "denied" ? "Blocked in browser settings" : "Not enabled yet"}</span>
           </span>
           {perm === "default" && bootstrap?.vapidPublicKey && (
-            <Button size="sm" variant="primary" onClick={() => void registerWebPush(bootstrap.vapidPublicKey, { prompt: true }).then((next) => next && setPerm(next))}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() =>
+                void registerWebPush(bootstrap.vapidPublicKey, { prompt: true }).then(() => {
+                  for (const cb of notificationPermListeners) cb();
+                })
+              }
+            >
               Enable
             </Button>
           )}

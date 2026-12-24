@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { hasOpenOverlay } from "../../lib/utils";
+import { hasOpenOverlay, subscribeOverlays } from "../../lib/utils";
 
 const VERTEX = "#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
 const FRAGMENT = `#version 300 es
@@ -25,13 +25,9 @@ export function EmberField({
 
   useEffect(() => {
     activeRef.current = active;
-    syncRef.current?.();
-  }, [active]);
-
-  useEffect(() => {
     strengthRef.current = strength;
     syncRef.current?.();
-  }, [strength]);
+  }, [active, strength]);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -127,13 +123,7 @@ export function EmberField({
       if (reducedMq.matches) draw(t0);
       sync();
     };
-    const mo = new MutationObserver(() => sync());
-    mo.observe(document.documentElement, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["open", "data-state", "popover"],
-    });
-    mo.observe(document.body, { childList: true });
+    const unsubOverlays = subscribeOverlays(sync);
 
     document.addEventListener("visibilitychange", onVisibility);
     reducedMq.addEventListener("change", onMotion);
@@ -145,7 +135,7 @@ export function EmberField({
       syncRef.current = null;
       if (raf !== 0) cancelAnimationFrame(raf);
       ro.disconnect();
-      mo.disconnect();
+      unsubOverlays();
       document.removeEventListener("visibilitychange", onVisibility);
       reducedMq.removeEventListener("change", onMotion);
       gl.deleteBuffer(buf);

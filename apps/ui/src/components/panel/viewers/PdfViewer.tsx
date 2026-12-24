@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { readBinaryFile } from "../../../lib/files";
@@ -63,7 +63,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
     };
   }, [path]);
 
-  const render = useCallback(async (pageNumber: number, zoomScale: number, containerWidth: number) => {
+  const render = async (pageNumber: number, zoomScale: number, containerWidth: number) => {
     const doc = docRef.current;
     const canvas = canvasRef.current;
     if (!doc || !canvas) return;
@@ -103,7 +103,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
         setError(errorMessage(e));
       }
     }
-  }, []);
+  };
 
   useEffect(() => {
     if (!ready || pages <= 0) return;

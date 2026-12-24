@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useDebouncedCallback } from "use-debounce";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DirEntryDto, FileListResponseDto } from "@orch/api-client";
 import { registerAuthResetHandler } from "../../../lib/authReset";
 import { listWorkspaceDir } from "../../../lib/files";
@@ -54,7 +53,7 @@ export function useFileTree() {
   const reqSeqRef = useRef(0);
   const firstRun = useRef(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = async () => {
     if (!workspacePath) {
       setListings({});
       setExpanded(new Set());
@@ -83,9 +82,7 @@ export function useFileTree() {
     if (!rootError) {
       treeCache = { workspacePath, listings: next, expanded: nextExpanded };
     }
-  }, [workspacePath]);
-
-  const refreshSoon = useDebouncedCallback(refresh, 300);
+  };
 
   useEffect(() => {
     if (firstRun.current) {
@@ -98,6 +95,7 @@ export function useFileTree() {
       void refresh();
     }
 
+    let refreshTimer = 0;
     const unsub = queryClient.getQueryCache().subscribe((event) => {
       if (
         event.type === "updated" &&
@@ -106,71 +104,65 @@ export function useFileTree() {
         event.query.queryKey[0] === "files" &&
         event.query.queryKey[1] === workspacePath
       ) {
-        refreshSoon();
+        window.clearTimeout(refreshTimer);
+        refreshTimer = window.setTimeout(() => {
+          void refresh();
+        }, 300);
       }
     });
     return () => {
-      refreshSoon.cancel();
+      window.clearTimeout(refreshTimer);
       unsub();
     };
-  }, [workspacePath, refresh, refreshSoon, initialHit]);
+  }, [workspacePath, refresh, initialHit]);
 
-  const expand = useCallback(
-    async (path: string) => {
-      if (expandedRef.current.has(path)) return;
-      const nextExpanded = new Set(expandedRef.current).add(path);
-      setExpanded(nextExpanded);
-      if (listingsRef.current[path]) {
-        if (treeCache && treeCache.workspacePath === workspacePath) {
-          treeCache = { ...treeCache, expanded: nextExpanded };
-        }
-        return;
+  const expand = async (path: string) => {
+    if (expandedRef.current.has(path)) return;
+    const nextExpanded = new Set(expandedRef.current).add(path);
+    setExpanded(nextExpanded);
+    if (listingsRef.current[path]) {
+      if (treeCache && treeCache.workspacePath === workspacePath) {
+        treeCache = { ...treeCache, expanded: nextExpanded };
       }
-      const seq = reqSeqRef.current;
-      try {
-        const listing = await listWorkspaceDir(path);
-        if (seq !== reqSeqRef.current) return;
-        setListings((prev) => {
-          const nextListings = { ...prev, [path]: listing };
-          if (workspacePath) {
-            treeCache = { workspacePath, listings: nextListings, expanded: expandedRef.current };
-          }
-          return nextListings;
-        });
-      } catch (e) {
-        if (seq !== reqSeqRef.current) return;
-        setExpanded((prev) => without(prev, path));
-        setError(errorMessage(e));
-      }
-    },
-    [workspacePath],
-  );
-
-  const collapse = useCallback(
-    (path: string) => {
-      setExpanded((prev) => {
-        const next = without(prev, path);
-        if (treeCache && treeCache.workspacePath === workspacePath) {
-          treeCache = { ...treeCache, expanded: next };
+      return;
+    }
+    const seq = reqSeqRef.current;
+    try {
+      const listing = await listWorkspaceDir(path);
+      if (seq !== reqSeqRef.current) return;
+      setListings((prev) => {
+        const nextListings = { ...prev, [path]: listing };
+        if (workspacePath) {
+          treeCache = { workspacePath, listings: nextListings, expanded: expandedRef.current };
         }
-        return next;
+        return nextListings;
       });
-    },
-    [workspacePath],
-  );
+    } catch (e) {
+      if (seq !== reqSeqRef.current) return;
+      setExpanded((prev) => without(prev, path));
+      setError(errorMessage(e));
+    }
+  };
 
-  const rows = useMemo<TreeRow[]>(() => {
-    const out: TreeRow[] = [];
-    const walk = (dir: string, depth: number) => {
-      const entries = listings[dir]?.entries ?? [];
-      for (const entry of entries) {
-        out.push({ entry, depth, parent: dir });
-        if (entry.isDir && expanded.has(entry.path)) walk(entry.path, depth + 1);
+  const collapse = (path: string) => {
+    setExpanded((prev) => {
+      const next = without(prev, path);
+      if (treeCache && treeCache.workspacePath === workspacePath) {
+        treeCache = { ...treeCache, expanded: next };
       }
-    };
-    walk(ROOT, 0);
-    return out;
-  }, [listings, expanded]);
+      return next;
+    });
+  };
+
+  const rows: TreeRow[] = [];
+  const walk = (dir: string, depth: number) => {
+    const entries = listings[dir]?.entries ?? [];
+    for (const entry of entries) {
+      rows.push({ entry, depth, parent: dir });
+      if (entry.isDir && expanded.has(entry.path)) walk(entry.path, depth + 1);
+    }
+  };
+  walk(ROOT, 0);
 
   return {
     rows,

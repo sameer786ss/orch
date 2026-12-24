@@ -78,13 +78,10 @@ function liveWorkLabel(items: WorkedItemDto[]): string {
 }
 
 function useAutoOpen(live: boolean) {
-  const [toggled, setToggled] = useState<boolean | null>(null);
-  const [prevLive, setPrevLive] = useState(live);
-  if (prevLive !== live) {
-    setPrevLive(live);
-    if (prevLive && !live) setToggled(null);
-  }
-  return [toggled ?? live, setToggled] as const;
+  const [override, setOverride] = useState<{ forLive: boolean; value: boolean } | null>(null);
+  const open = override && override.forLive === live ? override.value : live;
+  const setOpen = (next: boolean) => setOverride({ forLive: live, value: next });
+  return [open, setOpen] as const;
 }
 
 function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto }) {
@@ -159,10 +156,12 @@ function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
           <Icon name="chev-r" className="step-chevron chevron" />
         </button>
       </div>
-      <CollapsiblePrimitive.Content className="step-body collapse-body">
-        <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
-          {output}
-        </pre>
+      <CollapsiblePrimitive.Content className="collapse-body">
+        <div className="collapse-inner step-body">
+          <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
+            {output}
+          </pre>
+        </div>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
@@ -190,8 +189,10 @@ function ThinkingStep({ item }: { item: WorkedThoughtItemDto }) {
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="collapse-body">
-        <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
-          <Markdown streaming={live}>{item.text.trim()}</Markdown>
+        <div className="collapse-inner">
+          <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
+            <Markdown streaming={live}>{item.text.trim()}</Markdown>
+          </div>
         </div>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -248,14 +249,16 @@ export function WorkedBlockView({
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="collapse-body">
-        <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
-          {block.items.map((item) =>
-            item.type === "thought" ? (
-              <ThinkingStep key={item.id} item={item} />
-            ) : (
-              <ToolStep key={item.id} item={item} />
-            ),
-          )}
+        <div className="collapse-inner">
+          <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
+            {block.items.map((item) =>
+              item.type === "thought" ? (
+                <ThinkingStep key={item.id} item={item} />
+              ) : (
+                <ToolStep key={item.id} item={item} />
+              ),
+            )}
+          </div>
         </div>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -297,8 +300,10 @@ export function CompactionBlockView({
         <Icon name="chev-r" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="collapse-body">
-        <div className="thinking">
-          <Markdown>{block.summary.trim()}</Markdown>
+        <div className="collapse-inner">
+          <div className="thinking">
+            <Markdown>{block.summary.trim()}</Markdown>
+          </div>
         </div>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>

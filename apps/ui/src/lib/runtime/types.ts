@@ -57,6 +57,8 @@ export interface AppRuntime {
   readonly sentryPlatform: "web" | "desktop";
   readonly sentryRuntime: "browser" | "tauri-webview";
   initWindowChrome: () => void;
+  setWindowTheme: (theme: "system" | "dark" | "light") => void;
+  revealWindow: () => void;
   openExternal: (url: string) => Promise<void>;
   prepareConnectorCallbackUrl: () => Promise<string>;
   openConnectorRedirect: (url: string) => Promise<void>;

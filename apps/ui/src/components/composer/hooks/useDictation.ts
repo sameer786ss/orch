@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { startDictation, stopDictation as stopMediaDictation } from "../../../lib/media";
 import { errorMessage } from "../../../lib/transport";
@@ -16,52 +16,49 @@ export function useDictation({
   const interimRef = useRef<{ from: number; to: number; text: string } | null>(null);
   const timerRef = useRef<number | null>(null);
 
-  const applyTranscript = useCallback(
-    (text: string, isFinal: boolean) => {
-      const editor = editorRef.current;
-      const clean = text.trim();
-      if (!editor) return;
+  const applyTranscript = (text: string, isFinal: boolean) => {
+    const editor = editorRef.current;
+    const clean = text.trim();
+    if (!editor) return;
 
-      const interim = interimRef.current;
-      if (interim) {
-        const docSize = editor.state.doc.content.size;
-        const from = Math.max(0, Math.min(interim.from, docSize));
-        const to = Math.max(from, Math.min(interim.to, docSize));
-        const currentSlice = editor.state.doc.textBetween(from, to, "\n", "\ufffc");
-        if (currentSlice === interim.text) {
-          if (!clean) {
-            editor.chain().focus().deleteRange({ from, to }).run();
-            interimRef.current = null;
-            return;
-          }
-          const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
-          const insert = prefix && !/\s$/.test(prefix) ? ` ${clean}` : clean;
-          editor.chain().focus().insertContentAt({ from, to }, insert).run();
-          interimRef.current = isFinal ? null : { from, to: from + insert.length, text: insert };
+    const interim = interimRef.current;
+    if (interim) {
+      const docSize = editor.state.doc.content.size;
+      const from = Math.max(0, Math.min(interim.from, docSize));
+      const to = Math.max(from, Math.min(interim.to, docSize));
+      const currentSlice = editor.state.doc.textBetween(from, to, "\n", "\ufffc");
+      if (currentSlice === interim.text) {
+        if (!clean) {
+          editor.chain().focus().deleteRange({ from, to }).run();
+          interimRef.current = null;
           return;
         }
-        interimRef.current = null;
+        const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
+        const insert = prefix && !/\s$/.test(prefix) ? ` ${clean}` : clean;
+        editor.chain().focus().insertContentAt({ from, to }, insert).run();
+        interimRef.current = isFinal ? null : { from, to: from + insert.length, text: insert };
+        return;
       }
+      interimRef.current = null;
+    }
 
-      if (!clean) return;
-      const { from, to } = editor.state.selection;
-      const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
-      const needsSpace = prefix.length > 0 && !/\s$/.test(prefix);
-      const insert = needsSpace ? ` ${clean}` : clean;
-      editor.chain().focus().insertContentAt({ from, to }, insert).run();
-      interimRef.current = isFinal ? null : { from, to: from + insert.length, text: insert };
-    },
-    [editorRef],
-  );
+    if (!clean) return;
+    const { from, to } = editor.state.selection;
+    const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
+    const needsSpace = prefix.length > 0 && !/\s$/.test(prefix);
+    const insert = needsSpace ? ` ${clean}` : clean;
+    editor.chain().focus().insertContentAt({ from, to }, insert).run();
+    interimRef.current = isFinal ? null : { from, to: from + insert.length, text: insert };
+  };
 
-  const clearTimer = useCallback(() => {
+  const clearTimer = () => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-  }, []);
+  };
 
-  const stopDictation = useCallback(async () => {
+  const stopDictation = async () => {
     clearTimer();
     sessionSeqRef.current += 1;
     if (!recordingRef.current) return;
@@ -73,20 +70,23 @@ export function useDictation({
     } catch (e) {
       setNotice(errorMessage(e));
     }
-  }, [clearTimer, setNotice]);
+  };
 
   useEffect(() => {
     return () => {
-      clearTimer();
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       sessionSeqRef.current += 1;
       if (recordingRef.current) {
         recordingRef.current = false;
         void stopMediaDictation(false).catch(() => {});
       }
     };
-  }, [clearTimer]);
+  }, []);
 
-  const toggleDictation = useCallback(async () => {
+  const toggleDictation = async () => {
     if (recordingRef.current) {
       await stopDictation();
       return;
@@ -131,7 +131,7 @@ export function useDictation({
       interimRef.current = null;
       setNotice(errorMessage(e));
     }
-  }, [applyTranscript, clearTimer, setNotice, stopDictation]);
+  };
 
   return { recording, toggleDictation, stopDictation };
 }

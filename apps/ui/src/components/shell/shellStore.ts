@@ -23,6 +23,7 @@ function applyTheme(theme: Theme): void {
   } else {
     document.documentElement.dataset.theme = theme;
   }
+  runtime.setWindowTheme(theme);
 }
 
 interface ShellStore {
@@ -63,36 +64,42 @@ export const useShell = create<ShellStore>((set) => ({
 
 export const useSettings = create<{
   open: boolean;
+  hasOpened: boolean;
   tab: SettingsTab;
   show: (tab: SettingsTab) => void;
   setOpen: (open: boolean) => void;
   setTab: (tab: SettingsTab) => void;
 }>((set) => ({
   open: false,
+  hasOpened: false,
   tab: "account",
-  show: (tab) => set({ open: true, tab }),
-  setOpen: (open) => set({ open }),
+  show: (tab) => set({ open: true, hasOpened: true, tab }),
+  setOpen: (open) => set((s) => ({ open, hasOpened: s.hasOpened || open })),
   setTab: (tab) => set({ tab }),
 }));
 
 export const usePalette = create<{
   open: boolean;
+  hasOpened: boolean;
   mode: PaletteMode;
   show: (mode: PaletteMode) => void;
   setOpen: (open: boolean) => void;
 }>((set) => ({
   open: false,
+  hasOpened: false,
   mode: "all",
-  show: (mode) => set({ open: true, mode }),
-  setOpen: (open) => set({ open }),
+  show: (mode) => set({ open: true, hasOpened: true, mode }),
+  setOpen: (open) => set((s) => ({ open, hasOpened: s.hasOpened || open })),
 }));
 
 export const useCloudDialog = create<{
   open: boolean;
+  hasOpened: boolean;
   setOpen: (open: boolean) => void;
 }>((set) => ({
   open: false,
-  setOpen: (open) => set({ open }),
+  hasOpened: false,
+  setOpen: (open) => set((s) => ({ open, hasOpened: s.hasOpened || open })),
 }));
 
 export const useDeleteThread = create<{
@@ -114,7 +121,6 @@ export function useViewportObserver(): void {
   useEffect(() => {
     const mq = window.matchMedia(COMPACT_MQ);
     const sync = () => setViewportClass(mq.matches ? "compact" : "expanded");
-    sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, [setViewportClass]);

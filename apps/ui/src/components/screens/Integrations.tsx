@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import type { ComposioToolkitDto } from "@orch/api-client";
 import {
   connectorCategories,
@@ -107,9 +107,10 @@ export function Integrations() {
   const setOauthError = useConnectorErrorStore((s) => s.setError);
   const [actionError, setError] = useState<string | null>(null);
   const error = actionError ?? oauthError ?? (queryError ? errorMessage(queryError) : null);
-  const [pending, setPending] = useState<PendingMap>({});
+  const [rawPending, setPending] = useState<PendingMap>({});
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE);
 
   useEffect(() => {
@@ -121,6 +122,12 @@ export function Integrations() {
     }
   }, []);
 
+  const connectedSlugs = new Set(connectors.filter((c) => c.connected).map((c) => c.slug));
+  const pending: PendingMap = {};
+  for (const [slug, kind] of Object.entries(rawPending)) {
+    if (kind === "connect" && (error || connectedSlugs.has(slug))) continue;
+    pending[slug] = kind;
+  }
   const hasConnecting = Object.values(pending).some((kind) => kind === "connect");
 
   useEffect(() => {
@@ -148,22 +155,6 @@ export function Integrations() {
       window.clearTimeout(timeout);
     };
   }, [hasConnecting]);
-
-  useEffect(() => {
-    if (!hasConnecting) return;
-    setPending((cur) => {
-      let changed = false;
-      const next = { ...cur };
-      for (const [slug, kind] of Object.entries(cur)) {
-        if (kind !== "connect") continue;
-        if (error || connectors.some((c) => c.slug === slug && c.connected)) {
-          delete next[slug];
-          changed = true;
-        }
-      }
-      return changed ? next : cur;
-    });
-  }, [connectors, error, hasConnecting]);
 
   const clearErrors = () => {
     setError(null);
@@ -210,30 +201,29 @@ export function Integrations() {
     }
   };
 
-  const connectedCount = connectors.filter((c) => c.connected).length;
+  const connectedCount = connectedSlugs.size;
 
-  const filters = useMemo(() => {
-    const counts = new Map<string, { label: string; count: number }>();
-    for (const c of connectors) {
-      const seenForItem = new Set<string>();
-      for (const raw of connectorCategories(c)) {
-        const key = raw.toLowerCase();
-        if (seenForItem.has(key)) continue;
-        seenForItem.add(key);
-        const existing = counts.get(key);
-        if (existing) existing.count += 1;
-        else counts.set(key, { label: formatCategoryLabel(raw), count: 1 });
-      }
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const c of connectors) {
+    const seenForItem = new Set<string>();
+    for (const raw of connectorCategories(c)) {
+      const key = raw.toLowerCase();
+      if (seenForItem.has(key)) continue;
+      seenForItem.add(key);
+      const existing = counts.get(key);
+      if (existing) existing.count += 1;
+      else counts.set(key, { label: formatCategoryLabel(raw), count: 1 });
     }
-    const sorted = Array.from(counts.entries()).sort((a, b) =>
-      b[1].count !== a[1].count ? b[1].count - a[1].count : a[1].label.localeCompare(b[1].label),
-    );
-    return [
-      { id: "all", label: "All", count: connectors.length },
-      { id: "connected", label: "Connected", count: connectedCount },
-      ...sorted.map(([id, info]) => ({ id, label: info.label, count: info.count })),
-    ];
-  }, [connectors, connectedCount]);
+  }
+  const filters = [
+    { id: "all", label: "All", count: connectors.length },
+    { id: "connected", label: "Connected", count: connectedCount },
+    ...Array.from(counts.entries())
+      .sort((a, b) =>
+        b[1].count !== a[1].count ? b[1].count - a[1].count : a[1].label.localeCompare(b[1].label),
+      )
+      .map(([id, info]) => ({ id, label: info.label, count: info.count })),
+  ];
 
   const activeFilter =
     filter === "all" || filter === "connected" || filters.some((f) => f.id === filter) ? filter : "all";
@@ -248,29 +238,27 @@ export function Integrations() {
     setVisibleLimit(CATALOG_PAGE_SIZE);
   };
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return connectors.filter((c) => {
-      const cats = connectorCategories(c);
-      if (activeFilter === "connected" && !c.connected) return false;
-      if (activeFilter !== "all" && activeFilter !== "connected" && !cats.some((cat) => cat.toLowerCase() === activeFilter)) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.slug.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q) ||
-        cats.some((cat) => cat.toLowerCase().includes(q) || formatCategoryLabel(cat).toLowerCase().includes(q))
-      );
-    });
-  }, [connectors, activeFilter, query]);
+  const q = deferredQuery.trim().toLowerCase();
+  const visible = connectors.filter((c) => {
+    const cats = connectorCategories(c);
+    if (activeFilter === "connected" && !c.connected) return false;
+    if (activeFilter !== "all" && activeFilter !== "connected" && !cats.some((cat) => cat.toLowerCase() === activeFilter)) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.slug.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q) ||
+      cats.some((cat) => cat.toLowerCase().includes(q) || formatCategoryLabel(cat).toLowerCase().includes(q))
+    );
+  });
 
   if (isPending && !loaded) {
     return <CenterSpinner label="Loading integrations" />;
   }
 
-  const splitView = activeFilter === "all" && !query.trim() && connectedCount > 0;
+  const splitView = activeFilter === "all" && !q && connectedCount > 0;
   const connectedList = splitView ? visible.filter((c) => c.connected) : [];
   const availableList = splitView ? visible.filter((c) => !c.connected) : visible;
   const pagedAvailable = availableList.slice(0, visibleLimit);

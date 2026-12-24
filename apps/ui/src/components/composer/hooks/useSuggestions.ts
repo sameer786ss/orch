@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
-import { useDebouncedCallback } from "use-debounce";
 import type { DirEntryDto } from "@orch/api-client";
 import { listWorkspaceFiles } from "../../../lib/files";
 
@@ -24,33 +23,33 @@ export function useSuggestions({
   const searchSeqRef = useRef(0);
   const tokenRangeRef = useRef<{ from: number; to: number } | null>(null);
 
-  const searchFiles = useDebouncedCallback(async (text: string) => {
-    const seq = ++searchSeqRef.current;
-    setLoadingFiles(true);
-    try {
-      const hits = await listWorkspaceFiles(text, 100);
-      if (seq === searchSeqRef.current) setFileHits(hits);
-    } catch {
-      if (seq === searchSeqRef.current) setFileHits([]);
-    } finally {
-      if (seq === searchSeqRef.current) {
-        setLoadingFiles(false);
-        setHighlighted(0);
-      }
-    }
-  }, 120);
-
   useEffect(() => {
-    if (!isOpen) {
-      searchFiles.cancel();
-      searchSeqRef.current += 1;
-      return;
-    }
-    void searchFiles(query);
-  }, [isOpen, query, searchFiles]);
+    if (!isOpen) return;
+    const seq = ++searchSeqRef.current;
+    let cancelled = false;
+    setLoadingFiles(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const hits = await listWorkspaceFiles(query, 100);
+        if (!cancelled && seq === searchSeqRef.current) setFileHits(hits);
+      } catch {
+        if (!cancelled && seq === searchSeqRef.current) setFileHits([]);
+      } finally {
+        if (!cancelled && seq === searchSeqRef.current) {
+          setLoadingFiles(false);
+          setHighlighted(0);
+        }
+      }
+    }, 120);
 
-  const close = useCallback(() => {
-    searchFiles.cancel();
+    return () => {
+      cancelled = true;
+      searchSeqRef.current += 1;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, query]);
+
+  const close = () => {
     searchSeqRef.current += 1;
     setIsOpen(false);
     setQuery("");
@@ -58,9 +57,9 @@ export function useSuggestions({
     setLoadingFiles(false);
     setHighlighted(0);
     tokenRangeRef.current = null;
-  }, [searchFiles]);
+  };
 
-  const detectActiveMention = useCallback((ed: Editor): MentionToken | null => {
+  const detectActiveMention = (ed: Editor): MentionToken | null => {
     const { state } = ed;
     const { from } = state.selection;
     const blockStart = state.selection.$from.start();
@@ -76,23 +75,18 @@ export function useSuggestions({
       from: from - matchLength,
       to: from,
     };
-  }, []);
+  };
 
-  const checkToken = useCallback(
-    (ed: Editor) => {
-      const token = detectActiveMention(ed);
-      if (token) {
-        setIsOpen((prev) => (prev ? prev : true));
-        setQuery((prev) => (prev === token.query ? prev : token.query));
-        tokenRangeRef.current = { from: token.from, to: token.to };
-      } else {
-        setIsOpen((prev) => (prev ? false : prev));
-        setQuery((prev) => (prev === "" ? prev : ""));
-        tokenRangeRef.current = null;
-      }
-    },
-    [detectActiveMention],
-  );
+  const checkToken = (ed: Editor) => {
+    const token = detectActiveMention(ed);
+    if (token) {
+      setIsOpen((prev) => (prev ? prev : true));
+      setQuery((prev) => (prev === token.query ? prev : token.query));
+      tokenRangeRef.current = { from: token.from, to: token.to };
+    } else {
+      close();
+    }
+  };
 
   const activeIndex = fileHits.length === 0 ? 0 : Math.min(highlighted, fileHits.length - 1);
 
@@ -101,7 +95,7 @@ export function useSuggestions({
     stateRef.current = { fileHits, activeIndex, isOpen, close, onInsertMention };
   });
 
-  const handleKeyDown = useCallback((event: React.KeyboardEvent | KeyboardEvent): boolean => {
+  const handleKeyDown = (event: React.KeyboardEvent | KeyboardEvent): boolean => {
     const current = stateRef.current;
     if (!current.isOpen) return false;
 
@@ -135,7 +129,7 @@ export function useSuggestions({
     }
 
     return false;
-  }, []);
+  };
 
   return {
     isOpen,

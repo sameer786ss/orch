@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { ThreadSummaryDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsQuery } from "../../lib/connectors";
@@ -108,25 +108,23 @@ function ThreadList() {
 
   useClockNow(sidebarOpen, 30_000);
 
-  const groups = useMemo(() => {
-    const needs: ThreadSummaryDto[] = [];
-    const running: ThreadSummaryDto[] = [];
-    const byWorkspace = new Map<string, ThreadSummaryDto[]>();
-    for (const t of threads) {
-      const tone = threadTone(t);
-      if (tone === "needs") needs.push(t);
-      else if (tone === "run") running.push(t);
-      else {
-        let arr = byWorkspace.get(t.workspaceLabel);
-        if (!arr) {
-          arr = [];
-          byWorkspace.set(t.workspaceLabel, arr);
-        }
-        arr.push(t);
+  const needs: ThreadSummaryDto[] = [];
+  const running: ThreadSummaryDto[] = [];
+  const byWorkspace = new Map<string, ThreadSummaryDto[]>();
+  for (const t of threads) {
+    const tone = threadTone(t);
+    if (tone === "needs") needs.push(t);
+    else if (tone === "run") running.push(t);
+    else {
+      let arr = byWorkspace.get(t.workspaceLabel);
+      if (!arr) {
+        arr = [];
+        byWorkspace.set(t.workspaceLabel, arr);
       }
+      arr.push(t);
     }
-    return { needs, running, byWorkspace: [...byWorkspace] };
-  }, [threads]);
+  }
+  const groups = { needs, running, byWorkspace: [...byWorkspace] };
 
   const toggle = (id: string) =>
     setCollapsed((prev) => {

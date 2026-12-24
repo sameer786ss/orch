@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import type { AuthUserDto } from "@orch/api-client";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
@@ -18,6 +18,28 @@ export function isSafeExternalHref(href: string): boolean {
   } catch {
     return false;
   }
+}
+
+const overlayListeners = new Set<() => void>();
+let bodyPortalObserver: MutationObserver | null = null;
+
+export function notifyOverlayChange(): void {
+  for (const cb of overlayListeners) cb();
+}
+
+export function subscribeOverlays(cb: () => void): () => void {
+  overlayListeners.add(cb);
+  if (!bodyPortalObserver && typeof document !== "undefined" && document.body) {
+    bodyPortalObserver = new MutationObserver(notifyOverlayChange);
+    bodyPortalObserver.observe(document.body, { childList: true });
+  }
+  return () => {
+    overlayListeners.delete(cb);
+    if (overlayListeners.size === 0 && bodyPortalObserver) {
+      bodyPortalObserver.disconnect();
+      bodyPortalObserver = null;
+    }
+  };
 }
 
 export function hasOpenOverlay(): boolean {
@@ -192,16 +214,16 @@ export function useCopy(text: string, resetMs = 2000) {
     };
   }, []);
 
-  const copy = useCallback(() => {
+  const copy = () => {
     navigator.clipboard.writeText(text).then(
       () => {
         setCopied(true);
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => setCopied(false), resetMs);
       },
-      () => setCopied(false)
+      () => setCopied(false),
     );
-  }, [text, resetMs]);
+  };
 
   return { copied, copy };
 }

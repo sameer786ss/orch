@@ -44,21 +44,28 @@ export function createWebRuntime(): AppRuntime {
     sentryPlatform: "web",
     sentryRuntime: "browser",
 
-    initWindowChrome() {
-      const root = document.documentElement;
-      let resizeTimer: number | undefined;
-      window.addEventListener(
-        "resize",
-        () => {
-          if (!root.dataset.resizing) root.dataset.resizing = "true";
-          window.clearTimeout(resizeTimer);
-          resizeTimer = window.setTimeout(() => {
-            delete root.dataset.resizing;
-          }, 140);
-        },
-        { passive: true },
-      );
+    initWindowChrome() {},
+
+    setWindowTheme(theme) {
+      const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+      for (const meta of metas) {
+        if (theme === "system") {
+          meta.media =
+            meta.content === "#0c0b0a"
+              ? "(prefers-color-scheme: dark)"
+              : "(prefers-color-scheme: light)";
+        } else if (
+          (theme === "dark" && meta.content === "#0c0b0a") ||
+          (theme === "light" && meta.content === "#f0edea")
+        ) {
+          meta.media = "all";
+        } else {
+          meta.media = "not all";
+        }
+      }
     },
+
+    revealWindow() {},
 
     async openExternal(url) {
       window.open(url, "_blank", "noopener,noreferrer");

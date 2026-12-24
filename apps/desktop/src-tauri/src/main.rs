@@ -324,12 +324,133 @@ async fn install_update(app: AppHandle, state: State<'_, DesktopAppState>) -> Re
 }
 
 fn emit_window_state(window: &tauri::WebviewWindow) {
+    let maximized = window.is_maximized().unwrap_or(false);
+    let fullscreen = window.is_fullscreen().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(true);
+    let bits = u8::from(maximized) | (u8::from(fullscreen) << 1) | (u8::from(focused) << 2);
+
+    static LAST_BITS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+    if LAST_BITS.swap(bits, std::sync::atomic::Ordering::Relaxed) == bits {
+        return;
+    }
+
     let payload = WindowStatePayload {
-        maximized: window.is_maximized().unwrap_or(false),
-        fullscreen: window.is_fullscreen().unwrap_or(false),
-        focused: window.is_focused().unwrap_or(true),
+        maximized,
+        fullscreen,
+        focused,
     };
     let _ = window.emit("orch:window-state", payload);
+}
+
+#[tauri::command]
+fn reveal_main_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_visible().map_err(|err| err.to_string())? {
+        window.show().map_err(|err| err.to_string())?;
+        if let Err(err) = window.set_focus() {
+            tracing::warn!(error = %err, "failed to focus the main window");
+        }
+    }
+    emit_window_state(&window);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_window_theme(window: tauri::WebviewWindow, theme: &str) -> Result<(), String> {
+    let resolved = match theme {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        "system" => None,
+        _ => return Err(format!("unsupported window theme: {theme}")),
+    };
+    window.set_theme(resolved).map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{AboutMetadata, MenuBuilder, SubmenuBuilder, WINDOW_SUBMENU_ID};
+
+    let pkg = app.package_info();
+    let cfg = app.config();
+    let about = AboutMetadata {
+        name: Some(pkg.name.clone()),
+        version: Some(pkg.version.to_string()),
+        copyright: cfg.bundle.copyright.clone(),
+        authors: cfg.bundle.publisher.clone().map(|publisher| vec![publisher]),
+        ..Default::default()
+    };
+
+    let app_menu = SubmenuBuilder::new(app, pkg.name.as_str())
+        .about(Some(about))
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .fullscreen()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .bring_all_to_front()
+        .separator()
+        .close_window()
+        .build()?;
+
+    let menu = MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&edit_menu)
+        .item(&view_menu)
+        .item(&window_menu)
+        .build()?;
+
+    app.set_menu(menu)?;
+    Ok(())
+}
+
+fn prevent_default_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_prevent_default::Flags;
+
+    let mut flags = Flags::FIND
+        | Flags::CARET_BROWSING
+        | Flags::DOWNLOADS
+        | Flags::SOURCE
+        | Flags::OPEN
+        | Flags::PRINT;
+    if !cfg!(debug_assertions) {
+        flags |= Flags::DEV_TOOLS | Flags::RELOAD;
+    }
+
+    let builder = tauri_plugin_prevent_default::Builder::new().with_flags(flags);
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.platform(
+        tauri_plugin_prevent_default::PlatformOptions::new()
+            .general_autofill(false)
+            .password_autosave(false)
+            .pinch_zoom(false)
+            .swipe_navigation(false)
+            .browser_accelerator_keys(cfg!(debug_assertions)),
+    );
+
+    builder.build()
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -372,14 +493,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         notify,
     ))?;
 
+    #[cfg(target_os = "macos")]
+    install_macos_menu(app)?;
+
     if let Some(win) = app.get_webview_window("main") {
-        #[cfg(target_os = "windows")]
-        win.set_decorations(false)?;
         emit_window_state(&win);
-        win.show()?;
-        if let Err(err) = win.set_focus() {
-            tracing::warn!(error = %err, "failed to focus the main window");
-        }
     }
 
     app.manage(DesktopAppState {
@@ -412,14 +530,34 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_deep_link::init());
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all().difference(
+                        tauri_plugin_window_state::StateFlags::VISIBLE
+                            | tauri_plugin_window_state::StateFlags::DECORATIONS,
+                    ),
+                )
+                .build(),
+        )
+        .plugin(prevent_default_plugin())
+        .plugin(
+            tauri_plugin_snap_layout::init()
+                .button_id("win-max-btn")
+                .build(),
+        );
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     let app = builder
         .setup(setup)
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_))
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_)
+                )
                 && let Some(webview) = window.app_handle().get_webview_window(window.label())
             {
                 emit_window_state(&webview);
@@ -437,6 +575,8 @@ fn main() {
             start_connector_oauth,
             check_for_updates,
             install_update,
+            reveal_main_window,
+            set_window_theme,
         ])
         .build(tauri::generate_context!());
 

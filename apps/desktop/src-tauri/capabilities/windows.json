@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows",
+  "description": "Windows-specific capabilities for Snap Layouts",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": [
+    "snap-layout:default"
+  ]
+}

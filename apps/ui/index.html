@@ -5,9 +5,11 @@
     <link rel="icon" type="image/png" href="/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#121110" />
+    <meta name="theme-color" content="#0c0b0a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f0edea" media="(prefers-color-scheme: light)" />
     <title>Orch</title>
-    <style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#121110}#root{height:100%}</style>
+    <script>try{var t=localStorage.getItem("orch.theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch{}</script>
+    <style>:root{color-scheme:light dark}:root[data-theme="dark"]{color-scheme:dark}:root[data-theme="light"]{color-scheme:light}html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0c0b0a;background:light-dark(#f0edea,#0c0b0a)}#root{height:100%}</style>
   </head>
   <body>
     <div id="root"></div>

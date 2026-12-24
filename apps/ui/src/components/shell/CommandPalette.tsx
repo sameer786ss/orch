@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useDeferredValue, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
 import { basenameOfPath } from "@orch/api-client";
 import { Command } from "cmdk";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
@@ -13,6 +13,18 @@ import { Dialog } from "../ui/Dialog";
 import { Icon, type IconName } from "../ui/Icon";
 import { LoadingSpinner, Orbit } from "../ui/Shimmer";
 import { MOD, showChat, usePalette, useSettings, useShell } from "./shellStore";
+
+const DARK_MQ = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+function subscribeDarkMq(cb: () => void): () => void {
+  if (!DARK_MQ) return () => {};
+  DARK_MQ.addEventListener("change", cb);
+  return () => DARK_MQ.removeEventListener("change", cb);
+}
+
+function getDarkMqSnapshot(): boolean {
+  return DARK_MQ?.matches ?? false;
+}
 
 interface Action {
   id: string;
@@ -57,28 +69,25 @@ function Foot({ count }: { count?: number }) {
 
 function AllBody({ onDone }: { onDone: () => void }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const { data: threads = [] } = useThreadsQuery();
   const search = useFileSearch(query);
   const theme = useShell((s) => s.theme);
-  const q = query.trim().toLowerCase();
+  const prefersDark = useSyncExternalStore(subscribeDarkMq, getDarkMqSnapshot);
+  const q = deferredQuery.trim().toLowerCase();
 
-  const isCurrentlyDark =
-    theme === "dark" ||
-    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const isCurrentlyDark = theme === "dark" || (theme === "system" && prefersDark);
 
-  const actions = useMemo<Action[]>(
-    () => [
-      ...STATIC_ACTIONS.slice(0, 6),
-      {
-        id: "theme",
-        icon: "sun",
-        label: isCurrentlyDark ? "Switch to light theme" : "Switch to dark theme",
-        run: () => useShell.getState().setTheme(isCurrentlyDark ? "light" : "dark"),
-      },
-      ...STATIC_ACTIONS.slice(6),
-    ],
-    [isCurrentlyDark],
-  );
+  const actions: Action[] = [
+    ...STATIC_ACTIONS.slice(0, 6),
+    {
+      id: "theme",
+      icon: "sun",
+      label: isCurrentlyDark ? "Switch to light theme" : "Switch to dark theme",
+      run: () => useShell.getState().setTheme(isCurrentlyDark ? "light" : "dark"),
+    },
+    ...STATIC_ACTIONS.slice(6),
+  ];
 
   const matchedThreads = threads
     .filter((t) => !q || `${t.title} ${t.workspaceLabel}`.toLowerCase().includes(q))
@@ -157,25 +166,22 @@ function FilesBody({ onDone }: { onDone: () => void }) {
   const tree = useFileTree();
   const search = useFileSearch(query);
 
-  const items = useMemo<FileItem[]>(() => {
-    if (search.active) {
-      return search.hits.map((hit) => ({
+  const items: FileItem[] = search.active
+    ? search.hits.map((hit) => ({
         path: hit.path,
         name: basenameOfPath(hit.path) || hit.name,
         isDir: false,
         depth: 0,
         parent: ROOT,
         dir: getDirname(hit.path),
+      }))
+    : tree.rows.map(({ entry, depth, parent }) => ({
+        path: entry.path,
+        name: entry.name,
+        isDir: entry.isDir,
+        depth,
+        parent,
       }));
-    }
-    return tree.rows.map(({ entry, depth, parent }) => ({
-      path: entry.path,
-      name: entry.name,
-      isDir: entry.isDir,
-      depth,
-      parent,
-    }));
-  }, [search.active, search.hits, tree.rows]);
 
   const busy = search.active ? search.searching && items.length === 0 : tree.loading;
   const message = busy

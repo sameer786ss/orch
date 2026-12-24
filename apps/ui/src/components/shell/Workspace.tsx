@@ -32,7 +32,11 @@ export function Workspace() {
         : { chat: 100 - DEFAULT_PANEL_PCT, artifacts: DEFAULT_PANEL_PCT },
   );
   const [panelMounted, setPanelMounted] = useState(panelShown);
-  if (panelShown && !panelMounted) setPanelMounted(true);
+  const renderPanel = panelShown || panelMounted;
+
+  useEffect(() => {
+    if (panelShown && !panelMounted) setPanelMounted(true);
+  }, [panelShown, panelMounted]);
 
   useEffect(() => {
     const chat = chatRef.current;
@@ -103,7 +107,7 @@ export function Workspace() {
         }}
       >
         <section className="col" inert={!panelShown}>
-          {panelMounted ? (
+          {renderPanel ? (
             <Suspense fallback={<CenterSpinner label="Loading view" />}>
               <ArtifactPanel visible={panelShown} />
             </Suspense>

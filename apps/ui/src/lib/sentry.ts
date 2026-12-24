@@ -8,6 +8,8 @@ export function initSentry(
   runtime: Pick<AppRuntime, "sentryRelease" | "sentryPlatform" | "sentryRuntime">,
 ): void {
   const dsn = (import.meta.env.SENTRY_DSN ?? "").trim();
+
+  const isDesktop = runtime.sentryPlatform === "desktop";
   const traceTargets: Array<string | RegExp> = [DEFAULT_CLOUD_API_URL];
 
   initPlatformSentry(
@@ -16,19 +18,23 @@ export function initSentry(
       release: runtime.sentryRelease,
       environment: import.meta.env.PROD ? "production" : "development",
       attachStacktrace: true,
-      tracesSampleRate: 1.0,
-      profileSessionSampleRate: 1.0,
+      tracesSampleRate: isDesktop ? 0.1 : 0.25,
+      profileSessionSampleRate: isDesktop ? 0 : 0.1,
       profileLifecycle: "trace",
       replaysSessionSampleRate: 0,
-      replaysOnErrorSampleRate: 1.0,
+      replaysOnErrorSampleRate: isDesktop ? 0 : 1.0,
       tracePropagationTargets: traceTargets,
       integrations: [
         Sentry.browserTracingIntegration(),
-        Sentry.browserProfilingIntegration(),
-        Sentry.replayIntegration({
-          maskAllText: false,
-          blockAllMedia: false,
-        }),
+        ...(!isDesktop
+          ? [
+              Sentry.browserProfilingIntegration(),
+              Sentry.replayIntegration({
+                maskAllText: false,
+                blockAllMedia: false,
+              }),
+            ]
+          : []),
         Sentry.httpClientIntegration({
           failedRequestStatusCodes: [[500, 599]],
           failedRequestTargets: traceTargets,

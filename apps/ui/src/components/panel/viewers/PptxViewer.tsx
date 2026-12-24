@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
 import { readBinaryFile } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
@@ -114,7 +114,7 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
     };
   }, [path]);
 
-  const enqueue = useCallback((task: Task) => {
+  const enqueue = (task: Task) => {
     const gen = pathGenRef.current;
     queue.current = queue.current
       .then(async () => {
@@ -126,7 +126,7 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
       .catch((e) => {
         if (gen === pathGenRef.current) setError(errorMessage(e));
       });
-  }, []);
+  };
 
   useEffect(() => {
     if (!readyRef.current) return;
@@ -136,15 +136,12 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
     });
   }, [zoom.zoom, viewport, enqueue]);
 
-  const goTo = useCallback(
-    (index: number) =>
-      enqueue(async (viewer, canvas) => {
-        sizeCanvas(canvas, viewportRef.current, aspectRef.current, zoomRef.current);
-        await viewer.goToSlide(index, canvas);
-        setSlide(viewer.getCurrentSlideIndex());
-      }),
-    [enqueue],
-  );
+  const goTo = (index: number) =>
+    enqueue(async (viewer, canvas) => {
+      sizeCanvas(canvas, viewportRef.current, aspectRef.current, zoomRef.current);
+      await viewer.goToSlide(index, canvas);
+      setSlide(viewer.getCurrentSlideIndex());
+    });
   const prev = () => slide > 0 && goTo(slide - 1);
   const next = () => slide < count - 1 && goTo(slide + 1);
   useArrowKeys(active && !loading, prev, next);

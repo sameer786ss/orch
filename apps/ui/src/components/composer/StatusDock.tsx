@@ -33,13 +33,15 @@ export function StatusDock({ status }: { status: ThreadStatusDto }) {
         </button>
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="collapse-body">
-        <div className="plan-list" role="list">
-          {steps.map((step) => (
-            <div key={step.id} role="listitem" className="plan-step" data-state={step.status}>
-              <StepGlyph status={step.status} />
-              <span className="truncate">{step.status === "in_progress" ? <ShimmerText>{step.title}</ShimmerText> : step.title}</span>
-            </div>
-          ))}
+        <div className="collapse-inner">
+          <div className="plan-list" role="list">
+            {steps.map((step) => (
+              <div key={step.id} role="listitem" className="plan-step" data-state={step.status}>
+                <StepGlyph status={step.status} />
+                <span className="truncate">{step.status === "in_progress" ? <ShimmerText>{step.title}</ShimmerText> : step.title}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>

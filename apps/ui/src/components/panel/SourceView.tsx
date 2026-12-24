@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { basenameOfPath } from "@orch/api-client";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
@@ -64,7 +64,7 @@ function VirtualSourceLines({
 
 export function SourceView({ path, content }: { path: string; content: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const plainLines = useMemo(() => content.split("\n"), [content]);
+  const plainLines = content.split("\n");
   const [tokenLines, setTokenLines] = useState<TokenSpan[][] | null>(null);
   const lang = languageForPath(path);
 

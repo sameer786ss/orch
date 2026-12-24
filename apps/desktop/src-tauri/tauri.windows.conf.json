@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Orch",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 880,
+        "minHeight": 480,
+        "visible": false,
+        "transparent": false,
+        "decorations": false,
+        "shadow": true,
+        "backgroundColor": "#0a0909",
+        "dragDropEnabled": false,
+        "scrollBarStyle": "fluentOverlay"
+      }
+    ]
+  }
+}
