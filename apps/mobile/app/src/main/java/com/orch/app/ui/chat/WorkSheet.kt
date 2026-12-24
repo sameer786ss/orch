@@ -313,7 +313,7 @@ private fun ToolStep(
     val display = item.display
     val waiting = item.status == WorkedToolCallStatus.WAITING_APPROVAL
     val running = item.status == WorkedToolCallStatus.RUNNING || waiting
-    val failed = item.isError == true || item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
+    val failed = item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
     val connectorIcon = display.connector?.lowercase(Locale.ROOT)?.let { connectorIcons[it] }
     TimelineStep(
         isLast = isLast,

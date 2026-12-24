@@ -1,84 +1,54 @@
-use axum::Json;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use serde_json::Value;
 use thiserror::Error;
 
 use crate::constants::error_codes;
 use crate::schemas::ApiErrorDto;
 
 /// Structured domain/HTTP error shared across all Orch crates and hosts.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum OrchError {
-    #[error("{message}")]
-    BadRequest {
-        message: String,
-        details: Option<Value>,
-    },
-
     #[error("{0}")]
-    Unauthenticated(String),
+    BadRequest(String),
 
     #[error("{message}")]
-    Forbidden {
-        code: &'static str,
-        message: String,
-    },
+    Unauthenticated { code: &'static str, message: String },
+
+    #[error("{message}")]
+    Forbidden { code: &'static str, message: String },
 
     #[error("{0}")]
     NotFound(String),
 
     #[error("{message}")]
-    Conflict {
-        code: &'static str,
-        message: String,
-    },
+    Conflict { code: &'static str, message: String },
 
     #[error("{0}")]
     PayloadTooLarge(String),
 
     #[error("{message}")]
-    RateLimited {
-        code: &'static str,
-        message: String,
-    },
+    RateLimited { code: &'static str, message: String },
 
     #[error("{0}")]
     Unavailable(String),
 
-    #[error("{message}")]
-    Upstream {
-        message: String,
-        details: Option<Value>,
-    },
+    #[error("{0}")]
+    Upstream(String),
 
-    #[error("{message}")]
-    Internal {
-        message: String,
-        details: Option<Value>,
-    },
+    #[error("{0}")]
+    Internal(String),
 }
 
 impl OrchError {
     #[must_use]
     pub fn bad_request(message: impl Into<String>) -> Self {
-        Self::BadRequest {
-            message: message.into(),
-            details: None,
-        }
-    }
-
-    #[must_use]
-    pub fn bad_request_with_details(message: impl Into<String>, details: Value) -> Self {
-        Self::BadRequest {
-            message: message.into(),
-            details: Some(details),
-        }
+        Self::BadRequest(message.into())
     }
 
     #[must_use]
     pub fn unauthenticated(message: impl Into<String>) -> Self {
-        Self::Unauthenticated(message.into())
+        Self::Unauthenticated {
+            code: error_codes::UNAUTHENTICATED,
+            message: message.into(),
+        }
     }
 
     #[must_use]
@@ -130,91 +100,111 @@ impl OrchError {
 
     #[must_use]
     pub fn upstream(message: impl Into<String>) -> Self {
-        Self::Upstream {
-            message: message.into(),
-            details: None,
-        }
-    }
-
-    #[must_use]
-    pub fn upstream_with_details(message: impl Into<String>, details: Value) -> Self {
-        Self::Upstream {
-            message: message.into(),
-            details: Some(details),
-        }
+        Self::Upstream(message.into())
     }
 
     #[must_use]
     pub fn internal(message: impl Into<String>) -> Self {
-        Self::Internal {
-            message: message.into(),
-            details: None,
+        Self::Internal(message.into())
+    }
+
+    /// Rebuilds an error received from another Orch service, preserving its status and code.
+    #[must_use]
+    pub fn from_remote(status: u16, code: &str, message: String) -> Self {
+        let known = error_codes::lookup(code);
+        match status {
+            400 => Self::BadRequest(message),
+            401 => Self::Unauthenticated {
+                code: known.unwrap_or(error_codes::UNAUTHENTICATED),
+                message,
+            },
+            403 => Self::Forbidden {
+                code: known.unwrap_or(error_codes::FORBIDDEN),
+                message,
+            },
+            404 => Self::NotFound(message),
+            409 => Self::Conflict {
+                code: known.unwrap_or(error_codes::CONFLICT),
+                message,
+            },
+            413 => Self::PayloadTooLarge(message),
+            429 => Self::RateLimited {
+                code: known.unwrap_or(error_codes::RATE_LIMITED),
+                message,
+            },
+            503 => Self::Unavailable(message),
+            _ => Self::Upstream(message),
         }
     }
 
     #[must_use]
-    pub const fn status_code(&self) -> StatusCode {
+    pub const fn status(&self) -> u16 {
         match self {
-            Self::BadRequest { .. } => StatusCode::BAD_REQUEST,
-            Self::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
-            Self::Forbidden { .. } => StatusCode::FORBIDDEN,
-            Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::Conflict { .. } => StatusCode::CONFLICT,
-            Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
-            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Upstream { .. } => StatusCode::BAD_GATEWAY,
-            Self::Internal { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::BadRequest(_) => 400,
+            Self::Unauthenticated { .. } => 401,
+            Self::Forbidden { .. } => 403,
+            Self::NotFound(_) => 404,
+            Self::Conflict { .. } => 409,
+            Self::PayloadTooLarge(_) => 413,
+            Self::RateLimited { .. } => 429,
+            Self::Unavailable(_) => 503,
+            Self::Upstream(_) => 502,
+            Self::Internal(_) => 500,
         }
     }
 
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::BadRequest { .. } => error_codes::BAD_REQUEST,
-            Self::Unauthenticated(_) => error_codes::UNAUTHENTICATED,
-            Self::Forbidden { code, .. }
+            Self::BadRequest(_) => error_codes::BAD_REQUEST,
+            Self::Unauthenticated { code, .. }
+            | Self::Forbidden { code, .. }
             | Self::Conflict { code, .. }
             | Self::RateLimited { code, .. } => code,
             Self::NotFound(_) => error_codes::NOT_FOUND,
             Self::PayloadTooLarge(_) => error_codes::PAYLOAD_TOO_LARGE,
             Self::Unavailable(_) => error_codes::UNAVAILABLE,
-            Self::Upstream { .. } => error_codes::UPSTREAM_ERROR,
-            Self::Internal { .. } => error_codes::INTERNAL_ERROR,
-        }
-    }
-
-    #[must_use]
-    pub const fn details(&self) -> Option<&Value> {
-        match self {
-            Self::BadRequest { details, .. }
-            | Self::Upstream { details, .. }
-            | Self::Internal { details, .. } => details.as_ref(),
-            _ => None,
+            Self::Upstream(_) => error_codes::UPSTREAM_ERROR,
+            Self::Internal(_) => error_codes::INTERNAL_ERROR,
         }
     }
 
     /// Server faults worth alerting on. `Unavailable` is an expected, retryable state (draining on deploy).
     #[must_use]
-    pub fn reportable(&self) -> bool {
-        self.status_code().as_u16() >= 500 && !matches!(self, Self::Unavailable(_))
+    pub const fn reportable(&self) -> bool {
+        matches!(self, Self::Upstream(_) | Self::Internal(_))
+    }
+
+    /// Message safe to show to clients; internal details stay in logs.
+    #[must_use]
+    pub fn public_message(&self) -> String {
+        match self {
+            Self::Internal(_) => "Internal server error".to_string(),
+            other => other.to_string(),
+        }
     }
 
     #[must_use]
     pub fn to_api_error(&self) -> ApiErrorDto {
         ApiErrorDto {
-            error: self.to_string(),
+            error: self.public_message(),
             code: self.code().to_string(),
-            details: self.details().cloned(),
         }
     }
 }
 
-impl IntoResponse for OrchError {
-    fn into_response(self) -> Response {
-        let status = self.status_code();
-        let body = self.to_api_error();
-        (status, Json(body)).into_response()
+#[cfg(feature = "axum")]
+impl axum::response::IntoResponse for OrchError {
+    /// Reportable errors are attached to the response extensions so the host's
+    /// reporting middleware sees the full error, while the client only gets the public message.
+    fn into_response(self) -> axum::response::Response {
+        let status = axum::http::StatusCode::from_u16(self.status())
+            .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        let mut resp = (status, axum::Json(self.to_api_error())).into_response();
+        if self.reportable() {
+            resp.extensions_mut().insert(self);
+        }
+        resp
     }
 }
 

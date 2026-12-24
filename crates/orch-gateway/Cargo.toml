@@ -14,19 +14,19 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
-eventsource-stream.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 hmac.workspace = true
 jsonwebtoken.workspace = true
 orch-harness = { path = "../orch-harness" }
-orch-protocol = { path = "../orch-protocol" }
+orch-protocol = { path = "../orch-protocol", features = ["axum"] }
 orch-storage = { path = "../orch-storage" }
-rand.workspace = true
 reqwest.workspace = true
-rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
 web-push.workspace = true

@@ -4,32 +4,49 @@ mod auth;
 mod local_server;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use orch_protocol::{DesktopAuthTokens, InteractionDto, ORCH_VERSION};
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use orch_protocol::{DesktopAuthTokens, ORCH_VERSION};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
-#[cfg(not(target_os = "macos"))]
-use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::Mutex;
 use url::Url;
 
 use crate::auth::{DesktopAuthVault, LoopbackHandle, start_one_shot_loopback};
-use crate::local_server::{StartedLocalServer, start_local_server};
+use crate::local_server::{LocalServer, NotifyFn, start_local_server};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg(not(target_os = "macos"))]
+const UPDATER_STATUS_EVENT: &str = "orch:updater-status";
+
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdaterStatusPayload {
-    status: String,
+    status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     percent: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+impl UpdaterStatusPayload {
+    fn status(status: &'static str) -> Self {
+        Self {
+            status,
+            ..Self::default()
+        }
+    }
+
+    fn error(message: impl ToString) -> Self {
+        Self {
+            status: "error",
+            error: Some(message.to_string()),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,15 +57,41 @@ struct WindowStatePayload {
     focused: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalApiInfo {
+    base_url: String,
+    token: String,
+}
+
+/// A downloaded update waiting for the user to restart.
+#[cfg(not(target_os = "macos"))]
+struct PendingUpdate {
+    update: tauri_plugin_updater::Update,
+    bytes: Vec<u8>,
+}
+
 struct DesktopAppState {
     vault: Arc<DesktopAuthVault>,
-    local: StartedLocalServer,
+    local: LocalServer,
     connector_loopback: Arc<Mutex<Option<LoopbackHandle>>>,
+    #[cfg(not(target_os = "macos"))]
+    pending_update: Mutex<Option<PendingUpdate>>,
+}
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
 }
 
 #[tauri::command]
-fn get_local_api_base_url(state: State<'_, DesktopAppState>) -> String {
-    state.local.base_url.clone()
+fn get_local_api(state: State<'_, DesktopAppState>) -> LocalApiInfo {
+    LocalApiInfo {
+        base_url: state.local.base_url.clone(),
+        token: state.local.token.clone(),
+    }
 }
 
 #[tauri::command]
@@ -68,18 +111,9 @@ async fn get_auth_state(state: State<'_, DesktopAppState>) -> Result<Option<Desk
 }
 
 #[tauri::command]
-async fn open_sign_in(
-    app: AppHandle,
-    state: State<'_, DesktopAppState>,
-) -> Result<bool, String> {
-    let url = state
-        .vault
-        .start_sign_in_url()
-        .await
-        .map_err(|e| e.to_string())?;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())?;
+async fn open_sign_in(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<bool, String> {
+    let url = state.vault.start_sign_in_url().await.map_err(|e| e.to_string())?;
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -97,31 +131,26 @@ async fn clear_auth(state: State<'_, DesktopAppState>) -> Result<bool, String> {
 #[tauri::command]
 async fn pick_directory(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .pick_folder(move |folder| {
-            let path = folder.and_then(|fp| fp.into_path().ok()).map(|p| p.to_string_lossy().into_owned());
-            let _ = tx.send(path);
-        });
-    Ok(rx.await.unwrap_or(None))
+    app.dialog().file().pick_folder(move |folder| {
+        let path = folder
+            .and_then(|fp| fp.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned());
+        let _ = tx.send(path);
+    });
+    rx.await.map_err(|_| "The folder picker closed unexpectedly".to_string())
 }
 
 #[tauri::command]
 async fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
-    if matches!(parsed.scheme(), "http" | "https" | "mailto") {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https" | "mailto") {
+        return Err(format!("Refusing to open a {} link", parsed.scheme()));
     }
-    Ok(())
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn start_connector_oauth(
-    app: AppHandle,
-    state: State<'_, DesktopAppState>,
-) -> Result<String, String> {
+async fn start_connector_oauth(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<String, String> {
     if let Some(prev) = state.connector_loopback.lock().await.take() {
         prev.close();
     }
@@ -131,202 +160,141 @@ async fn start_connector_oauth(
         "/oauth/composio",
         "Connector authorized. You can close this tab and return to Orch.",
         move |params| {
-            let mut ser = url::form_urlencoded::Serializer::new(String::new());
-            for (k, v) in params {
-                ser.append_pair(&k, &v);
-            }
-            let query = ser.finish();
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(params)
+                .finish();
             let _ = app_cb.emit("orch:connector-callback", query);
-            if let Some(win) = app_cb.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-            }
+            focus_main_window(&app_cb);
             tokio::spawn(async move {
-                let _ = loopback_store.lock().await.take();
+                loopback_store.lock().await.take();
             });
         },
     )
     .await
     .map_err(|e| e.to_string())?;
-
     let url = handle.url.clone();
     *state.connector_loopback.lock().await = Some(handle);
     Ok(url)
 }
 
 #[cfg(target_os = "macos")]
-const RELEASES_LATEST_JSON_URL: &str =
-    "https://github.com/sameer786ss/orch/releases/latest/download/latest.json";
+const RELEASES_LATEST_JSON_URL: &str = "https://github.com/sameer786ss/orch/releases/latest/download/latest.json";
 #[cfg(target_os = "macos")]
 const RELEASES_LATEST_PAGE_URL: &str = "https://github.com/sameer786ss/orch/releases/latest";
 
 #[cfg(target_os = "macos")]
 fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
     let cleaned = raw.trim().trim_start_matches('v').split('-').next()?;
-    let mut parts = cleaned.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    Some((major, minor, patch))
+    let mut parts = cleaned.split('.').map(str::parse::<u64>);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => Some((major, minor, patch)),
+        _ => None,
+    }
 }
 
+/// macOS builds are not auto-updated: compare against the latest GitHub release and offer a manual download.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<UpdaterStatusPayload, String> {
-    if cfg!(debug_assertions) {
-        return Ok(UpdaterStatusPayload {
-            status: "idle".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        });
-    }
-
-    #[derive(Deserialize)]
+    #[derive(serde::Deserialize)]
     struct LatestManifest {
         version: String,
     }
 
-    let resp = match reqwest::get(RELEASES_LATEST_JSON_URL).await {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            return Ok(UpdaterStatusPayload {
-                status: "error".to_string(),
-                version: None,
-                percent: None,
-                error: Some(format!("Update check failed ({})", r.status())),
-            });
-        }
-        Err(e) => {
-            return Ok(UpdaterStatusPayload {
-                status: "error".to_string(),
-                version: None,
-                percent: None,
-                error: Some(e.to_string()),
-            });
-        }
+    if cfg!(debug_assertions) {
+        return Ok(UpdaterStatusPayload::status("idle"));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let manifest = match client.get(RELEASES_LATEST_JSON_URL).send().await {
+        Ok(resp) if resp.status().is_success() => match resp.json::<LatestManifest>().await {
+            Ok(manifest) => manifest,
+            Err(err) => return Ok(UpdaterStatusPayload::error(format!("Invalid release manifest: {err}"))),
+        },
+        Ok(resp) => return Ok(UpdaterStatusPayload::error(format!("Update check failed ({})", resp.status()))),
+        Err(err) => return Ok(UpdaterStatusPayload::error(err)),
     };
-
-    let Ok(manifest) = resp.json::<LatestManifest>().await else {
-        return Ok(UpdaterStatusPayload {
-            status: "up-to-date".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        });
+    let Some(remote) = parse_semver_triplet(&manifest.version) else {
+        return Ok(UpdaterStatusPayload::error(format!(
+            "Invalid release version: {}",
+            manifest.version
+        )));
     };
-
     let current = &app.package_info().version;
-    let current_triplet = (current.major, current.minor, current.patch);
-    let Some(remote_triplet) = parse_semver_triplet(&manifest.version) else {
-        return Ok(UpdaterStatusPayload {
-            status: "up-to-date".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        });
-    };
-
-    if remote_triplet > current_triplet {
-        let version = manifest.version.trim().trim_start_matches('v').to_string();
+    if remote > (current.major, current.minor, current.patch) {
         Ok(UpdaterStatusPayload {
-            status: "manualUpdate".to_string(),
-            version: Some(version),
-            percent: None,
-            error: None,
+            status: "manualUpdate",
+            version: Some(manifest.version.trim().trim_start_matches('v').to_string()),
+            ..UpdaterStatusPayload::default()
         })
     } else {
-        Ok(UpdaterStatusPayload {
-            status: "up-to-date".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        })
+        Ok(UpdaterStatusPayload::status("up-to-date"))
     }
 }
 
+/// Checks for and downloads an update. Installing waits for `install_update`, because the
+/// Windows installer quits the app.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn check_for_updates(app: AppHandle) -> Result<UpdaterStatusPayload, String> {
+async fn check_for_updates(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<UpdaterStatusPayload, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
     if cfg!(debug_assertions) {
-        return Ok(UpdaterStatusPayload {
-            status: "idle".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        });
+        return Ok(UpdaterStatusPayload::status("idle"));
     }
-    let Ok(updater) = app.updater() else {
-        return Ok(UpdaterStatusPayload {
-            status: "up-to-date".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        });
+    let updater = match app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+    {
+        Ok(updater) => updater,
+        Err(err) => return Ok(UpdaterStatusPayload::error(err)),
     };
-    match updater.check().await {
-        Ok(Some(update)) => {
-            let version = update.version.clone();
-            let _ = app.emit(
-                "orch:updater-status",
-                UpdaterStatusPayload {
-                    status: "downloading".to_string(),
-                    version: Some(version.clone()),
-                    percent: Some(0),
-                    error: None,
-                },
-            );
-            let app_prog = app.clone();
-            let ver_prog = version.clone();
-            let mut downloaded: usize = 0;
-            match update
-                .download_and_install(
-                    move |chunk_len, content_len| {
-                        downloaded += chunk_len;
-                        let pct = content_len
-                            .filter(|&tot| tot > 0)
-                            .map(|tot| ((downloaded as u64) * 100) / tot)
-                            .unwrap_or(0);
-                        let _ = app_prog.emit(
-                            "orch:updater-status",
-                            UpdaterStatusPayload {
-                                status: "downloading".to_string(),
-                                version: Some(ver_prog.clone()),
-                                percent: Some(pct.min(100)),
-                                error: None,
-                            },
-                        );
+    let update = match updater.check().await {
+        Ok(Some(update)) => update,
+        Ok(None) => return Ok(UpdaterStatusPayload::status("up-to-date")),
+        Err(err) => return Ok(UpdaterStatusPayload::error(err)),
+    };
+
+    let version = update.version.clone();
+    let progress = UpdaterStatusPayload {
+        status: "downloading",
+        version: Some(version.clone()),
+        percent: Some(0),
+        error: None,
+    };
+    let _ = app.emit(UPDATER_STATUS_EVENT, progress.clone());
+    let app_progress = app.clone();
+    let mut downloaded: u64 = 0;
+    let bytes = update
+        .download(
+            move |chunk_len, content_len| {
+                downloaded += chunk_len as u64;
+                let percent = content_len.filter(|&total| total > 0).map(|total| (downloaded * 100 / total).min(100));
+                let _ = app_progress.emit(
+                    UPDATER_STATUS_EVENT,
+                    UpdaterStatusPayload {
+                        percent,
+                        ..progress.clone()
                     },
-                    || {},
-                )
-                .await
-            {
-                Ok(()) => Ok(UpdaterStatusPayload {
-                    status: "downloaded".to_string(),
-                    version: Some(version),
-                    percent: Some(100),
-                    error: None,
-                }),
-                Err(e) => Ok(UpdaterStatusPayload {
-                    status: "error".to_string(),
-                    version: None,
-                    percent: None,
-                    error: Some(e.to_string()),
-                }),
-            }
+                );
+            },
+            || {},
+        )
+        .await;
+    match bytes {
+        Ok(bytes) => {
+            *state.pending_update.lock().await = Some(PendingUpdate { update, bytes });
+            Ok(UpdaterStatusPayload {
+                status: "downloaded",
+                version: Some(version),
+                percent: Some(100),
+                error: None,
+            })
         }
-        Ok(None) => Ok(UpdaterStatusPayload {
-            status: "up-to-date".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        }),
-        Err(e) => Ok(UpdaterStatusPayload {
-            status: "error".to_string(),
-            version: None,
-            percent: None,
-            error: Some(e.to_string()),
-        }),
+        Err(err) => Ok(UpdaterStatusPayload::error(err)),
     }
 }
 
@@ -339,18 +307,19 @@ async fn install_update(app: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Installs the downloaded update after stopping runs and terminals, then restarts.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn install_update(app: AppHandle) -> Result<bool, String> {
-    let _ = app.emit(
-        "orch:updater-status",
-        UpdaterStatusPayload {
-            status: "installing".to_string(),
-            version: None,
-            percent: None,
-            error: None,
-        },
-    );
+async fn install_update(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<bool, String> {
+    let Some(pending) = state.pending_update.lock().await.take() else {
+        return Err("No downloaded update to install".to_string());
+    };
+    let _ = app.emit(UPDATER_STATUS_EVENT, UpdaterStatusPayload::status("installing"));
+    state.local.stop().await;
+    if let Err(err) = pending.update.install(&pending.bytes) {
+        let _ = app.emit(UPDATER_STATUS_EVENT, UpdaterStatusPayload::error(&err));
+        return Err(err.to_string());
+    }
     app.restart();
 }
 
@@ -363,161 +332,100 @@ fn emit_window_state(window: &tauri::WebviewWindow) {
     let _ = window.emit("orch:window-state", payload);
 }
 
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+
+    let app_auth = handle.clone();
+    let app_err = handle.clone();
+    let vault = Arc::new(DesktopAuthVault::new(
+        Arc::new(move |tokens| {
+            let signed_in = tokens.is_some();
+            let _ = app_auth.emit("orch:auth-updated", tokens);
+            if signed_in {
+                focus_main_window(&app_auth);
+            }
+        }),
+        Arc::new(move |message| {
+            let _ = app_err.emit("orch:auth-error", message);
+            focus_main_window(&app_err);
+        }),
+    )?);
+
+    let app_notify = handle.clone();
+    let notify: NotifyFn = Arc::new(move |title, body| {
+        let focused = app_notify
+            .get_webview_window("main")
+            .is_some_and(|win| win.is_focused().unwrap_or(false));
+        if focused {
+            return;
+        }
+        if let Err(err) = app_notify.notification().builder().title(title).body(body).show() {
+            tracing::warn!(error = %err, "failed to show notification");
+        }
+    });
+
+    let data_dir = app.path().app_data_dir()?;
+    let local = tauri::async_runtime::block_on(start_local_server(
+        &data_dir.join("orch.sqlite"),
+        data_dir.join("workspace"),
+        Arc::clone(&vault),
+        notify,
+    ))?;
+
+    if let Some(win) = app.get_webview_window("main") {
+        #[cfg(target_os = "windows")]
+        win.set_decorations(false)?;
+        emit_window_state(&win);
+        win.show()?;
+        if let Err(err) = win.set_focus() {
+            tracing::warn!(error = %err, "failed to focus the main window");
+        }
+    }
+
+    app.manage(DesktopAppState {
+        vault,
+        local,
+        connector_loopback: Arc::new(Mutex::new(None)),
+        #[cfg(not(target_os = "macos"))]
+        pending_update: Mutex::new(None),
+    });
+    Ok(())
+}
+
 fn main() {
-    let dsn = std::env::var("SENTRY_DSN")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let _sentry_guard = dsn.as_deref().map(|d| {
+    // The DSN is baked in at build time, like FIREBASE_API_KEY.
+    let _sentry = option_env!("SENTRY_DSN").filter(|dsn| !dsn.trim().is_empty()).map(|dsn| {
         sentry::init((
-            d,
+            dsn,
             sentry::ClientOptions {
                 release: Some(format!("orch-desktop@{ORCH_VERSION}").into()),
-                environment: Some(if cfg!(debug_assertions) {
-                    "development".into()
-                } else {
-                    "production".into()
-                }),
-                traces_sample_rate: if cfg!(debug_assertions) { 1.0 } else { 0.2 },
+                environment: Some(if cfg!(debug_assertions) { "development" } else { "production" }.into()),
                 ..Default::default()
             },
         ))
     });
+    orch_http::init_tracing();
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| focus_main_window(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let app_handle = app.handle().clone();
-            let app_auth = app_handle.clone();
-            let app_err = app_handle.clone();
+        .plugin(tauri_plugin_deep_link::init());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
-            let vault = Arc::new(
-                DesktopAuthVault::new(
-                    Arc::new(move |tokens| {
-                        let _ = app_auth.emit("orch:auth-updated", &tokens);
-                        if tokens.is_some()
-                            && let Some(win) = app_auth.get_webview_window("main")
-                        {
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
-                    }),
-                    Arc::new(move |message| {
-                        let _ = app_err.emit("orch:auth-error", message);
-                        if let Some(win) = app_err.get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
-                    }),
-                )
-                .map_err(|e| std::io::Error::other(e.to_string()))?,
-            );
-
-            let user_data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| std::io::Error::other(e.to_string()))?;
-            let db_path = user_data_dir.join("orch.sqlite");
-            let default_workspace_dir = user_data_dir.join("workspace");
-
-            let app_int = app_handle.clone();
-            let on_notify_interaction = Arc::new(move |thread: &orch_storage::StoredThreadRecord, interaction: &InteractionDto| {
-                if let Some(win) = app_int.get_webview_window("main")
-                    && win.is_focused().unwrap_or(false)
-                {
-                    return;
-                }
-                let (title, body) = match interaction {
-                    InteractionDto::Approval { command, .. } => (
-                        format!("Orch · Approve command ({})", thread.workspace_label),
-                        command.chars().take(240).collect::<String>(),
-                    ),
-                    InteractionDto::Question { question, .. } => (
-                        format!("Orch · Question ({})", thread.workspace_label),
-                        question.chars().take(240).collect::<String>(),
-                    ),
-                };
-                let _ = app_int.notification().builder().title(title).body(body).show();
-            });
-
-            let on_dismiss_interaction = Arc::new(|_id: &str| {});
-
-            let app_run = app_handle.clone();
-            let on_notify_run = Arc::new(move |thread: &orch_storage::StoredThreadRecord, run: &orch_protocol::RunInfoDto| {
-                if let Some(win) = app_run.get_webview_window("main")
-                    && win.is_focused().unwrap_or(false)
-                {
-                    return;
-                }
-                let title = if run.status == orch_protocol::RunStatus::Failed {
-                    format!("Orch · Run failed ({})", thread.workspace_label)
-                } else {
-                    format!("Orch · {}", thread.title)
-                };
-                let body = if run.status == orch_protocol::RunStatus::Failed {
-                    run.error_message
-                        .clone()
-                        .unwrap_or_else(|| "Agent run failed.".to_string())
-                } else {
-                    "Finished working on your request.".to_string()
-                };
-                let _ = app_run.notification().builder().title(title).body(body).show();
-            });
-
-            let local = tauri::async_runtime::block_on(start_local_server(
-                &db_path,
-                default_workspace_dir,
-                Arc::clone(&vault),
-                on_notify_interaction,
-                on_dismiss_interaction,
-                on_notify_run,
-            ))
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-
-            if let Some(win) = app.get_webview_window("main") {
-                #[cfg(target_os = "windows")]
-                let _ = win.set_decorations(false);
-                emit_window_state(&win);
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
-
-            app.manage(DesktopAppState {
-                vault,
-                local,
-                connector_loopback: Arc::new(Mutex::new(None)),
-            });
-
-            Ok(())
-        })
+    let app = builder
+        .setup(setup)
         .on_window_event(|window, event| {
-            if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
-                match event {
-                    WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                        emit_window_state(&wv);
-                    }
-                    WindowEvent::Destroyed => {
-                        if let Some(state) = window.app_handle().try_state::<DesktopAppState>() {
-                            state.local.draining.store(true, Ordering::SeqCst);
-                            state.local.exec_registry.kill_all();
-                        }
-                    }
-                    _ => {}
-                }
+            if matches!(event, WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_))
+                && let Some(webview) = window.app_handle().get_webview_window(window.label())
+            {
+                emit_window_state(&webview);
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_local_api_base_url,
+            get_local_api,
             get_platform,
             get_auth_state,
             open_sign_in,
@@ -528,9 +436,20 @@ fn main() {
             start_connector_oauth,
             check_for_updates,
             install_update,
-        ]);
+        ])
+        .build(tauri::generate_context!());
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("Tauri desktop runtime error: {err}");
+    match app {
+        Ok(app) => app.run(|handle, event| {
+            if let RunEvent::Exit = event
+                && let Some(state) = handle.try_state::<DesktopAppState>()
+            {
+                tauri::async_runtime::block_on(state.local.stop());
+            }
+        }),
+        Err(err) => {
+            tracing::error!(error = %err, "failed to start the desktop app");
+            eprintln!("Tauri desktop runtime error: {err}");
+        }
     }
 }

@@ -1,266 +1,173 @@
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use orch_exec::{ExecBackend, WatcherGuard};
-use orch_harness::{HarnessGatewayClient, HarnessRuntimeHooks, OrchHarness};
-use orch_protocol::{
-    AuthUserDto, BootstrapResponseDto, BudgetStatusDto, CLOUD_DEFAULT_WORKSPACE,
-    ClientLimitsDto, CreateThreadRequestDto, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL,
-    FileContentResponseDto, FileListResponseDto, FileSearchResponseDto, HealthResponseDto,
-    HealthStatus, InteractionDto, InteractionStatus, LOCAL_DEFAULT_WORKSPACE,
-    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, ORCH_VERSION, OkResponseDto,
-    OrchError, OrchResult, RASTER_EXTENSIONS, RegisterWorkspaceRequestDto,
-    RespondInteractionRequestDto, RunInfoDto, STREAM_KEEPALIVE_SECS, SendPromptRequestDto,
-    StartRunResponseDto, SteerRunRequestDto, ThreadSnapshotResponseDto, ThreadSummaryDto,
-    ToolPolicyDto, UpdateThreadRequestDto, UserEventDto, WarmWorkspaceRequest, WorkspaceRefDto,
-    build_openapi_document, is_valid_model_id, to_model_option_dtos,
+use orch_exec::WatcherGuard;
+use orch_harness::{
+    HarnessGatewayClient, HarnessRuntimeHooks, InteractionResponse, OrchHarness, SerializedEvent,
+    UserEventHub,
 };
-use orch_storage::{InteractionResolution, StoredThreadRecord, StoredWorkspaceRecord, ThreadPatch};
+use orch_protocol::{
+    AuthUserDto, BootstrapResponseDto, BudgetStatusDto, ClientLimitsDto, CreateThreadRequestDto,
+    FileContentResponseDto, FileListResponseDto, FileSearchResponseDto, HealthResponseDto,
+    HealthStatus, IMAGE_ATTACHMENT_EXTENSIONS, InteractionDto, MAX_ATTACHMENT_COUNT,
+    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_DIR_ENTRIES, ORCH_VERSION,
+    OkResponseDto, OrchError, OrchResult, RegisterWorkspaceRequestDto,
+    RespondInteractionRequestDto, STREAM_KEEPALIVE_SECS, SendPromptRequestDto,
+    StartRunResponseDto, SteerRunRequestDto, ThreadSnapshotResponseDto, ThreadSummaryDto,
+    ToolPolicyDto, UpdateThreadRequestDto, UserEventPayload, WarmWorkspaceRequest,
+    WorkspaceRefDto, build_openapi_document, to_model_option_dtos,
+};
+use orch_storage::{StoredWorkspaceRecord, UpsertWorkspaceInput, is_default_workspace};
 use serde::Deserialize;
-use serde_json::Value;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
-use utoipa_axum::router::OpenApiRouter;
 
-const MAX_PENDING_SSE_WRITES: usize = 500;
+/// Attachments arrive base64-encoded inside JSON, so this sits above the raw attachment budget.
 const MAX_REQUEST_BODY_BYTES: usize = 30 * 1024 * 1024;
+/// Interaction responses are tiny; buffering them to look for an action token is cheap.
+const MAX_RESPOND_BODY_BYTES: usize = 16 * 1024;
+/// Depth of the full file index (`/v1/files` without `dir`).
+const FILE_INDEX_DEPTH: usize = 8;
+const MAX_WORKSPACE_LABEL_CHARS: usize = 200;
 
-/// Native Axum extractor for authenticated `AuthUserDto`.
-#[derive(Debug, Clone)]
-pub struct AuthUser(pub AuthUserDto);
-
-impl<S> FromRequestParts<S> for AuthUser
-where
-    S: Send + Sync,
-{
-    type Rejection = OrchError;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<AuthUserDto>()
-            .cloned()
-            .map(AuthUser)
-            .ok_or_else(|| OrchError::unauthenticated("Unauthorized"))
-    }
+/// How the guard authenticated the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMethod {
+    /// Bearer token or session cookie: full account access.
+    Session,
+    /// Signed notification action token: may only answer the one interaction it names.
+    ActionToken,
 }
 
+/// Host integration for the shared Orch HTTP API (cloud server or desktop loopback server).
 pub trait OrchHttpHost: Send + Sync + 'static {
-    fn is_draining(&self) -> bool;
+    type Hooks: HarnessRuntimeHooks;
+    type Gateway: HarnessGatewayClient;
 
-    fn is_public_path(&self, _path: &str) -> bool {
-        false
-    }
+    fn harness(&self) -> &Arc<OrchHarness<Self::Hooks, Self::Gateway>>;
+
+    /// Cancelled when the server starts shutting down. Ends event streams and rejects new work.
+    fn shutdown(&self) -> &CancellationToken;
 
     fn authenticate(&self, parts: &Parts) -> impl Future<Output = OrchResult<AuthUserDto>> + Send;
 
-    fn verify_interaction_action_token(
-        &self,
-        _interaction_id: &str,
-        _token: &str,
-    ) -> Option<AuthUserDto> {
+    /// Returns the user an interaction action token was issued to, if the token is valid.
+    fn verify_action_token(&self, _interaction_id: &str, _token: &str) -> Option<String> {
         None
     }
 
     fn get_budget(&self, user_id: &str) -> impl Future<Output = OrchResult<BudgetStatusDto>> + Send;
 
+    /// Validates a registration request and returns the workspace row to persist.
     fn register_workspace(
         &self,
         user_id: &str,
-        body: RegisterWorkspaceRequestDto,
-    ) -> impl Future<Output = OrchResult<WorkspaceRefDto>> + Send;
+        body: &RegisterWorkspaceRequestDto,
+    ) -> impl Future<Output = OrchResult<UpsertWorkspaceInput>> + Send;
 
-    fn after_workspace_registered(
-        &self,
-        _user_id: &str,
-        _saved: &WorkspaceRefDto,
-        _body: &RegisterWorkspaceRequestDto,
-    ) {
-    }
+    /// Runs after the workspace row is saved (for example, background sandbox provisioning).
+    fn workspace_registered(&self, _user_id: &str, _workspace: &WorkspaceRefDto, _init_git: bool) {}
 
-    fn warm_workspace(
-        &self,
-        _user_id: &str,
-        _workspace_uri: &str,
-    ) -> impl Future<Output = OrchResult<()>> + Send {
+    fn warm_workspace(&self, _user_id: &str, _workspace_uri: &str) -> impl Future<Output = OrchResult<()>> + Send {
         async { Ok(()) }
     }
 
+    /// Releases host resources for a workspace before its row is deleted.
     fn delete_workspace(
-        &self,
-        _user_id: &str,
-        _workspace_uri: &str,
-        _sandbox_id: Option<&str>,
-    ) -> impl Future<Output = OrchResult<()>> + Send {
-        async { Ok(()) }
-    }
-
-    fn resolve_driver(
         &self,
         user_id: &str,
         workspace_uri: &str,
-    ) -> impl Future<Output = OrchResult<ExecBackend>> + Send;
+        sandbox_id: Option<&str>,
+    ) -> impl Future<Output = OrchResult<()>> + Send;
 
     fn vapid_public_key(&self) -> Option<&str> {
         None
     }
 
-    fn on_user_events_subscribe(
-        &self,
-        _user_id: &str,
-        _workspace_uri: Option<&str>,
-    ) -> Option<WatcherGuard> {
-        None
+    /// Starts file watching for an event stream subscriber. The guard lives as long as the stream.
+    fn watch_workspace(&self, _user_id: &str, _workspace_uri: &str) -> OrchResult<Option<WatcherGuard>> {
+        Ok(None)
     }
 
-    fn on_unhandled_error(&self, _err: &OrchError, _context: &str) {}
+    /// Receives every reportable error produced while serving a request.
+    fn report_error(&self, err: &OrchError, context: &str);
 }
 
-pub struct OrchHttpState<H, G, Host> {
-    pub harness: Arc<OrchHarness<H, G>>,
-    pub host: Arc<Host>,
-}
-
-impl<H, G, Host> Clone for OrchHttpState<H, G, Host> {
-    fn clone(&self) -> Self {
-        Self {
-            harness: Arc::clone(&self.harness),
-            host: Arc::clone(&self.host),
-        }
-    }
-}
-
-pub fn create_orch_http_router<H, G, Host>(
-    harness: Arc<OrchHarness<H, G>>,
-    host: Arc<Host>,
+/// Builds the full API router.
+///
+/// `public_routes` are served without authentication. `authed_routes` run behind the same guard
+/// as the core API and can read `Extension<AuthUserDto>` and `Extension<AuthMethod>`.
+pub fn create_orch_http_router<A: OrchHttpHost>(
+    app: Arc<A>,
     allowed_origins: &[&str],
-    public_routes: Option<Router>,
-    authed_routes: Option<Router>,
-) -> Router
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let state = OrchHttpState { harness, host };
-
-    let mut authed_api = OpenApiRouter::new()
-        .route("/v1/auth/me", get(handle_auth_me))
-        .route("/v1/bootstrap", get(handle_bootstrap::<H, G, Host>))
-        .route("/v1/budget", get(handle_budget::<H, G, Host>))
+    public_routes: Router,
+    authed_routes: Router,
+) -> Router {
+    let authed = Router::new()
+        .route("/v1/auth/me", get(auth_me))
+        .route("/v1/bootstrap", get(bootstrap::<A>))
+        .route("/v1/budget", get(budget::<A>))
         .route(
             "/v1/workspaces",
-            get(handle_list_workspaces::<H, G, Host>)
-                .post(handle_register_workspace::<H, G, Host>)
-                .delete(handle_delete_workspace::<H, G, Host>),
+            get(list_workspaces::<A>)
+                .post(register_workspace::<A>)
+                .delete(delete_workspace::<A>),
         )
-        .route(
-            "/v1/workspaces/warm",
-            post(handle_warm_workspace::<H, G, Host>),
-        )
-        .route(
-            "/v1/threads",
-            get(handle_list_threads::<H, G, Host>).post(handle_create_thread::<H, G, Host>),
-        )
+        .route("/v1/workspaces/warm", post(warm_workspace::<A>))
+        .route("/v1/threads", get(list_threads::<A>).post(create_thread::<A>))
         .route(
             "/v1/threads/{id}",
-            get(handle_get_thread::<H, G, Host>)
-                .patch(handle_update_thread::<H, G, Host>)
-                .delete(handle_delete_thread::<H, G, Host>),
+            get(get_thread::<A>)
+                .patch(update_thread::<A>)
+                .delete(delete_thread::<A>),
         )
-        .route("/v1/threads/{id}/runs", post(handle_start_run::<H, G, Host>))
-        .route(
-            "/v1/threads/{id}/steer",
-            post(handle_steer_run::<H, G, Host>),
-        )
-        .route("/v1/runs/{id}/cancel", post(handle_cancel_run::<H, G, Host>))
-        .route(
-            "/v1/interactions/{id}/respond",
-            post(handle_respond_interaction::<H, G, Host>),
-        )
-        .route(
-            "/v1/policies",
-            get(handle_list_tool_policies::<H, G, Host>),
-        )
-        .route(
-            "/v1/policies/{id}",
-            delete(handle_delete_tool_policy::<H, G, Host>),
-        )
-        .route("/v1/files", get(handle_list_files::<H, G, Host>))
-        .route(
-            "/v1/files/content",
-            get(handle_read_file_content::<H, G, Host>),
-        )
-        .route("/v1/files/search", get(handle_search_files::<H, G, Host>))
-        .route("/v1/events", get(handle_events_stream::<H, G, Host>))
-        .with_state(state.clone());
+        .route("/v1/threads/{id}/runs", post(start_run::<A>))
+        .route("/v1/threads/{id}/steer", post(steer_run::<A>))
+        .route("/v1/runs/{id}/cancel", post(cancel_run::<A>))
+        .route("/v1/interactions/{id}/respond", post(respond_interaction::<A>))
+        .route("/v1/policies", get(list_tool_policies::<A>))
+        .route("/v1/policies/{id}", delete(delete_tool_policy::<A>))
+        .route("/v1/files", get(list_files::<A>))
+        .route("/v1/files/content", get(read_file_content::<A>))
+        .route("/v1/files/search", get(search_files::<A>))
+        .route("/v1/events", get(events_stream::<A>))
+        .with_state(Arc::clone(&app))
+        .merge(authed_routes)
+        .route_layer(middleware::from_fn_with_state(Arc::clone(&app), guard::<A>));
 
-    if let Some(extra_authed) = authed_routes {
-        authed_api = authed_api.merge(OpenApiRouter::from(extra_authed));
-    }
-
-    let (authed_router, _) = authed_api.split_for_parts();
-    let v1_router = authed_router
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            v1_guard_middleware::<H, G, Host>,
-        ));
-
-    let mut root_openapi = OpenApiRouter::with_openapi(build_openapi_document())
-        .route("/health", get(handle_health::<H, G, Host>))
-        .route("/openapi.json", get(handle_openapi_json))
-        .with_state(state);
-
-    if let Some(extra_public) = public_routes {
-        root_openapi = root_openapi.merge(OpenApiRouter::from(extra_public));
-    }
-
-    let cors = build_cors_layer(allowed_origins);
-
-    let (root_router, _) = root_openapi.split_for_parts();
-    root_router
-        .merge(v1_router)
+    Router::new()
+        .route("/health", get(health::<A>))
+        .route("/openapi.json", get(openapi_json))
+        .with_state(Arc::clone(&app))
+        .merge(public_routes)
+        .merge(authed)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
-        .layer(cors)
+        .layer(middleware::from_fn_with_state(app, report_errors::<A>))
+        .layer(cors_layer(allowed_origins))
         .layer(TraceLayer::new_for_http())
 }
 
-fn build_cors_layer(allowed_origins: &[&str]) -> CorsLayer {
-    let parsed_origins: Vec<HeaderValue> = allowed_origins
+fn cors_layer(allowed_origins: &[&str]) -> CorsLayer {
+    let origins: Vec<HeaderValue> = allowed_origins
         .iter()
         .filter_map(|o| HeaderValue::from_str(o).ok())
         .collect();
-
-    let origin_rule = if parsed_origins.is_empty() {
-        AllowOrigin::predicate(|origin, _| {
-            origin.to_str().is_ok_and(|s| {
-                s.starts_with("http://localhost:")
-                    || s.starts_with("http://127.0.0.1:")
-                    || s == "tauri://localhost"
-                    || s == "http://tauri.localhost"
-                    || s == "https://tauri.localhost"
-            })
-        })
-    } else {
-        AllowOrigin::list(parsed_origins)
-    };
-
     CorsLayer::new()
-        .allow_origin(origin_rule)
+        .allow_origin(AllowOrigin::list(origins))
         .allow_credentials(true)
         .allow_headers([
             header::AUTHORIZATION,
@@ -273,304 +180,187 @@ fn build_cors_layer(allowed_origins: &[&str]) -> CorsLayer {
         .allow_methods([
             Method::GET,
             Method::POST,
-            Method::PUT,
             Method::PATCH,
             Method::DELETE,
-            Method::OPTIONS,
         ])
         .max_age(Duration::from_secs(86_400))
 }
 
-async fn v1_guard_middleware<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    req: Request,
-    next: Next,
-) -> Response
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let (mut parts, body) = req.into_parts();
-    let path = parts.uri.path().to_string();
-    let method = parts.method.clone();
-
-    if let Some(cl_val) = parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .and_then(|s| s.parse::<usize>().ok())
-        && cl_val > MAX_REQUEST_BODY_BYTES
-    {
-        return OrchError::payload_too_large("Request body exceeds maximum allowed size.")
-            .into_response();
+/// Hands reportable errors (attached to responses by `OrchError::into_response`) to the host.
+async fn report_errors<A: OrchHttpHost>(State(app): State<Arc<A>>, req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    let resp = next.run(req).await;
+    if let Some(err) = resp.extensions().get::<OrchError>() {
+        app.report_error(err, &format!("{method} {}", uri.path()));
     }
+    resp
+}
 
-    if state.host.is_draining() {
-        let allow_during_drain = method == Method::POST
-            && (is_cancel_run_path(&path)
-                || is_interaction_respond_path(&path).is_some()
-                || path == "/v1/auth/logout");
-        if !allow_during_drain {
-            return OrchError::unavailable("Server is restarting, please retry shortly")
-                .into_response();
-        }
-    }
-
-    if state.host.is_public_path(&path) {
-        return next.run(Request::from_parts(parts, body)).await;
-    }
-
-    // Check signed interaction actionToken for background notification quick-actions
-    if method == Method::POST
-        && let Some(interaction_id) = is_interaction_respond_path(&path)
-        && parts
-            .headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"))
-    {
-        let Ok(bytes) = to_bytes(body, MAX_REQUEST_BODY_BYTES).await else {
-            return OrchError::payload_too_large("Request body exceeds maximum allowed size.")
-                .into_response();
-        };
-        if let Ok(parsed) = serde_json::from_slice::<Value>(&bytes)
-            && let Some(action_token) = parsed.get("actionToken").and_then(Value::as_str)
-            && let Some(token_user) = state
-                .host
-                .verify_interaction_action_token(interaction_id, action_token)
-            && let Ok(Some(rec)) = state.harness.storage.get_interaction(interaction_id).await
-            && rec.user_id == token_user.id
-            && rec.interaction.status() == InteractionStatus::Pending
-        {
-            parts.extensions.insert(token_user);
-            return next
-                .run(Request::from_parts(parts, Body::from(bytes)))
-                .await;
-        }
-        // Not an actionToken request; continue with standard auth using buffered body
-        return match state.host.authenticate(&parts).await {
-            Ok(user) => {
-                parts.extensions.insert(user);
-                next.run(Request::from_parts(parts, Body::from(bytes)))
-                    .await
-            }
-            Err(err) => {
-                if err.reportable() {
-                    state
-                        .host
-                        .on_unhandled_error(&err, &format!("{method} {path}"));
-                }
-                err.into_response()
-            }
-        };
-    }
-
-    match state.host.authenticate(&parts).await {
-        Ok(user) => {
-            parts.extensions.insert(user);
-            next.run(Request::from_parts(parts, body)).await
-        }
-        Err(err) => {
-            if err.reportable() {
-                state
-                    .host
-                    .on_unhandled_error(&err, &format!("{method} {path}"));
-            }
-            err.into_response()
-        }
-    }
+fn interaction_respond_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/v1/interactions/")?
+        .strip_suffix("/respond")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
 fn is_cancel_run_path(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/v1/runs/") else {
-        return false;
-    };
-    let Some(id) = rest.strip_suffix("/cancel") else {
-        return false;
-    };
-    !id.is_empty() && !id.contains('/')
+    path.strip_prefix("/v1/runs/")
+        .and_then(|rest| rest.strip_suffix("/cancel"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
-fn is_interaction_respond_path(path: &str) -> Option<&str> {
-    let rest = path.strip_prefix("/v1/interactions/")?;
-    let id = rest.strip_suffix("/respond")?;
-    if !id.is_empty() && !id.contains('/') {
-        Some(id)
-    } else {
-        None
+/// Drain check and authentication for every non-public route.
+async fn guard<A: OrchHttpHost>(State(app): State<Arc<A>>, req: Request, next: Next) -> Response {
+    let (mut parts, body) = req.into_parts();
+    let is_post = parts.method == Method::POST;
+    let path = parts.uri.path();
+    let respond_id = is_post.then(|| interaction_respond_id(path)).flatten().map(ToOwned::to_owned);
+
+    // Stopping a run or answering a prompt must keep working while the server drains.
+    let drain_exempt = respond_id.is_some() || (is_post && is_cancel_run_path(path));
+    if app.shutdown().is_cancelled() && !drain_exempt {
+        return OrchError::unavailable("Server is restarting, please retry shortly").into_response();
+    }
+
+    let body = match respond_id {
+        Some(interaction_id) => {
+            let Ok(bytes) = to_bytes(body, MAX_RESPOND_BODY_BYTES).await else {
+                return OrchError::payload_too_large("Interaction response is too large").into_response();
+            };
+            let action_token = serde_json::from_slice::<RespondInteractionRequestDto>(&bytes)
+                .ok()
+                .and_then(|b| b.action_token);
+            if let Some(token) = action_token {
+                let Some(user_id) = app.verify_action_token(&interaction_id, &token) else {
+                    return OrchError::unauthenticated("Invalid or expired action token").into_response();
+                };
+                parts.extensions.insert(AuthUserDto {
+                    id: user_id,
+                    email: None,
+                    display_name: None,
+                    photo_url: None,
+                    phone_number: None,
+                });
+                parts.extensions.insert(AuthMethod::ActionToken);
+                return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+            }
+            Body::from(bytes)
+        }
+        None => body,
+    };
+
+    match app.authenticate(&parts).await {
+        Ok(user) => {
+            parts.extensions.insert(user);
+            parts.extensions.insert(AuthMethod::Session);
+            next.run(Request::from_parts(parts, body)).await
+        }
+        Err(err) => err.into_response(),
     }
 }
 
-async fn assert_workspace_access<H, G, Host>(
-    state: &OrchHttpState<H, G, Host>,
-    user_id: &str,
-    workspace_uri: &str,
-) -> OrchResult<()>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let uri = workspace_uri.trim();
-    if uri.is_empty() {
+async fn assert_workspace_access<A: OrchHttpHost>(app: &A, user_id: &str, workspace_uri: &str) -> OrchResult<()> {
+    if workspace_uri.trim().is_empty() {
         return Err(OrchError::bad_request("workspaceUri must not be empty"));
     }
-    if uri == CLOUD_DEFAULT_WORKSPACE || uri == LOCAL_DEFAULT_WORKSPACE {
-        return Ok(());
+    if is_default_workspace(workspace_uri)
+        || app
+            .harness()
+            .storage
+            .get_workspace(user_id, workspace_uri)
+            .await?
+            .is_some()
+    {
+        Ok(())
+    } else {
+        Err(OrchError::not_found(format!("Workspace not found: {workspace_uri}")))
     }
-    let existing = state.harness.storage.get_workspace(user_id, uri).await?;
-    if existing.is_none() {
-        return Err(OrchError::not_found(format!("Workspace not found: {uri}")));
-    }
-    Ok(())
 }
 
-async fn handle_health<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-) -> Json<HealthResponseDto>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
+async fn health<A: OrchHttpHost>(State(app): State<Arc<A>>) -> Json<HealthResponseDto> {
     Json(HealthResponseDto {
-        status: if state.host.is_draining() {
+        status: if app.shutdown().is_cancelled() {
             HealthStatus::Draining
         } else {
             HealthStatus::Ok
         },
         version: ORCH_VERSION.to_string(),
-        node: "rust-1.100".to_string(),
     })
 }
 
-async fn handle_openapi_json() -> Json<utoipa::openapi::OpenApi> {
+async fn openapi_json() -> impl IntoResponse {
     Json(build_openapi_document())
 }
 
-async fn handle_auth_me(Extension(user): Extension<AuthUserDto>) -> Json<AuthUserDto> {
+async fn auth_me(Extension(user): Extension<AuthUserDto>) -> Json<AuthUserDto> {
     Json(user)
 }
 
-async fn handle_bootstrap<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-) -> OrchResult<Json<BootstrapResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let (threads, workspaces) = tokio::try_join!(
-        state.harness.storage.list_threads(&user.id),
-        state.harness.storage.list_workspaces(&user.id)
-    )?;
-
+async fn bootstrap<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<BootstrapResponseDto>> {
+    let storage = &app.harness().storage;
+    let (threads, workspaces) = tokio::try_join!(storage.list_threads(&user.id), storage.list_workspaces(&user.id))?;
     Ok(Json(BootstrapResponseDto {
-        user,
         models: to_model_option_dtos(),
         limits: ClientLimitsDto {
             max_attachment_total_bytes: MAX_ATTACHMENT_TOTAL_BYTES as i64,
             max_attachment_file_bytes: MAX_ATTACHMENT_SOURCE_BYTES as i64,
-            image_extensions: RASTER_EXTENSIONS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
+            max_attachment_count: MAX_ATTACHMENT_COUNT as i64,
+            image_extensions: IMAGE_ATTACHMENT_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
         },
-        threads: threads
-            .into_iter()
-            .map(StoredThreadRecord::into_summary_dto)
-            .collect(),
-        workspaces: workspaces
-            .into_iter()
-            .map(StoredWorkspaceRecord::into_ref_dto)
-            .collect(),
-        vapid_public_key: state.host.vapid_public_key().map(ToOwned::to_owned),
+        threads: threads.iter().map(|t| t.to_summary_dto()).collect(),
+        workspaces: workspaces.into_iter().map(StoredWorkspaceRecord::into_ref_dto).collect(),
+        vapid_public_key: app.vapid_public_key().map(ToOwned::to_owned),
+        user,
     }))
 }
 
-async fn handle_budget<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-) -> OrchResult<Json<BudgetStatusDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    Ok(Json(state.host.get_budget(&user.id).await?))
+async fn budget<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<BudgetStatusDto>> {
+    Ok(Json(app.get_budget(&user.id).await?))
 }
 
-async fn handle_list_workspaces<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-) -> OrchResult<Json<Vec<WorkspaceRefDto>>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let list = state.harness.storage.list_workspaces(&user.id).await?;
-    Ok(Json(
-        list.into_iter()
-            .map(StoredWorkspaceRecord::into_ref_dto)
-            .collect(),
-    ))
+async fn list_workspaces<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<Vec<WorkspaceRefDto>>> {
+    let list = app.harness().storage.list_workspaces(&user.id).await?;
+    Ok(Json(list.into_iter().map(StoredWorkspaceRecord::into_ref_dto).collect()))
 }
 
-async fn handle_register_workspace<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn register_workspace<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Json(body): Json<RegisterWorkspaceRequestDto>,
-) -> OrchResult<Json<WorkspaceRefDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if body.label.trim().is_empty() || body.label.len() > 200 {
-        return Err(OrchError::bad_request(
-            "Workspace label must be 1-200 characters",
-        ));
+) -> OrchResult<Json<WorkspaceRefDto>> {
+    let label_len = body.label.trim().chars().count();
+    if label_len == 0 || label_len > MAX_WORKSPACE_LABEL_CHARS {
+        return Err(OrchError::bad_request(format!(
+            "Workspace label must be 1-{MAX_WORKSPACE_LABEL_CHARS} characters"
+        )));
     }
-    let ws = state.host.register_workspace(&user.id, body.clone()).await?;
-    let saved = state
-        .harness
-        .storage
-        .upsert_workspace(orch_storage::UpsertWorkspaceInput {
-            user_id: user.id.clone(),
-            workspace_uri: ws.workspace_uri,
-            label: ws.label,
-            repo_url: ws.repo_url,
-            sandbox_id: None,
-        })
-        .await?;
-    let dto = saved.into_ref_dto();
-    state
-        .host
-        .after_workspace_registered(&user.id, &dto, &body);
-    Ok(Json(dto))
+    let input = app.register_workspace(&user.id, &body).await?;
+    let saved = app.harness().storage.upsert_workspace(&input).await?.into_ref_dto();
+    app.workspace_registered(&user.id, &saved, body.init_git);
+    Ok(Json(saved))
 }
 
-async fn handle_warm_workspace<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn warm_workspace<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Json(body): Json<WarmWorkspaceRequest>,
-) -> OrchResult<(StatusCode, Json<OkResponseDto>)>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    assert_workspace_access(&state, &user.id, &body.workspace_uri).await?;
-    let state_bg = state.clone();
-    let uid = user.id;
-    let uri = body.workspace_uri;
+) -> OrchResult<(StatusCode, Json<OkResponseDto>)> {
+    let uri = body.workspace_uri.trim().to_string();
+    assert_workspace_access(&*app, &user.id, &uri).await?;
     tokio::spawn(async move {
-        if let Err(err) = state_bg.host.warm_workspace(&uid, &uri).await {
-            state_bg.host.on_unhandled_error(&err, "warmWorkspace");
+        if let Err(err) = app.warm_workspace(&user.id, &uri).await
+            && err.reportable()
+        {
+            app.report_error(&err, &format!("warmWorkspace:{uri}"));
         }
     });
     Ok((StatusCode::ACCEPTED, Json(OkResponseDto::default())))
@@ -582,291 +372,139 @@ struct WorkspaceUriQuery {
     workspace_uri: String,
 }
 
-async fn handle_delete_workspace<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn delete_workspace<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Query(query): Query<WorkspaceUriQuery>,
-) -> OrchResult<Json<OkResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let uri = query.workspace_uri.trim().to_string();
-    if uri.is_empty() || uri == CLOUD_DEFAULT_WORKSPACE || uri == LOCAL_DEFAULT_WORKSPACE {
-        return Err(OrchError::bad_request(
-            "The default workspace cannot be deleted.",
-        ));
+) -> OrchResult<Json<OkResponseDto>> {
+    let uri = query.workspace_uri.trim();
+    if uri.is_empty() || is_default_workspace(uri) {
+        return Err(OrchError::bad_request("The default workspace cannot be deleted."));
     }
-    let existing = state
-        .harness
+    let harness = app.harness();
+    let existing = harness
         .storage
-        .get_workspace(&user.id, &uri)
+        .get_workspace(&user.id, uri)
         .await?
         .ok_or_else(|| OrchError::not_found(format!("Workspace not found: {uri}")))?;
 
-    state
-        .harness
-        .cancel_runs_for_workspace(&user.id, &uri)
-        .await;
-    state
-        .host
-        .delete_workspace(&user.id, &uri, existing.sandbox_id.as_deref())
-        .await?;
-    let ok = state
-        .harness
-        .storage
-        .delete_workspace(&user.id, &uri)
-        .await?;
-    if !ok {
+    harness.cancel_runs_for_workspace(&user.id, uri).await;
+    app.delete_workspace(&user.id, uri, existing.sandbox_id.as_deref()).await?;
+    if !harness.storage.delete_workspace(&user.id, uri).await? {
         return Err(OrchError::not_found(format!("Workspace not found: {uri}")));
     }
-    let uri_ev = uri;
-    state.harness.events.publish_user(&user.id, |seq| {
-        UserEventDto::WorkspaceDeleted {
-            seq,
-            workspace_uri: uri_ev,
-        }
-    });
+    harness.events.publish(
+        &user.id,
+        UserEventPayload::WorkspaceDeleted {
+            workspace_uri: uri.to_string(),
+        },
+    );
     Ok(Json(OkResponseDto::default()))
 }
 
-async fn handle_list_threads<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-) -> OrchResult<Json<Vec<ThreadSummaryDto>>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let rows = state.harness.storage.list_threads(&user.id).await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(StoredThreadRecord::into_summary_dto)
-            .collect(),
-    ))
+async fn list_threads<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<Vec<ThreadSummaryDto>>> {
+    let rows = app.harness().storage.list_threads(&user.id).await?;
+    Ok(Json(rows.iter().map(|t| t.to_summary_dto()).collect()))
 }
 
-async fn handle_create_thread<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-    Json(mut body): Json<CreateThreadRequestDto>,
-) -> OrchResult<Json<ThreadSummaryDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if body.model_id.is_none() {
-        body.model_id = Some(DEFAULT_MODEL_ID.to_string());
-    }
-    if body.thinking_level.is_none() {
-        body.thinking_level = Some(DEFAULT_THINKING_LEVEL);
-    }
-    let created = state.harness.create_thread(&user.id, body).await?;
-    Ok(Json(created))
+async fn create_thread<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+    Json(body): Json<CreateThreadRequestDto>,
+) -> OrchResult<Json<ThreadSummaryDto>> {
+    Ok(Json(app.harness().create_thread(&user.id, body).await?))
 }
 
-async fn handle_get_thread<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn get_thread<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
-) -> OrchResult<Json<ThreadSnapshotResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    Ok(Json(
-        state.harness.get_thread_snapshot(&user.id, &id).await?,
-    ))
+) -> OrchResult<Json<ThreadSnapshotResponseDto>> {
+    Ok(Json(app.harness().get_thread_snapshot(&user.id, &id).await?))
 }
 
-async fn handle_update_thread<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn update_thread<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
     Json(body): Json<UpdateThreadRequestDto>,
-) -> OrchResult<Json<ThreadSummaryDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if let Some(ref model_id) = body.model_id
-        && !is_valid_model_id(Some(model_id))
-    {
-        return Err(OrchError::bad_request(format!(
-            "Unsupported model: {model_id}"
-        )));
-    }
-    let updated = state
-        .harness
-        .storage
-        .update_thread(
-            &user.id,
-            &id,
-            ThreadPatch {
-                title: body.title,
-                model_id: body.model_id,
-                thinking_level: body.thinking_level,
-                ..Default::default()
-            },
-        )
-        .await?
-        .ok_or_else(|| OrchError::not_found(format!("Thread not found: {id}")))?;
-    let dto = updated.into_summary_dto();
-    let dto_ev = dto.clone();
-    state.harness.events.publish_user(&user.id, |seq| {
-        UserEventDto::ThreadUpdated {
-            seq,
-            thread: dto_ev,
-        }
-    });
-    Ok(Json(dto))
+) -> OrchResult<Json<ThreadSummaryDto>> {
+    Ok(Json(app.harness().update_thread(&user.id, &id, body).await?))
 }
 
-async fn handle_delete_thread<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn delete_thread<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
-) -> OrchResult<Json<OkResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let ok = state.harness.delete_thread(&user.id, &id).await?;
-    if !ok {
+) -> OrchResult<Json<OkResponseDto>> {
+    if !app.harness().delete_thread(&user.id, &id).await? {
         return Err(OrchError::not_found(format!("Thread not found: {id}")));
     }
     Ok(Json(OkResponseDto::default()))
 }
 
-async fn handle_start_run<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn start_run<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
     Json(body): Json<SendPromptRequestDto>,
-) -> OrchResult<Json<StartRunResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if body.text.trim().is_empty() && body.attachments.is_empty() {
-        return Err(OrchError::bad_request(
-            "Prompt must include text or at least one attachment.",
-        ));
-    }
-    let res = state.harness.start_run(&user.id, &id, body).await?;
-    Ok(Json(res))
+) -> OrchResult<Json<StartRunResponseDto>> {
+    Ok(Json(app.harness().start_run(&user.id, &id, body).await?))
 }
 
-async fn handle_steer_run<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn steer_run<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
     Json(body): Json<SteerRunRequestDto>,
-) -> OrchResult<Json<OkResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if body.text.trim().is_empty() {
-        return Err(OrchError::bad_request("Steering text must not be empty."));
-    }
-    state.harness.steer_thread(&user.id, &id, body)?;
+) -> OrchResult<Json<OkResponseDto>> {
+    app.harness().steer(&user.id, &id, body)?;
     Ok(Json(OkResponseDto::default()))
 }
 
-async fn handle_cancel_run<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn cancel_run<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
-) -> OrchResult<Json<OkResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let ok = state.harness.cancel_run(&user.id, &id).await?;
-    if !ok {
+) -> OrchResult<Json<OkResponseDto>> {
+    if !app.harness().cancel_run(&user.id, &id).await? {
         return Err(OrchError::not_found(format!("Run not found: {id}")));
     }
     Ok(Json(OkResponseDto::default()))
 }
 
-async fn handle_respond_interaction<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn respond_interaction<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+    Extension(method): Extension<AuthMethod>,
     Path(id): Path<String>,
     Json(body): Json<RespondInteractionRequestDto>,
-) -> OrchResult<Json<InteractionDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let has_decision = body.decision.is_some();
-    let has_answer = body
-        .answer
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if has_decision == has_answer {
-        return Err(OrchError::bad_request(
-            "Provide exactly one of decision or non-empty answer.",
-        ));
-    }
-    let res = state
-        .harness
-        .respond_interaction(
-            &user.id,
-            &id,
-            InteractionResolution {
-                decision: body.decision,
-                answer: body.answer,
-            },
-        )
-        .await?;
-    Ok(Json(res))
+) -> OrchResult<Json<InteractionDto>> {
+    let response = InteractionResponse {
+        decision: body.decision,
+        answer: body.answer,
+        via_action_token: method == AuthMethod::ActionToken,
+    };
+    Ok(Json(app.harness().respond_interaction(&user.id, &id, response).await?))
 }
 
-async fn handle_list_tool_policies<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
-) -> OrchResult<Json<Vec<ToolPolicyDto>>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    Ok(Json(
-        state.harness.storage.list_tool_policies(&user.id).await?,
-    ))
+async fn list_tool_policies<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<Vec<ToolPolicyDto>>> {
+    Ok(Json(app.harness().storage.list_tool_policies(&user.id).await?))
 }
 
-async fn handle_delete_tool_policy<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn delete_tool_policy<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Path(id): Path<String>,
-) -> OrchResult<Json<OkResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    let ok = state
-        .harness
-        .storage
-        .delete_tool_policy(&user.id, &id)
-        .await?;
-    if !ok {
-        return Err(OrchError::not_found(format!(
-            "Tool policy not found: {id}"
-        )));
+) -> OrchResult<Json<OkResponseDto>> {
+    if !app.harness().storage.delete_tool_policy(&user.id, &id).await? {
+        return Err(OrchError::not_found(format!("Tool policy not found: {id}")));
     }
     Ok(Json(OkResponseDto::default()))
 }
@@ -879,22 +517,20 @@ struct ListFilesQuery {
     dir: Option<String>,
 }
 
-async fn handle_list_files<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+/// Without `dir`: the recursive file index. With `dir`: that directory's direct children.
+async fn list_files<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Query(query): Query<ListFilesQuery>,
-) -> OrchResult<Json<FileListResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    assert_workspace_access(&state, &user.id, &query.workspace_uri).await?;
-    let driver = state
-        .host
-        .resolve_driver(&user.id, &query.workspace_uri)
+) -> OrchResult<Json<FileListResponseDto>> {
+    assert_workspace_access(&*app, &user.id, &query.workspace_uri).await?;
+    let driver = app
+        .harness()
+        .hooks
+        .resolve_execution_driver(&user.id, &query.workspace_uri)
         .await?;
-    let list = driver.list_files(query.dir.as_deref()).await?;
+    let depth = if query.dir.is_some() { 1 } else { FILE_INDEX_DEPTH };
+    let list = driver.list_dir(query.dir.as_deref(), depth, MAX_DIR_ENTRIES).await?;
     Ok(Json(FileListResponseDto {
         workspace_uri: query.workspace_uri,
         entries: list.entries,
@@ -908,34 +544,34 @@ struct ReadFileContentQuery {
     workspace_uri: String,
     path: String,
     #[serde(default)]
-    raw: Option<bool>,
+    raw: bool,
 }
 
-async fn handle_read_file_content<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn read_file_content<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Query(query): Query<ReadFileContentQuery>,
-) -> OrchResult<Response>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    assert_workspace_access(&state, &user.id, &query.workspace_uri).await?;
-    let driver = state
-        .host
-        .resolve_driver(&user.id, &query.workspace_uri)
+) -> OrchResult<Response> {
+    assert_workspace_access(&*app, &user.id, &query.workspace_uri).await?;
+    let driver = app
+        .harness()
+        .hooks
+        .resolve_execution_driver(&user.id, &query.workspace_uri)
         .await?;
-    if query.raw == Some(true) {
-        let res = driver.read_file_bytes(&query.path).await?;
-        let mut resp = res.bytes.into_response();
-        if let Ok(ct) = HeaderValue::from_str(&res.mime) {
-            resp.headers_mut().insert(header::CONTENT_TYPE, ct);
-        }
-        return Ok(resp);
+    if !query.raw {
+        let content: FileContentResponseDto = driver.read_file_content(&query.path).await?;
+        return Ok(Json(content).into_response());
     }
-    let content: FileContentResponseDto = driver.read_file_content(&query.path).await?;
-    Ok(Json(content).into_response())
+    let file = driver.read_file_bytes(&query.path).await?;
+    let mut resp = file.bytes.into_response();
+    let headers = resp.headers_mut();
+    if let Ok(mime) = HeaderValue::from_str(&file.mime) {
+        headers.insert(header::CONTENT_TYPE, mime);
+    }
+    // Workspace files are untrusted: never sniff or execute them in the API origin.
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    Ok(resp)
 }
 
 #[derive(Debug, Deserialize)]
@@ -945,23 +581,19 @@ struct SearchFilesQuery {
     query: String,
 }
 
-async fn handle_search_files<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+async fn search_files<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     Query(query): Query<SearchFilesQuery>,
-) -> OrchResult<Json<FileSearchResponseDto>>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
+) -> OrchResult<Json<FileSearchResponseDto>> {
     if query.query.trim().is_empty() {
         return Err(OrchError::bad_request("query must not be empty"));
     }
-    assert_workspace_access(&state, &user.id, &query.workspace_uri).await?;
-    let driver = state
-        .host
-        .resolve_driver(&user.id, &query.workspace_uri)
+    assert_workspace_access(&*app, &user.id, &query.workspace_uri).await?;
+    let driver = app
+        .harness()
+        .hooks
+        .resolve_execution_driver(&user.id, &query.workspace_uri)
         .await?;
     let res = driver.search_files(&query.query).await?;
     Ok(Json(FileSearchResponseDto {
@@ -977,133 +609,91 @@ struct EventsStreamQuery {
     workspace_uri: Option<String>,
 }
 
-async fn handle_events_stream<H, G, Host>(
-    State(state): State<OrchHttpState<H, G, Host>>,
-    AuthUser(user): AuthUser,
+/// One user's SSE connection: replay first, then live events, heartbeats and resync signals.
+struct EventStream {
+    user_id: String,
+    events: Arc<UserEventHub>,
+    pending: VecDeque<Arc<SerializedEvent>>,
+    rx: broadcast::Receiver<Arc<SerializedEvent>>,
+    heartbeat: tokio::time::Interval,
+    shutdown: CancellationToken,
+    _watcher: Option<WatcherGuard>,
+}
+
+fn to_sse(event: &SerializedEvent) -> Event {
+    Event::default()
+        .event(event.name)
+        .id(event.seq.to_string())
+        .data(&event.json)
+}
+
+impl EventStream {
+    async fn next_event(&mut self) -> Option<Event> {
+        if let Some(event) = self.pending.pop_front() {
+            return Some(to_sse(&event));
+        }
+        loop {
+            let signal = tokio::select! {
+                biased;
+                () = self.shutdown.cancelled() => return None,
+                received = self.rx.recv() => match received {
+                    Ok(event) => return Some(to_sse(&event)),
+                    // The client missed events that are gone from the channel; it must refetch.
+                    Err(RecvError::Lagged(_)) => UserEventPayload::ResyncRequired,
+                    Err(RecvError::Closed) => return None,
+                },
+                _ = self.heartbeat.tick() => UserEventPayload::Heartbeat,
+            };
+            if let Some(event) = self.events.connection_event(&self.user_id, signal) {
+                return Some(to_sse(&event));
+            }
+        }
+    }
+}
+
+async fn events_stream<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
     headers: HeaderMap,
     Query(query): Query<EventsStreamQuery>,
-) -> OrchResult<Response>
-where
-    H: HarnessRuntimeHooks,
-    G: HarnessGatewayClient + 'static,
-    Host: OrchHttpHost,
-{
-    if state.host.is_draining() {
-        return Err(OrchError::unavailable(
-            "Server is restarting, please reconnect",
-        ));
-    }
-
+) -> OrchResult<Response> {
+    let watcher = match query.workspace_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(uri) => {
+            assert_workspace_access(&*app, &user.id, uri).await?;
+            app.watch_workspace(&user.id, uri)?
+        }
+        None => None,
+    };
     let last_seq = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
+        .and_then(|s| s.trim().parse::<u64>().ok());
 
-    let subscription = state
-        .harness
-        .events
-        .subscribe_with_replay(&user.id, last_seq);
-    let watcher_guard = state
-        .host
-        .on_user_events_subscribe(&user.id, query.workspace_uri.as_deref());
-
-    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(MAX_PENDING_SSE_WRITES);
-    let events_hub = Arc::clone(&state.harness.events);
-    let uid = user.id;
-
-    tokio::spawn(async move {
-        let _keep_watcher = watcher_guard;
-
-        if last_seq > 0 {
-            if subscription.replay.resync_required {
-                let ev = UserEventDto::ResyncRequired {
-                    seq: subscription.replay.current_seq,
-                };
-                if let Some(sse) = encode_sse_event(&ev)
-                    && tx.send(Ok(sse)).await.is_err()
-                {
-                    return;
-                }
-            } else {
-                for ev in subscription.replay.events {
-                    if let Some(sse) = encode_sse_event(&ev)
-                        && tx.send(Ok(sse)).await.is_err()
-                    {
-                        return;
-                    }
-                }
-            }
-        }
-
-        let mut bcast = BroadcastStream::new(subscription.rx);
-        let mut keepalive_tick =
-            tokio::time::interval(Duration::from_secs(STREAM_KEEPALIVE_SECS));
-        keepalive_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let _ = keepalive_tick.tick().await;
-
-        loop {
-            tokio::select! {
-                _ = tx.closed() => break,
-                _ = keepalive_tick.tick() => {
-                    let hb = UserEventDto::Heartbeat {
-                        seq: events_hub.current_seq(&uid),
-                    };
-                    if let Some(sse) = encode_sse_event(&hb)
-                        && tx.try_send(Ok(sse)).is_err()
-                    {
-                        break;
-                    }
-                }
-                item = tokio_stream::StreamExt::next(&mut bcast) => {
-                    match item {
-                        Some(Ok(ev)) => {
-                            if let Some(sse) = encode_sse_event(&ev)
-                                && tx.try_send(Ok(sse)).is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Some(Err(BroadcastStreamRecvError::Lagged(_))) => {
-                            let resync = UserEventDto::ResyncRequired {
-                                seq: events_hub.current_seq(&uid),
-                            };
-                            if let Some(sse) = encode_sse_event(&resync)
-                                && tx.try_send(Ok(sse)).is_err()
-                            {
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
-            }
-        }
+    let events = Arc::clone(&app.harness().events);
+    let subscription = events.subscribe(&user.id, last_seq);
+    let mut pending: VecDeque<Arc<SerializedEvent>> = subscription.replay.into();
+    if subscription.resync_required
+        && let Some(resync) = events.connection_event(&user.id, UserEventPayload::ResyncRequired)
+    {
+        pending.push_front(resync);
+    }
+    let period = Duration::from_secs(STREAM_KEEPALIVE_SECS);
+    let state = EventStream {
+        user_id: user.id,
+        events,
+        pending,
+        rx: subscription.rx,
+        heartbeat: tokio::time::interval_at(tokio::time::Instant::now() + period, period),
+        shutdown: app.shutdown().clone(),
+        _watcher: watcher,
+    };
+    let stream = futures_util::stream::unfold(state, |mut s| async move {
+        let event = s.next_event().await?;
+        Some((Ok::<_, Infallible>(event), s))
     });
 
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
-    let sse = Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(STREAM_KEEPALIVE_SECS))
-            .text("heartbeat"),
-    );
-
-    let mut resp = sse.into_response();
+    let mut resp = Sse::new(stream).into_response();
     resp.headers_mut()
-        .insert("X-Accel-Buffering", HeaderValue::from_static("no"));
+        .insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     Ok(resp)
 }
-
-fn encode_sse_event(ev: &UserEventDto) -> Option<Event> {
-    let data = serde_json::to_string(ev).ok()?;
-    Some(
-        Event::default()
-            .event(ev.event_name())
-            .id(ev.seq().to_string())
-            .data(data),
-    )
-}
-
-// Re-export RunInfoDto to avoid unused import warning if needed
-const _: Option<RunInfoDto> = None;

@@ -15,6 +15,12 @@ import { errorMessage } from "../utils";
 import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
 
 const UTF8_ENCODER = new TextEncoder();
+
+interface LocalApiInfo {
+  baseUrl: string;
+  token: string;
+}
+
 const LOOPBACK_ORIGIN_PLACEHOLDER = "http://orch.local";
 
 function getTauri(): TauriGlobalApi {
@@ -60,7 +66,7 @@ export function createDesktopRuntime(): AppRuntime {
   const isWin = /Windows/.test(ua);
   const initialPlatform = isMac ? "darwin" : isWin ? "win32" : "linux";
 
-  let localBaseUrlPromise: Promise<string> | null = null;
+  let localApiPromise: Promise<LocalApiInfo> | null = null;
   const activeTerminals = new Map<string, WebSocket>();
 
   let unsubAuth: (() => void) | null = null;
@@ -86,48 +92,32 @@ export function createDesktopRuntime(): AppRuntime {
     return status as UpdaterStatusSnapshot["status"];
   }
 
-  function getLocalBaseUrl(): Promise<string> {
-    if (!localBaseUrlPromise) {
-      localBaseUrlPromise = invokeTauri<string>("get_local_api_base_url").catch((err) => {
-        localBaseUrlPromise = null;
+  function getLocalApi(): Promise<LocalApiInfo> {
+    if (!localApiPromise) {
+      localApiPromise = invokeTauri<LocalApiInfo>("get_local_api").catch((err) => {
+        localApiPromise = null;
         throw err;
       });
     }
-    return localBaseUrlPromise;
+    return localApiPromise;
   }
 
+  /** Sends placeholder-origin requests to the local server with its per-launch token. */
   const localLoopbackFetch: typeof globalThis.fetch = async (input, init) => {
-    const baseUrl = await getLocalBaseUrl();
-    if (typeof input === "string") {
-      const target = input.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)
-        ? `${baseUrl}${input.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`
-        : input.startsWith("/")
-          ? `${baseUrl}${input}`
-          : input;
-      return globalThis.fetch(target, init);
+    const request = new Request(input, init);
+    if (!request.url.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
+      return globalThis.fetch(request);
     }
-    if (input instanceof URL) {
-      const href = input.toString();
-      const target = href.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)
-        ? `${baseUrl}${href.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`
-        : href;
-      return globalThis.fetch(target, init);
-    }
-    if (input.url.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
-      const rewrittenUrl = `${baseUrl}${input.url.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`;
-      const body =
-        input.method === "GET" || input.method === "HEAD"
-          ? undefined
-          : await input.arrayBuffer();
-      return globalThis.fetch(rewrittenUrl, {
-        method: input.method,
-        headers: input.headers,
-        body,
-        signal: init?.signal ?? input.signal,
-        credentials: input.credentials,
-      });
-    }
-    return globalThis.fetch(input, init);
+    const { baseUrl, token } = await getLocalApi();
+    const headers = new Headers(request.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    return globalThis.fetch(`${baseUrl}${request.url.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`, {
+      method: request.method,
+      headers,
+      body: hasBody ? await request.arrayBuffer() : undefined,
+      signal: request.signal,
+    });
   };
 
   return {
@@ -216,9 +206,11 @@ export function createDesktopRuntime(): AppRuntime {
     },
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
-      const baseUrl = await getLocalBaseUrl();
+      const { baseUrl, token } = await getLocalApi();
       const wsBase = baseUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
       const url = new URL(`${wsBase}/v1/terminal/ws`);
+      // Browsers cannot set headers on WebSocket handshakes, so the token goes in the query.
+      url.searchParams.set("token", token);
       url.searchParams.set("workspaceUri", workspaceUri);
       url.searchParams.set("cols", String(cols));
       url.searchParams.set("rows", String(rows));

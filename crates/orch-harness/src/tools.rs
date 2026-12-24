@@ -1,20 +1,25 @@
-use std::collections::HashMap;
 use std::future::Future;
 
-use orch_exec::{ExecBackend, FileEditSpec, ViewFileResult};
+use orch_exec::{ExecBackend, FileEditSpec, ViewFileResult, format_dir_listing};
 use orch_protocol::{
-    ComposioExecuteResponseDto, ComposioMetaToolsResponseDto, OrchError, OrchResult, TaskStepDto,
-    TaskStepStatus, ThreadStatusDto, WebSearchArgsDto, WebSearchResponseDto,
+    ComposioExecuteResponseDto, ComposioMetaToolsResponseDto, MAX_TOOL_DIR_ENTRIES, OrchError,
+    OrchResult, TaskStepDto, TaskStepStatus, ThreadStatusDto, WebSearchArgsDto, WebSearchResponseDto,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-pub trait HarnessGatewayClient: Send + Sync {
+const DEFAULT_LIST_DEPTH: usize = 2;
+const MAX_LIST_DEPTH: usize = 4;
+
+/// Cloud services the agent calls through the gateway (directly on the cloud, proxied on desktop).
+pub trait HarnessGatewayClient: Send + Sync + 'static {
     fn web_search(
         &self,
         args: WebSearchArgsDto,
     ) -> impl Future<Output = OrchResult<WebSearchResponseDto>> + Send;
 
+    /// Composio Tool Router session for the user, its meta-tools and connected toolkits.
     fn get_composio_meta_tools(
         &self,
         user_id: &str,
@@ -27,15 +32,10 @@ pub trait HarnessGatewayClient: Send + Sync {
         tool_name: &str,
         arguments: Map<String, Value>,
     ) -> impl Future<Output = OrchResult<ComposioExecuteResponseDto>> + Send;
-
-    fn list_connected_toolkits(
-        &self,
-        user_id: &str,
-    ) -> impl Future<Output = OrchResult<Vec<String>>> + Send;
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewFileArgs {
     pub path: String,
     #[serde(default)]
@@ -45,12 +45,14 @@ pub struct ViewFileArgs {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WriteFileArgs {
     pub path: String,
     pub content: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplaceFileContentArgs {
     pub path: String,
     pub target: String,
@@ -58,12 +60,14 @@ pub struct ReplaceFileContentArgs {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MultiReplaceFileContentArgs {
     pub path: String,
     pub edits: Vec<FileEditSpec>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListDirArgs {
     #[serde(default)]
     pub path: Option<String>,
@@ -72,6 +76,19 @@ pub struct ListDirArgs {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchArgs {
+    pub query: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub regex: bool,
+    #[serde(default)]
+    pub glob: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunCommandArgs {
     pub command: String,
     #[serde(default)]
@@ -79,36 +96,40 @@ pub struct RunCommandArgs {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommandStatusArgs {
     pub command_id: String,
     #[serde(default)]
-    pub wait_secs: Option<u64>,
+    pub wait_secs: u64,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendCommandInputArgs {
     pub command_id: String,
     pub input: String,
     #[serde(default)]
-    pub eof: Option<bool>,
+    pub eof: bool,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KillCommandArgs {
     pub command_id: String,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AskUserArgs {
     pub question: String,
     #[serde(default)]
-    pub options: Option<Vec<String>>,
-    #[serde(default)]
-    pub allow_free_text: Option<bool>,
+    pub options: Vec<String>,
+    #[serde(default = "default_true")]
+    pub allow_free_text: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -122,53 +143,64 @@ pub enum UpdateStatusAction {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateStatusArgs {
     pub action: UpdateStatusAction,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
-    pub steps: Option<Vec<TaskStepDto>>,
+    pub steps: Vec<TaskStepDto>,
     #[serde(default)]
     pub step_id: Option<String>,
     #[serde(default)]
-    pub step_ids: Option<Vec<String>>,
+    pub step_ids: Vec<String>,
     #[serde(default)]
     pub step_title: Option<String>,
     #[serde(default)]
     pub step_status: Option<TaskStepStatus>,
 }
 
+/// Parses tool arguments into their typed form, reporting schema errors to the model.
+pub fn parse_args<T: DeserializeOwned>(tool: &str, args: &Map<String, Value>) -> OrchResult<T> {
+    serde_json::from_value(Value::Object(args.clone()))
+        .map_err(|e| OrchError::bad_request(format!("Invalid {tool} arguments: {e}")))
+}
+
+fn upsert_steps(steps: &mut Vec<TaskStepDto>, incoming: Vec<TaskStepDto>) {
+    for step in incoming {
+        match steps.iter_mut().find(|s| s.id == step.id) {
+            Some(existing) => *existing = step,
+            None => steps.push(step),
+        }
+    }
+}
+
 pub fn apply_status_update(
     current: Option<&ThreadStatusDto>,
     params: UpdateStatusArgs,
 ) -> OrchResult<Option<ThreadStatusDto>> {
+    let current_title = || current.and_then(|c| c.title.clone());
     match params.action {
         UpdateStatusAction::Clear => Ok(None),
         UpdateStatusAction::Set => {
-            let steps = params.steps.unwrap_or_default();
-            if steps.is_empty() {
-                return Ok(None);
+            if params.steps.is_empty() {
+                return Err(OrchError::bad_request(
+                    "'set' requires steps; use 'clear' to remove the status.",
+                ));
             }
-            let mut deduped: Vec<TaskStepDto> = Vec::with_capacity(steps.len());
-            for s in steps {
-                if let Some(existing) = deduped.iter_mut().find(|e| e.id == s.id) {
-                    *existing = s;
-                } else {
-                    deduped.push(s);
-                }
-            }
+            let mut steps = Vec::with_capacity(params.steps.len());
+            upsert_steps(&mut steps, params.steps);
             Ok(Some(ThreadStatusDto {
                 title: params.title,
-                steps: deduped,
+                steps,
             }))
         }
         UpdateStatusAction::Add => {
-            let mut incoming = params.steps.unwrap_or_default();
-            if let (Some(step_id), Some(step_title)) = (params.step_id, params.step_title) {
+            let mut incoming = params.steps;
+            if let (Some(id), Some(title)) = (params.step_id, params.step_title) {
                 incoming.push(TaskStepDto {
-                    id: step_id,
-                    title: step_title,
+                    id,
+                    title,
                     status: params.step_status.unwrap_or(TaskStepStatus::Pending),
                 });
             }
@@ -177,17 +209,11 @@ pub fn apply_status_update(
                     "'add' requires steps (or stepId and stepTitle).",
                 ));
             }
-            let mut next_steps = current.map(|c| c.steps.clone()).unwrap_or_default();
-            for item in incoming {
-                if let Some(existing) = next_steps.iter_mut().find(|s| s.id == item.id) {
-                    *existing = item;
-                } else {
-                    next_steps.push(item);
-                }
-            }
+            let mut steps = current.map(|c| c.steps.clone()).unwrap_or_default();
+            upsert_steps(&mut steps, incoming);
             Ok(Some(ThreadStatusDto {
-                title: params.title.or_else(|| current.and_then(|c| c.title.clone())),
-                steps: next_steps,
+                title: params.title.or_else(current_title),
+                steps,
             }))
         }
         UpdateStatusAction::Update => {
@@ -196,68 +222,54 @@ pub fn apply_status_update(
                     "No active status to update. Use action 'set' or 'add' first.",
                 ));
             };
-            let mut next_steps = curr.steps.clone();
-            let mut touched = false;
-
+            if params.step_id.is_none() && params.steps.is_empty() && params.title.is_none() {
+                return Err(OrchError::bad_request(
+                    "'update' requires stepId, steps, or title.",
+                ));
+            }
+            let mut steps = curr.steps.clone();
             if let Some(step_id) = params.step_id {
-                let Some(existing) = next_steps.iter_mut().find(|s| s.id == step_id) else {
-                    return Err(OrchError::bad_request(format!("Step not found: {step_id}")));
-                };
+                let existing = steps
+                    .iter_mut()
+                    .find(|s| s.id == step_id)
+                    .ok_or_else(|| OrchError::bad_request(format!("Step not found: {step_id}")))?;
                 if let Some(t) = params.step_title {
                     existing.title = t;
                 }
                 if let Some(st) = params.step_status {
                     existing.status = st;
                 }
-                touched = true;
             }
-            if let Some(patches) = params.steps {
-                for patch in patches {
-                    let Some(existing) = next_steps.iter_mut().find(|s| s.id == patch.id) else {
-                        return Err(OrchError::bad_request(format!(
-                            "Step not found: {}",
-                            patch.id
-                        )));
-                    };
-                    *existing = patch;
-                    touched = true;
-                }
-            }
-            if !touched && params.title.is_none() {
-                return Err(OrchError::bad_request(
-                    "'update' requires stepId, steps, or title.",
-                ));
+            for patch in params.steps {
+                let existing = steps
+                    .iter_mut()
+                    .find(|s| s.id == patch.id)
+                    .ok_or_else(|| OrchError::bad_request(format!("Step not found: {}", patch.id)))?;
+                *existing = patch;
             }
             Ok(Some(ThreadStatusDto {
                 title: params.title.or_else(|| curr.title.clone()),
-                steps: next_steps,
+                steps,
             }))
         }
         UpdateStatusAction::Remove => {
             let Some(curr) = current else {
                 return Ok(None);
             };
-            let mut ids_to_remove = params.step_ids.unwrap_or_default();
-            if let Some(sid) = params.step_id {
-                ids_to_remove.push(sid);
+            let mut ids = params.step_ids;
+            ids.extend(params.step_id);
+            if ids.is_empty() {
+                return Err(OrchError::bad_request("'remove' requires stepId or stepIds."));
             }
-            if ids_to_remove.is_empty() {
-                return Err(OrchError::bad_request(
-                    "'remove' requires stepId or stepIds.",
-                ));
-            }
-            let next_steps: Vec<TaskStepDto> = curr
+            let steps: Vec<TaskStepDto> = curr
                 .steps
                 .iter()
-                .filter(|s| !ids_to_remove.contains(&s.id))
+                .filter(|s| !ids.contains(&s.id))
                 .cloned()
                 .collect();
-            if next_steps.is_empty() {
-                return Ok(None);
-            }
-            Ok(Some(ThreadStatusDto {
+            Ok((!steps.is_empty()).then(|| ThreadStatusDto {
                 title: params.title.or_else(|| curr.title.clone()),
-                steps: next_steps,
+                steps,
             }))
         }
     }
@@ -266,26 +278,23 @@ pub fn apply_status_update(
 fn fn_tool(name: &str, description: &str, parameters: Value) -> Value {
     json!({
         "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": parameters,
-        }
+        "function": { "name": name, "description": description, "parameters": parameters }
     })
 }
 
 #[must_use]
 pub fn build_core_tool_definitions() -> Vec<Value> {
+    let step_status = json!({ "type": "string", "enum": ["pending", "in_progress", "completed", "failed"] });
     vec![
         fn_tool(
             "view_file",
-            "Inspect a workspace file. Returns line-numbered text (with optional startLine/endLine) or multimodal image content for vision models.",
+            "Read a workspace file. Returns line-numbered text (optionally a startLine/endLine range) or, for images, attaches the image for vision models.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Relative file path inside the workspace." },
-                    "startLine": { "type": "integer", "minimum": 1, "description": "1-based start line for text files." },
-                    "endLine": { "type": "integer", "minimum": 1, "description": "1-based inclusive end line for text files." }
+                    "path": { "type": "string", "description": "File path relative to the workspace root." },
+                    "startLine": { "type": "integer", "minimum": 1, "description": "1-based first line." },
+                    "endLine": { "type": "integer", "minimum": 1, "description": "1-based last line (inclusive)." }
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -293,12 +302,12 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "write_file",
-            "Create a new file or overwrite an existing file in the workspace.",
+            "Create a file or overwrite it with the given content.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Relative file path to create or overwrite." },
-                    "content": { "type": "string", "description": "Full file text contents." }
+                    "path": { "type": "string", "description": "File path relative to the workspace root." },
+                    "content": { "type": "string", "description": "Complete file contents." }
                 },
                 "required": ["path", "content"],
                 "additionalProperties": false
@@ -306,12 +315,12 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "replace_file_content",
-            "Replace one exact unique substring inside a workspace file.",
+            "Replace one exact, unique substring of a file.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Relative file path to edit." },
-                    "target": { "type": "string", "description": "Exact unique substring in the file to replace." },
+                    "path": { "type": "string", "description": "File path relative to the workspace root." },
+                    "target": { "type": "string", "description": "Exact text to replace; must occur exactly once." },
                     "replacement": { "type": "string", "description": "Replacement text." }
                 },
                 "required": ["path", "target", "replacement"],
@@ -320,19 +329,18 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "multi_replace_file_content",
-            "Atomically apply multiple non-overlapping exact replacements in a workspace file.",
+            "Apply several non-overlapping exact replacements to one file atomically.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Relative file path to edit." },
+                    "path": { "type": "string", "description": "File path relative to the workspace root." },
                     "edits": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "Non-overlapping exact replacements.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "target": { "type": "string", "description": "Exact unique substring to replace." },
+                                "target": { "type": "string", "description": "Exact text to replace; must occur exactly once." },
                                 "replacement": { "type": "string", "description": "Replacement text." }
                             },
                             "required": ["target", "replacement"],
@@ -346,24 +354,39 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "list_dir",
-            "List files and subdirectories inside the workspace.",
+            "List files and directories (respects .gitignore, skips build and dependency folders).",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Directory path relative to workspace root (default '.')." },
-                    "depth": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Max directory traversal depth." }
+                    "path": { "type": "string", "description": "Directory relative to the workspace root (default '.')." },
+                    "depth": { "type": "integer", "minimum": 1, "maximum": MAX_LIST_DEPTH, "description": "Traversal depth (default 2)." }
                 },
                 "additionalProperties": false
             }),
         ),
         fn_tool(
-            "run_command",
-            "Execute a shell command in the workspace (also use for code search via rg/grep/find). Waits up to 30 seconds in foreground, then detaches and returns a commandId.",
+            "search",
+            "Search file contents in the workspace (case-insensitive, up to 10 matches per file). Read-only, no approval needed.",
             json!({
                 "type": "object",
                 "properties": {
-                    "command": { "type": "string", "minLength": 1, "description": "Shell command to run inside the workspace." },
-                    "cwd": { "type": "string", "description": "Optional relative working directory." }
+                    "query": { "type": "string", "minLength": 1, "description": "Text to find, or a regular expression when regex is true." },
+                    "path": { "type": "string", "description": "Directory to search, relative to the workspace root (default '.')." },
+                    "regex": { "type": "boolean", "description": "Treat query as a regular expression." },
+                    "glob": { "type": "string", "description": "Only search files matching this glob, e.g. '*.rs'." }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        ),
+        fn_tool(
+            "run_command",
+            "Run a shell command in the workspace after user approval. Waits up to 30 seconds, then detaches and returns a commandId for command_status.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "minLength": 1, "description": "Shell command to run." },
+                    "cwd": { "type": "string", "description": "Working directory relative to the workspace root." }
                 },
                 "required": ["command"],
                 "additionalProperties": false
@@ -371,12 +394,12 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "command_status",
-            "Check output and exit status of a detached background command.",
+            "Get output and exit status of a detached command.",
             json!({
                 "type": "object",
                 "properties": {
-                    "commandId": { "type": "string", "minLength": 1, "description": "Command ID returned by detached run_command." },
-                    "waitSecs": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Optional seconds to wait for completion (0-30)." }
+                    "commandId": { "type": "string", "minLength": 1 },
+                    "waitSecs": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Seconds to wait for completion." }
                 },
                 "required": ["commandId"],
                 "additionalProperties": false
@@ -384,13 +407,13 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "send_command_input",
-            "Send stdin text (or EOF) to a running background command.",
+            "Write to the stdin of a running detached command, optionally closing it.",
             json!({
                 "type": "object",
                 "properties": {
-                    "commandId": { "type": "string", "minLength": 1, "description": "Running background command ID." },
-                    "input": { "type": "string", "description": "Text to write to stdin (include '\\n' if pressing Enter)." },
-                    "eof": { "type": "boolean", "description": "Close stdin after writing when true." }
+                    "commandId": { "type": "string", "minLength": 1 },
+                    "input": { "type": "string", "description": "Text to write; include '\\n' to press Enter." },
+                    "eof": { "type": "boolean", "description": "Close stdin after writing." }
                 },
                 "required": ["commandId", "input"],
                 "additionalProperties": false
@@ -398,23 +421,21 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "kill_command",
-            "Terminate a running background command.",
+            "Terminate a running detached command.",
             json!({
                 "type": "object",
-                "properties": {
-                    "commandId": { "type": "string", "minLength": 1, "description": "Running background command ID to terminate." }
-                },
+                "properties": { "commandId": { "type": "string", "minLength": 1 } },
                 "required": ["commandId"],
                 "additionalProperties": false
             }),
         ),
         fn_tool(
             "web_search",
-            "Search the web via Tavily (basic search, up to 5 URLs).",
+            "Search the web (up to 5 results).",
             json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "minLength": 1, "description": "Web search query." },
+                    "query": { "type": "string", "minLength": 1 },
                     "topic": { "type": "string", "enum": ["general", "news", "finance"] },
                     "includeDomains": { "type": "array", "items": { "type": "string" } },
                     "excludeDomains": { "type": "array", "items": { "type": "string" } }
@@ -425,13 +446,13 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "ask_user",
-            "Ask the user a clarifying question (optionally with quick-reply options) and pause until they respond.",
+            "Ask the user a clarifying question and wait for the answer.",
             json!({
                 "type": "object",
                 "properties": {
-                    "question": { "type": "string", "minLength": 1, "description": "Clear question to ask the user." },
-                    "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1 }, "description": "Optional short quick-reply options (up to 4)." },
-                    "allowFreeText": { "type": "boolean", "description": "Whether the user can type a custom reply (default true)." }
+                    "question": { "type": "string", "minLength": 1 },
+                    "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1 }, "description": "Quick-reply options." },
+                    "allowFreeText": { "type": "boolean", "description": "Allow a typed answer besides the options (default true)." }
                 },
                 "required": ["question"],
                 "additionalProperties": false
@@ -439,34 +460,29 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "update_status",
-            "Manage the live task steps status docked to the user's input bar. Use a single tool to set, add, update, remove, or clear status.",
+            "Maintain the task checklist shown above the user's input. 'set' replaces all steps, 'add' appends, 'update' edits steps or the title, 'remove' deletes steps, 'clear' hides it.",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["set", "add", "update", "remove", "clear"],
-                        "description": "Status operation: 'set' replaces all steps; 'add' appends steps; 'update' modifies step(s) or title; 'remove' deletes step(s) by id; 'clear' removes the status dock."
-                    },
-                    "title": { "type": "string", "minLength": 1, "description": "Optional overall task title." },
+                    "action": { "type": "string", "enum": ["set", "add", "update", "remove", "clear"] },
+                    "title": { "type": "string", "minLength": 1 },
                     "steps": {
                         "type": "array",
-                        "description": "Steps for 'set', 'add', or batch 'update'.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "id": { "type": "string", "minLength": 1 },
                                 "title": { "type": "string", "minLength": 1 },
-                                "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "failed"] }
+                                "status": step_status
                             },
                             "required": ["id", "title", "status"],
                             "additionalProperties": false
                         }
                     },
-                    "stepId": { "type": "string", "minLength": 1, "description": "Target step id for 'update' or 'remove'." },
-                    "stepIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Target step ids for batch 'remove'." },
-                    "stepTitle": { "type": "string", "minLength": 1, "description": "New step title for 'update'." },
-                    "stepStatus": { "type": "string", "enum": ["pending", "in_progress", "completed", "failed"], "description": "New step status for 'update'." }
+                    "stepId": { "type": "string", "minLength": 1 },
+                    "stepIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                    "stepTitle": { "type": "string", "minLength": 1 },
+                    "stepStatus": step_status
                 },
                 "required": ["action"],
                 "additionalProperties": false
@@ -475,178 +491,147 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Converts Composio meta-tools to OpenAI function tools; returns (definitions, names).
 #[must_use]
-pub fn normalize_composio_tools_for_openai(raw_tools: &[Map<String, Value>]) -> Vec<Value> {
-    let mut out = Vec::new();
-    for t in raw_tools {
-        if t.get("type").and_then(Value::as_str) == Some("function")
-            && t.get("function").is_some_and(Value::is_object)
-        {
-            out.push(Value::Object(t.clone()));
-            continue;
-        }
-        let name = t
-            .get("slug")
-            .or_else(|| t.get("name"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let Some(name) = name else { continue };
-        let desc = t
-            .get("description")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| format!("Composio meta-tool {name}"));
-        let params = t
-            .get("parameters")
-            .or_else(|| t.get("inputParameters"))
-            .cloned()
-            .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-        out.push(fn_tool(name, &desc, params));
-    }
-    out
+pub fn normalize_composio_tools(raw_tools: &[Map<String, Value>]) -> Vec<(String, Value)> {
+    raw_tools
+        .iter()
+        .filter_map(|t| {
+            if t.get("type").and_then(Value::as_str) == Some("function")
+                && let Some(name) = t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str)
+            {
+                return Some((name.to_string(), Value::Object(t.clone())));
+            }
+            let name = t
+                .get("slug")
+                .or_else(|| t.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let description = t
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or(name);
+            let params = t
+                .get("parameters")
+                .or_else(|| t.get("inputParameters"))
+                .cloned()
+                .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+            Some((name.to_string(), fn_tool(name, description, params)))
+        })
+        .collect()
 }
 
-#[must_use]
-pub fn parse_tool_call_arguments(
-    raw_args: Option<&str>,
-) -> (HashMap<String, Value>, Option<String>) {
-    let Some(raw) = raw_args.map(str::trim).filter(|s| !s.is_empty()) else {
-        return (HashMap::new(), None);
-    };
-    match serde_json::from_str::<Value>(raw) {
-        Ok(Value::Object(map)) => (map.into_iter().collect(), None),
-        Ok(_) => (
-            HashMap::new(),
-            Some("Tool arguments must be a JSON object.".to_string()),
-        ),
-        Err(err) => (
-            HashMap::new(),
-            Some(format!("Invalid tool JSON arguments: {err}")),
-        ),
+/// Parses a tool call's JSON arguments; the model must send a JSON object.
+pub fn parse_tool_call_arguments(raw: &str) -> OrchResult<Map<String, Value>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err(OrchError::bad_request("Tool arguments must be a JSON object.")),
+        Err(err) => Err(OrchError::bad_request(format!("Invalid tool JSON arguments: {err}"))),
     }
 }
 
 pub struct ImageAttachment {
     pub path: String,
-    pub mime: String,
     pub data_url: String,
 }
 
-pub fn append_multimodal_followup(followups: &mut Vec<Value>, image: Option<ImageAttachment>) {
-    let Some(img) = image else { return };
-    followups.push(json!({
-        "type": "text",
-        "text": format!("[Attached image from view_file: {}]", img.path),
-    }));
-    followups.push(json!({
-        "type": "image_url",
-        "image_url": { "url": img.data_url },
-    }));
-}
-
-pub async fn execute_direct_execution_tool(
+/// Runs a workspace tool. Returns the tool result content and an optional image for vision models.
+pub async fn execute_workspace_tool(
     exec: &ExecBackend,
     tool_name: &str,
-    args: &HashMap<String, Value>,
+    args: &Map<String, Value>,
     allow_vision: bool,
 ) -> OrchResult<(Value, Option<ImageAttachment>)> {
-    let args_val = Value::Object(args.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
     match tool_name {
         "view_file" => {
-            let parsed: ViewFileArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid view_file args: {e}")))?;
+            let a: ViewFileArgs = parse_args(tool_name, args)?;
             let res = exec
-                .view_file(&parsed.path, parsed.start_line, parsed.end_line, allow_vision)
+                .view_file(&a.path, a.start_line, a.end_line, allow_vision)
                 .await?;
-            if let ViewFileResult::Image {
-                path,
-                mime,
-                data_url,
-                size_bytes,
-            } = res
-            {
-                Ok((
-                    json!({
-                        "kind": "image",
-                        "path": path,
-                        "mime": mime,
-                        "sizeBytes": size_bytes,
-                        "note": "Image attached as multimodal user content immediately following this tool result."
-                    }),
-                    Some(ImageAttachment {
-                        path,
-                        mime,
-                        data_url,
-                    }),
-                ))
-            } else {
-                Ok((
-                    serde_json::to_value(res).unwrap_or(Value::Null),
-                    None,
-                ))
-            }
+            let image = match &res {
+                ViewFileResult::Image { path, data_url, .. } => Some(ImageAttachment {
+                    path: path.clone(),
+                    data_url: data_url.clone(),
+                }),
+                _ => None,
+            };
+            Ok((serialize(&res)?, image))
         }
         "write_file" => {
-            let parsed: WriteFileArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid write_file args: {e}")))?;
-            let res = exec.write_file(&parsed.path, &parsed.content).await?;
+            let a: WriteFileArgs = parse_args(tool_name, args)?;
+            let res = exec.write_file(&a.path, &a.content).await?;
             Ok((json!({ "path": res.path, "bytes": res.bytes }), None))
         }
         "replace_file_content" => {
-            let parsed: ReplaceFileContentArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid replace_file_content args: {e}")))?;
+            let a: ReplaceFileContentArgs = parse_args(tool_name, args)?;
             let path = exec
-                .replace_file_content(&parsed.path, &parsed.target, &parsed.replacement)
+                .replace_file_content(&a.path, &a.target, &a.replacement)
                 .await?;
             Ok((json!({ "path": path }), None))
         }
         "multi_replace_file_content" => {
-            let parsed: MultiReplaceFileContentArgs = serde_json::from_value(args_val).map_err(|e| {
-                OrchError::bad_request(format!("Invalid multi_replace_file_content args: {e}"))
-            })?;
-            let count = parsed.edits.len();
-            let path = exec
-                .multi_replace_file_content(&parsed.path, &parsed.edits)
-                .await?;
-            Ok((json!({ "path": path, "count": count }), None))
+            let a: MultiReplaceFileContentArgs = parse_args(tool_name, args)?;
+            let path = exec.multi_replace_file_content(&a.path, &a.edits).await?;
+            Ok((json!({ "path": path, "edits": a.edits.len() }), None))
         }
         "list_dir" => {
-            let parsed: ListDirArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid list_dir args: {e}")))?;
-            let res = exec.list_dir(parsed.path.as_deref(), parsed.depth).await?;
-            Ok((
-                json!({ "entries": res.entries, "truncated": res.truncated }),
-                None,
-            ))
+            let a: ListDirArgs = parse_args(tool_name, args)?;
+            let depth = a.depth.unwrap_or(DEFAULT_LIST_DEPTH).clamp(1, MAX_LIST_DEPTH);
+            let res = exec
+                .list_dir(a.path.as_deref(), depth, MAX_TOOL_DIR_ENTRIES)
+                .await?;
+            Ok((Value::String(format_dir_listing(&res.entries, res.truncated)), None))
+        }
+        "search" => {
+            let a: SearchArgs = parse_args(tool_name, args)?;
+            let res = exec
+                .search(&a.query, a.path.as_deref(), a.regex, a.glob.as_deref())
+                .await?;
+            let mut out: String = res
+                .matches
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{}:{}: {}\n",
+                        m.path,
+                        m.line.unwrap_or(0),
+                        m.text.as_deref().unwrap_or("")
+                    )
+                })
+                .collect();
+            if res.truncated {
+                out.push_str("...[more matches omitted; narrow the query or path]\n");
+            }
+            if out.is_empty() {
+                out.push_str("No matches.\n");
+            }
+            Ok((Value::String(out), None))
         }
         "command_status" => {
-            let parsed: CommandStatusArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid command_status args: {e}")))?;
-            let res = exec
-                .get_command_status(&parsed.command_id, parsed.wait_secs.unwrap_or(0))
-                .await?;
-            Ok((
-                serde_json::to_value(res).unwrap_or(Value::Null),
-                None,
-            ))
+            let a: CommandStatusArgs = parse_args(tool_name, args)?;
+            let res = exec.get_command_status(&a.command_id, a.wait_secs).await?;
+            Ok((serialize(&res)?, None))
         }
         "send_command_input" => {
-            let parsed: SendCommandInputArgs = serde_json::from_value(args_val).map_err(|e| {
-                OrchError::bad_request(format!("Invalid send_command_input args: {e}"))
-            })?;
-            exec.send_command_input(&parsed.command_id, &parsed.input, parsed.eof.unwrap_or(false))
-                .await?;
+            let a: SendCommandInputArgs = parse_args(tool_name, args)?;
+            exec.send_command_input(&a.command_id, &a.input, a.eof).await?;
             Ok((json!({ "ok": true }), None))
         }
         "kill_command" => {
-            let parsed: KillCommandArgs = serde_json::from_value(args_val)
-                .map_err(|e| OrchError::bad_request(format!("Invalid kill_command args: {e}")))?;
-            exec.kill_command(&parsed.command_id).await?;
+            let a: KillCommandArgs = parse_args(tool_name, args)?;
+            exec.kill_command(&a.command_id).await?;
             Ok((json!({ "ok": true }), None))
         }
-        _ => Err(OrchError::bad_request(format!(
-            "Unsupported direct execution tool: {tool_name}"
-        ))),
+        _ => Err(OrchError::bad_request(format!("Unknown tool: {tool_name}"))),
     }
+}
+
+pub fn serialize<T: serde::Serialize>(value: &T) -> OrchResult<Value> {
+    serde_json::to_value(value)
+        .map_err(|e| OrchError::internal(format!("Failed to serialize tool result: {e}")))
 }

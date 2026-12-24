@@ -1,4 +1,6 @@
-#![allow(dead_code, clippy::unused_async)]
+//! OpenAPI contract. The `doc_*` functions are operation descriptors only: `#[utoipa::path]`
+//! reads their attributes, so their bodies are never called.
+#![allow(dead_code)]
 
 use utoipa::OpenApi;
 
@@ -12,16 +14,16 @@ use crate::schemas::{
     ComposioToolkitsResponseDto, CreateThreadRequestDto, DirEntryDto, FileContentResponseDto,
     FileListResponseDto, FileSearchMatchDto, FileSearchResponseDto,
     GatewayChatCompletionsRequestDto, HealthResponseDto, HealthStatus, InteractionDto,
-    InteractionStatus, ModelOptionDto, OkResponseDto, PushPlatform, PushRegisterRequestDto,
-    PushSubscriptionKeys, RegisterWorkspaceRequestDto, RespondInteractionRequestDto, RunInfoDto,
-    RunStatus, SendPromptRequestDto, StartRunResponseDto, SteerRunRequestDto, TaskStepDto,
-    TaskStepStatus, TerminalClientFrameDto, TerminalServerFrameDto, ThinkingLevel,
-    ThreadSnapshotResponseDto, ThreadStatusDto, ThreadSummaryDto, TimelineBlockDto,
-    ToolDisplayDto, ToolIcon, ToolPolicyDto, ToolPolicyScope, TranscribeTokenResponseDto,
-    UpdateThreadRequestDto, UserEventDto, ViewerKind, WarmWorkspaceRequest, WebPushSubscription,
-    WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto, WebSearchTopic,
-    WorkedItemDto, WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus,
-    WorkspaceRefDto,
+    InteractionKind, InteractionStatus, ModelOptionDto, OkResponseDto, PushPlatform,
+    PushRegisterRequestDto, PushSubscriptionKeys, RegisterWorkspaceRequestDto,
+    RespondInteractionRequestDto, RunInfoDto, RunStatus, SendPromptRequestDto,
+    StartRunResponseDto, SteerRunRequestDto, TaskStepDto, TaskStepStatus,
+    TerminalClientFrameDto, TerminalServerFrameDto, ThinkingLevel, ThreadSnapshotResponseDto,
+    ThreadStatusDto, ThreadSummaryDto, TimelineBlockBody, TimelineBlockDto, ToolDisplayDto,
+    ToolIcon, ToolPolicyDto, TranscribeTokenResponseDto, UpdateThreadRequestDto, UserEventDto,
+    UserEventPayload, ViewerKind, WarmWorkspaceRequest, WebPushSubscription, WebSearchArgsDto,
+    WebSearchResponseDto, WebSearchResultItemDto, WebSearchTopic, WorkedItemDto,
+    WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, WorkspaceRefDto,
 };
 
 #[utoipa::path(
@@ -31,7 +33,7 @@ use crate::schemas::{
     tag = "System",
     responses((status = 200, description = "Service health status", body = HealthResponseDto))
 )]
-async fn doc_health() {}
+fn doc_health() {}
 
 #[utoipa::path(
     post,
@@ -47,7 +49,7 @@ async fn doc_health() {}
         (status = 409, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_create_auth_handoff() {}
+fn doc_create_auth_handoff() {}
 
 #[utoipa::path(
     post,
@@ -61,7 +63,7 @@ async fn doc_create_auth_handoff() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_exchange_auth() {}
+fn doc_exchange_auth() {}
 
 #[utoipa::path(
     post,
@@ -75,7 +77,7 @@ async fn doc_exchange_auth() {}
         (status = 409, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_create_auth_session() {}
+fn doc_create_auth_session() {}
 
 #[utoipa::path(
     post,
@@ -84,7 +86,7 @@ async fn doc_create_auth_session() {}
     tag = "Auth",
     responses((status = 200, description = "Web session cleared", body = OkResponseDto))
 )]
-async fn doc_logout_auth() {}
+fn doc_logout_auth() {}
 
 #[utoipa::path(
     post,
@@ -96,7 +98,7 @@ async fn doc_logout_auth() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_abandon_auth() {}
+fn doc_abandon_auth() {}
 
 #[utoipa::path(
     get,
@@ -108,7 +110,7 @@ async fn doc_abandon_auth() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_auth_me() {}
+fn doc_auth_me() {}
 
 #[utoipa::path(
     get,
@@ -121,7 +123,7 @@ async fn doc_auth_me() {}
         (status = 403, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_bootstrap() {}
+fn doc_bootstrap() {}
 
 #[utoipa::path(
     get,
@@ -133,7 +135,7 @@ async fn doc_bootstrap() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_budget() {}
+fn doc_budget() {}
 
 #[utoipa::path(
     get,
@@ -145,7 +147,7 @@ async fn doc_budget() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_list_workspaces() {}
+fn doc_list_workspaces() {}
 
 #[utoipa::path(
     post,
@@ -159,7 +161,7 @@ async fn doc_list_workspaces() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_register_workspace() {}
+fn doc_register_workspace() {}
 
 #[utoipa::path(
     post,
@@ -174,7 +176,7 @@ async fn doc_register_workspace() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_warm_workspace() {}
+fn doc_warm_workspace() {}
 
 #[utoipa::path(
     delete,
@@ -189,7 +191,7 @@ async fn doc_warm_workspace() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_delete_workspace() {}
+fn doc_delete_workspace() {}
 
 #[utoipa::path(
     get,
@@ -201,7 +203,7 @@ async fn doc_delete_workspace() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_list_threads() {}
+fn doc_list_threads() {}
 
 #[utoipa::path(
     post,
@@ -215,7 +217,7 @@ async fn doc_list_threads() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_create_thread() {}
+fn doc_create_thread() {}
 
 #[utoipa::path(
     get,
@@ -229,7 +231,7 @@ async fn doc_create_thread() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_get_thread() {}
+fn doc_get_thread() {}
 
 #[utoipa::path(
     patch,
@@ -244,7 +246,7 @@ async fn doc_get_thread() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_update_thread() {}
+fn doc_update_thread() {}
 
 #[utoipa::path(
     delete,
@@ -258,7 +260,7 @@ async fn doc_update_thread() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_delete_thread() {}
+fn doc_delete_thread() {}
 
 #[utoipa::path(
     post,
@@ -275,7 +277,7 @@ async fn doc_delete_thread() {}
         (status = 429, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_start_run() {}
+fn doc_start_run() {}
 
 #[utoipa::path(
     post,
@@ -291,7 +293,7 @@ async fn doc_start_run() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_steer_run() {}
+fn doc_steer_run() {}
 
 #[utoipa::path(
     post,
@@ -305,7 +307,7 @@ async fn doc_steer_run() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_cancel_run() {}
+fn doc_cancel_run() {}
 
 #[utoipa::path(
     post,
@@ -321,7 +323,7 @@ async fn doc_cancel_run() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_respond_interaction() {}
+fn doc_respond_interaction() {}
 
 #[utoipa::path(
     get,
@@ -333,7 +335,7 @@ async fn doc_respond_interaction() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_list_tool_policies() {}
+fn doc_list_tool_policies() {}
 
 #[utoipa::path(
     delete,
@@ -347,7 +349,7 @@ async fn doc_list_tool_policies() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_delete_tool_policy() {}
+fn doc_delete_tool_policy() {}
 
 #[utoipa::path(
     get,
@@ -365,7 +367,7 @@ async fn doc_delete_tool_policy() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_list_files() {}
+fn doc_list_files() {}
 
 #[utoipa::path(
     get,
@@ -384,7 +386,7 @@ async fn doc_list_files() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_read_file_content() {}
+fn doc_read_file_content() {}
 
 #[utoipa::path(
     get,
@@ -402,7 +404,7 @@ async fn doc_read_file_content() {}
         (status = 404, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_search_files() {}
+fn doc_search_files() {}
 
 #[utoipa::path(
     get,
@@ -415,7 +417,7 @@ async fn doc_search_files() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_stream_user_events() {}
+fn doc_stream_user_events() {}
 
 #[utoipa::path(
     post,
@@ -429,7 +431,7 @@ async fn doc_stream_user_events() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_register_push_endpoint() {}
+fn doc_register_push_endpoint() {}
 
 #[utoipa::path(
     post,
@@ -442,7 +444,7 @@ async fn doc_register_push_endpoint() {}
         (status = 502, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_create_transcribe_token() {}
+fn doc_create_transcribe_token() {}
 
 #[utoipa::path(
     post,
@@ -456,7 +458,7 @@ async fn doc_create_transcribe_token() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_web_search() {}
+fn doc_web_search() {}
 
 #[utoipa::path(
     get,
@@ -468,7 +470,7 @@ async fn doc_web_search() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_composio_toolkits() {}
+fn doc_composio_toolkits() {}
 
 #[utoipa::path(
     post,
@@ -480,7 +482,7 @@ async fn doc_composio_toolkits() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_composio_meta_tools() {}
+fn doc_composio_meta_tools() {}
 
 #[utoipa::path(
     post,
@@ -493,7 +495,7 @@ async fn doc_composio_meta_tools() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_composio_meta_execute() {}
+fn doc_composio_meta_execute() {}
 
 #[utoipa::path(
     post,
@@ -506,7 +508,7 @@ async fn doc_composio_meta_execute() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_composio_connect() {}
+fn doc_composio_connect() {}
 
 #[utoipa::path(
     delete,
@@ -519,7 +521,7 @@ async fn doc_composio_connect() {}
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_composio_disconnect() {}
+fn doc_composio_disconnect() {}
 
 #[utoipa::path(
     post,
@@ -535,7 +537,35 @@ async fn doc_composio_disconnect() {}
         (status = 502, description = "API error", body = ApiErrorDto),
     )
 )]
-async fn doc_gateway_chat_completions() {}
+fn doc_gateway_chat_completions() {}
+
+#[utoipa::path(
+    get,
+    path = "/v1/terminal/ws",
+    operation_id = "openTerminal",
+    tag = "Terminal",
+    params(
+        ("workspaceUri" = Option<String>, Query, description = "Workspace URI (defaults to the default workspace)"),
+        ("cols" = Option<u16>, Query, description = "Initial terminal columns"),
+        ("rows" = Option<u16>, Query, description = "Initial terminal rows"),
+        ("token" = Option<String>, Query, description = "Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header")
+    ),
+    responses(
+        (status = 101, description = "WebSocket upgrade. Binary frames carry PTY bytes; text frames carry TerminalClientFrame / TerminalServerFrame JSON"),
+        (status = 401, description = "API error", body = ApiErrorDto),
+        (status = 403, description = "API error", body = ApiErrorDto),
+    )
+)]
+fn doc_open_terminal() {}
+
+#[utoipa::path(
+    get,
+    path = "/openapi.json",
+    operation_id = "openapi",
+    tag = "System",
+    responses((status = 200, description = "This OpenAPI document", body = serde_json::Value))
+)]
+fn doc_openapi() {}
 
 #[derive(OpenApi)]
 #[openapi(
@@ -547,6 +577,7 @@ async fn doc_gateway_chat_completions() {}
     ),
     paths(
         doc_health,
+        doc_openapi,
         doc_create_auth_handoff,
         doc_exchange_auth,
         doc_create_auth_session,
@@ -583,6 +614,7 @@ async fn doc_gateway_chat_completions() {}
         doc_composio_connect,
         doc_composio_disconnect,
         doc_gateway_chat_completions,
+        doc_open_terminal,
     ),
     components(schemas(
         ApiErrorDto,
@@ -612,11 +644,12 @@ async fn doc_gateway_chat_completions() {}
         WorkedItemDto,
         CompactionStatus,
         TimelineBlockDto,
+        TimelineBlockBody,
         ApprovalDecision,
         InteractionStatus,
         InteractionDto,
+        InteractionKind,
         RespondInteractionRequestDto,
-        ToolPolicyScope,
         ToolPolicyDto,
         TaskStepStatus,
         TaskStepDto,
@@ -656,6 +689,7 @@ async fn doc_gateway_chat_completions() {}
         ComposioConnectResponseDto,
         GatewayChatCompletionsRequestDto,
         UserEventDto,
+        UserEventPayload,
     ))
 )]
 pub struct OrchApiDoc;

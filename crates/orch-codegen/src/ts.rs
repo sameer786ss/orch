@@ -1,27 +1,20 @@
 use orch_protocol::{
-    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, CLOUD_DEFAULT_WORKSPACE, CODE_MIME_TYPES,
-    COMPACTION_THRESHOLD_PCT, COMPACTION_THRESHOLD_RATIO, DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL,
-    DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL, DEFAULT_WEB_APP_URL, DEFAULT_WORKSPACE_LABEL,
-    IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE, MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_COUNT,
-    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_TEXT_FILE_BYTES, ORCH_VERSION,
-    PDF_EXTENSIONS, RASTER_EXTENSIONS, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
-    TERMINAL_MIN_ROWS, ThinkingLevel, VIDEO_EXTENSIONS, error_codes,
+    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, CLOUD_DEFAULT_WORKSPACE, CODE_MIME_TYPES, COMPACTION_THRESHOLD_PCT,
+    DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL, DEFAULT_WEB_APP_URL,
+    DEFAULT_WORKSPACE_LABEL, IMAGE_ATTACHMENT_EXTENSIONS, IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE,
+    MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES,
+    MAX_TEXT_FILE_BYTES, ORCH_VERSION, PDF_EXTENSIONS, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
+    TERMINAL_MIN_ROWS, VIDEO_EXTENSIONS, error_codes,
 };
 
-fn json_val<T: serde::Serialize + ?Sized>(val: &T) -> String {
-    serde_json::to_string(val).unwrap_or_else(|_| "null".to_string())
-}
+use crate::json_literal as json_val;
 
 pub fn generate_ts_protocol() -> String {
-    let default_thinking = match DEFAULT_THINKING_LEVEL {
-        ThinkingLevel::Low => "low",
-        ThinkingLevel::Medium => "medium",
-        ThinkingLevel::High => "high",
-    };
+    let default_thinking = DEFAULT_THINKING_LEVEL.as_str();
     let text_exts: Vec<&str> = CODE_MIME_TYPES.iter().map(|(k, _)| *k).collect();
     let error_entries = error_codes::ALL
         .iter()
-        .map(|(k, v)| format!("  {k}: {},", json_val(v)))
+        .map(|code| format!("  {code}: {},", json_val(code)))
         .collect::<Vec<_>>()
         .join("\n");
 
@@ -30,7 +23,6 @@ pub fn generate_ts_protocol() -> String {
 import type {{ components }} from "./schema.d.ts";
 
 export const ORCH_VERSION = {orch_version};
-export const COMPACTION_THRESHOLD_RATIO = {COMPACTION_THRESHOLD_RATIO};
 export const COMPACTION_THRESHOLD_PCT = {COMPACTION_THRESHOLD_PCT};
 export const MAX_ATTACHMENT_SOURCE_BYTES = {MAX_ATTACHMENT_SOURCE_BYTES};
 export const MAX_ATTACHMENT_TOTAL_BYTES = {MAX_ATTACHMENT_TOTAL_BYTES};
@@ -50,7 +42,7 @@ export const DEFAULT_APP_URL = {default_app_url};
 export const DEFAULT_MODEL_ID = {default_model_id};
 export const DEFAULT_THINKING_LEVEL = {default_thinking_json} as const;
 
-export const RASTER_EXTENSIONS = {raster_exts} as const;
+export const IMAGE_ATTACHMENT_EXTENSIONS = {image_attachment_exts} as const;
 export const IMAGE_VIEWER_EXTENSIONS = {image_viewer_exts} as const;
 export const VIDEO_EXTENSIONS = {video_exts} as const;
 export const AUDIO_EXTENSIONS = {audio_exts} as const;
@@ -159,7 +151,7 @@ export function classifyViewerKind(
         default_app_url = json_val(DEFAULT_APP_URL),
         default_model_id = json_val(DEFAULT_MODEL_ID),
         default_thinking_json = json_val(default_thinking),
-        raster_exts = json_val(RASTER_EXTENSIONS),
+        image_attachment_exts = json_val(IMAGE_ATTACHMENT_EXTENSIONS),
         image_viewer_exts = json_val(IMAGE_VIEWER_EXTENSIONS),
         video_exts = json_val(VIDEO_EXTENSIONS),
         audio_exts = json_val(AUDIO_EXTENSIONS),

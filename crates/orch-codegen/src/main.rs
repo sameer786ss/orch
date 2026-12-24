@@ -7,6 +7,11 @@ use std::process::ExitCode;
 
 use orch_protocol::build_openapi_document;
 
+/// A value as a JSON literal, which is also valid TypeScript and Kotlin for strings and string arrays.
+fn json_literal<T: serde::Serialize + ?Sized>(value: &T) -> String {
+    serde_json::json!(value).to_string()
+}
+
 fn resolve_repo_root() -> Result<PathBuf, String> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     manifest_dir

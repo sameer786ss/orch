@@ -80,7 +80,8 @@ class ChatStreamController(
     private fun activeLimits(): ClientLimits = limits ?: ClientLimits(
         maxAttachmentTotalBytes = OrchConstants.MAX_ATTACHMENT_TOTAL_BYTES,
         maxAttachmentFileBytes = OrchConstants.MAX_ATTACHMENT_SOURCE_BYTES,
-        imageExtensions = OrchConstants.RASTER_EXTENSIONS.toList(),
+        maxAttachmentCount = OrchConstants.MAX_ATTACHMENT_COUNT.toLong(),
+        imageExtensions = OrchConstants.IMAGE_ATTACHMENT_EXTENSIONS.toList(),
     )
 
     private inline fun updateChat(transform: (ChatUi) -> ChatUi) {

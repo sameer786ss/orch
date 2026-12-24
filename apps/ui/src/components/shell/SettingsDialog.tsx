@@ -15,6 +15,7 @@ import {
   useBudgetQuery,
   useCurrentWorkspace,
   useThreadsQuery,
+  workspaceDisplayName,
 } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Alert } from "../ui/Alert";
@@ -207,9 +208,11 @@ function RulesSection() {
           <div key={p.id} className="set-row">
             <Icon name="terminal" />
             <span className="set-label">
-              <code className="truncate" title={`${p.toolName}: ${p.pattern}`}>{p.pattern}</code>
+              <code className="truncate" title={p.pattern}>{p.pattern === "*" ? "Any command" : p.pattern}</code>
             </span>
-            <span className="scope">{p.scope === "workspace" ? "This workspace" : "All workspaces"}</span>
+            <span className="scope truncate" title={p.workspaceUri}>
+              {isDefaultWorkspace(p.workspaceUri) ? "Default workspace" : workspaceDisplayName(p.workspaceUri)}
+            </span>
             <IconButton size="xs" label="Remove rule" disabled={deletePolicy.isPending} onClick={() => deletePolicy.mutate(p.id)}>
               <Icon name="trash" />
             </IconButton>

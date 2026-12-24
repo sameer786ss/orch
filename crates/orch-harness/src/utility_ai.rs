@@ -1,11 +1,31 @@
-use orch_protocol::{OrchError, OrchResult, UTILITY_MODEL_ID};
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use orch_protocol::{DEFAULT_THREAD_TITLE, OrchError, OrchResult, UTILITY_MODEL_ID, estimate_tokens};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+const UTILITY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone)]
 pub struct LlmEndpointConfig {
     pub base_url: String,
     pub api_key: String,
+}
+
+impl LlmEndpointConfig {
+    #[must_use]
+    pub fn chat_completions_url(&self) -> String {
+        format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
+    }
+}
+
+/// Token usage reported by a utility-model call.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UtilityUsage {
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -23,279 +43,213 @@ struct CompactionSummaryResult {
     next_steps: String,
 }
 
-fn parse_json_object<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
-    let trimmed = raw.trim();
-    let without_prefix = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .unwrap_or(trimmed);
-    let cleaned = without_prefix
-        .trim()
-        .strip_suffix("```")
-        .unwrap_or(without_prefix)
-        .trim();
-    if cleaned.is_empty() {
-        return None;
+/// Calls the utility model in JSON mode and parses its single JSON object reply.
+async fn utility_json<T: DeserializeOwned>(
+    http: &reqwest::Client,
+    endpoint: &LlmEndpointConfig,
+    system: &str,
+    user: String,
+    max_tokens: u32,
+) -> OrchResult<(T, UtilityUsage)> {
+    let resp = http
+        .post(endpoint.chat_completions_url())
+        .bearer_auth(&endpoint.api_key)
+        .timeout(UTILITY_TIMEOUT)
+        .json(&json!({
+            "model": UTILITY_MODEL_ID,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user }
+            ],
+            "response_format": { "type": "json_object" }
+        }))
+        .send()
+        .await
+        .map_err(|e| OrchError::upstream(format!("Utility model request failed: {e}")))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(OrchError::upstream(format!(
+            "Utility model HTTP {status}: {body}"
+        )));
     }
-    serde_json::from_str::<T>(cleaned).ok()
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| OrchError::upstream(format!("Invalid utility model response: {e}")))?;
+    let usage = UtilityUsage {
+        prompt_tokens: body
+            .pointer("/usage/prompt_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        completion_tokens: body
+            .pointer("/usage/completion_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+    };
+    let content = body
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| OrchError::upstream("Utility model returned no content"))?;
+    let parsed = serde_json::from_str(content.trim())
+        .map_err(|e| OrchError::upstream(format!("Utility model returned invalid JSON: {e}")))?;
+    Ok((parsed, usage))
 }
 
 pub async fn generate_thread_title(
     http: &reqwest::Client,
     endpoint: &LlmEndpointConfig,
     user_prompt: &str,
-) -> OrchResult<String> {
-    let url = format!("{}/chat/completions", endpoint.base_url.trim_end_matches('/'));
-    let snippet: String = user_prompt.chars().take(1200).collect();
-
-    let resp = http
-        .post(&url)
-        .bearer_auth(&endpoint.api_key)
-        .json(&json!({
-            "model": UTILITY_MODEL_ID,
-            "temperature": 0.2,
-            "max_tokens": 60,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "Generate a concise 3-6 word chat thread title summarizing the user's request. Return JSON matching {\"title\":\"...\"} with no quotes or trailing punctuation inside the title."
-                },
-                {
-                    "role": "user",
-                    "content": snippet
-                }
-            ],
-            "response_format": { "type": "json_object" }
-        }))
-        .send()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Title generation request failed: {e}")))?;
-
-    if !resp.status().is_success() {
-        return Err(OrchError::upstream(format!(
-            "Title generation HTTP {}",
-            resp.status()
-        )));
-    }
-
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Invalid title JSON response: {e}")))?;
-
-    let content = body
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-
-    let raw = parse_json_object::<ThreadTitleResult>(content)
-        .map(|p| p.title)
-        .unwrap_or_else(|| content.to_string());
-    let cleaned: String = raw
+) -> OrchResult<(String, UtilityUsage)> {
+    let (result, usage): (ThreadTitleResult, _) = utility_json(
+        http,
+        endpoint,
+        "Generate a concise 3-6 word chat thread title summarizing the user's request. Return JSON {\"title\":\"...\"} without quotes or trailing punctuation inside the title.",
+        user_prompt.chars().take(1200).collect(),
+        60,
+    )
+    .await?;
+    let title: String = result
+        .title
         .trim()
         .trim_matches(|c| c == '"' || c == '\'')
         .chars()
         .take(80)
         .collect();
+    Ok((
+        if title.is_empty() {
+            DEFAULT_THREAD_TITLE.to_string()
+        } else {
+            title
+        },
+        usage,
+    ))
+}
 
-    Ok(if cleaned.is_empty() {
-        "New conversation".to_string()
-    } else {
-        cleaned
-    })
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 fn serialize_messages_for_compaction(messages: &[Value]) -> String {
-    let mut lines = Vec::new();
+    let mut out = String::new();
     for msg in messages {
         let role = msg
             .get("role")
             .and_then(Value::as_str)
-            .unwrap_or("user")
+            .unwrap_or("unknown")
             .to_ascii_uppercase();
         if role == "TOOL" {
-            let call_id = msg
-                .get("tool_call_id")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let call_id = msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
             let text = match msg.get("content") {
                 Some(Value::String(s)) => s.clone(),
                 Some(v) => v.to_string(),
                 None => String::new(),
             };
-            let snippet: String = text.chars().take(1500).collect();
-            lines.push(format!("[TOOL {call_id}] {snippet}"));
+            let _ = write!(out, "[TOOL {call_id}] {}\n\n", truncate_chars(&text, 1500));
             continue;
         }
-
-        match msg.get("content") {
-            Some(Value::String(s)) if !s.is_empty() => {
-                let snippet: String = s.chars().take(3000).collect();
-                lines.push(format!("[{role}] {snippet}"));
-            }
-            Some(Value::Array(parts)) => {
-                let text_parts: Vec<String> = parts
-                    .iter()
-                    .map(|p| {
-                        let kind = p.get("type").and_then(Value::as_str).unwrap_or("part");
-                        if kind == "text" {
-                            p.get("text")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string()
-                        } else {
-                            format!("[{kind}]")
-                        }
-                    })
-                    .collect();
-                let joined = text_parts.join(" ");
-                if !joined.is_empty() {
-                    let snippet: String = joined.chars().take(3000).collect();
-                    lines.push(format!("[{role}] {snippet}"));
-                }
-            }
-            _ => {}
+        let text = match msg.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .map(|p| match p.get("type").and_then(Value::as_str) {
+                    Some("text") => p.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                    Some(kind) => format!("[{kind}]"),
+                    None => String::new(),
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => String::new(),
+        };
+        if !text.is_empty() {
+            let _ = write!(out, "[{role}] {}\n\n", truncate_chars(&text, 3000));
         }
-
-        if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array)
-            && !tcs.is_empty()
+        if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array)
+            && !calls.is_empty()
         {
-            let calls: Vec<String> = tcs
+            let rendered: Vec<String> = calls
                 .iter()
                 .map(|tc| {
                     let id = tc.get("id").and_then(Value::as_str).unwrap_or("");
-                    if let Some(fn_obj) = tc.get("function") {
-                        let name = fn_obj.get("name").and_then(Value::as_str).unwrap_or("");
-                        let args: String = fn_obj
-                            .get("arguments")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .chars()
-                            .take(400)
-                            .collect();
-                        format!("{id}:{name}({args})")
-                    } else {
-                        tc.get("type")
-                            .and_then(Value::as_str)
-                            .unwrap_or("tool")
-                            .to_string()
-                    }
+                    let name = tc.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+                    let args = tc
+                        .pointer("/function/arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    format!("{id}:{name}({})", truncate_chars(args, 400))
                 })
                 .collect();
-            lines.push(format!("[ASSISTANT TOOL_CALLS] {}", calls.join(", ")));
+            let _ = write!(out, "[ASSISTANT TOOL_CALLS] {}\n\n", rendered.join(", "));
         }
     }
-    lines.join("\n\n")
+    out
 }
 
-fn estimate_messages_chars(messages: &[Value]) -> (usize, usize) {
+/// Approximate prompt size of messages kept after compaction.
+fn estimate_message_tokens(messages: &[Value]) -> i64 {
     let mut chars = 0usize;
-    let mut image_count = 0usize;
+    let mut images = 0i64;
     for msg in messages {
         match msg.get("content") {
             Some(Value::String(s)) => chars += s.len(),
             Some(Value::Array(parts)) => {
                 for p in parts {
-                    let kind = p.get("type").and_then(Value::as_str).unwrap_or("");
-                    if kind == "text" {
-                        chars += p.get("text").and_then(Value::as_str).map_or(0, str::len);
-                    } else if kind == "image_url" {
-                        image_count += 1;
+                    match p.get("type").and_then(Value::as_str) {
+                        Some("text") => chars += p.get("text").and_then(Value::as_str).map_or(0, str::len),
+                        Some("image_url") => images += 1,
+                        _ => {}
                     }
                 }
             }
             _ => {}
         }
-        if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
-            for tc in tcs {
-                if let Some(fn_obj) = tc.get("function") {
-                    chars += fn_obj.get("name").and_then(Value::as_str).map_or(0, str::len);
-                    chars += fn_obj
-                        .get("arguments")
-                        .and_then(Value::as_str)
-                        .map_or(0, str::len);
-                }
+        if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+            for tc in calls {
+                chars += tc.pointer("/function/name").and_then(Value::as_str).map_or(0, str::len);
+                chars += tc
+                    .pointer("/function/arguments")
+                    .and_then(Value::as_str)
+                    .map_or(0, str::len);
             }
         }
     }
-    (chars, image_count)
+    estimate_tokens(chars) + images * 1000
 }
 
-pub async fn compact_messages_with_utility_model(
+/// Summarizes `to_compact` and estimates the prompt size of summary plus `kept`.
+pub async fn compact_messages(
     http: &reqwest::Client,
     endpoint: &LlmEndpointConfig,
     previous_summary: Option<&str>,
-    messages_to_compact: &[Value],
-    kept_messages: &[Value],
-) -> OrchResult<(String, i64)> {
-    let url = format!("{}/chat/completions", endpoint.base_url.trim_end_matches('/'));
-    let transcript = serialize_messages_for_compaction(messages_to_compact);
-    let input_block = match previous_summary {
+    to_compact: &[Value],
+    kept: &[Value],
+) -> OrchResult<(String, i64, UtilityUsage)> {
+    let transcript = serialize_messages_for_compaction(to_compact);
+    let input = match previous_summary {
         Some(prev) if !prev.is_empty() => {
             format!("Previous Summary:\n{prev}\n\nConversation History to Compact:\n{transcript}")
         }
         _ => format!("Conversation History to Compact:\n{transcript}"),
     };
-
-    let resp = http
-        .post(&url)
-        .bearer_auth(&endpoint.api_key)
-        .json(&json!({
-            "model": UTILITY_MODEL_ID,
-            "temperature": 0,
-            "max_tokens": 4096,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "Compact the coding session history accurately so the assistant can continue seamlessly without losing requirements, file paths, errors, or next steps. Return JSON matching {\"goal\":string,\"completed\":string,\"filesTouched\":string[],\"keyDecisions\":string,\"nextSteps\":string}."
-                },
-                {
-                    "role": "user",
-                    "content": input_block
-                }
-            ],
-            "response_format": { "type": "json_object" }
-        }))
-        .send()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Compaction request failed: {e}")))?;
-
-    if !resp.status().is_success() {
-        return Err(OrchError::upstream(format!(
-            "Compaction HTTP {}",
-            resp.status()
-        )));
-    }
-
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Invalid compaction JSON response: {e}")))?;
-    let content = body
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-
-    let formatted = if let Some(p) = parse_json_object::<CompactionSummaryResult>(content) {
-        let files = if p.files_touched.is_empty() {
-            "none".to_string()
-        } else {
-            p.files_touched.join(", ")
-        };
-        format!(
-            "Goal: {}\nCompleted: {}\nFiles Touched: {files}\nKey Decisions: {}\nNext Steps: {}",
-            p.goal, p.completed, p.key_decisions, p.next_steps
-        )
-    } else if !content.is_empty() {
-        content.to_string()
+    let (p, usage): (CompactionSummaryResult, _) = utility_json(
+        http,
+        endpoint,
+        "Compact the coding session history so the assistant can continue without losing requirements, file paths, errors, or next steps. Return JSON {\"goal\":string,\"completed\":string,\"filesTouched\":string[],\"keyDecisions\":string,\"nextSteps\":string}.",
+        input,
+        4096,
+    )
+    .await?;
+    let files = if p.files_touched.is_empty() {
+        "none".to_string()
     } else {
-        previous_summary.unwrap_or("").to_string()
+        p.files_touched.join(", ")
     };
-
-    let (kept_chars, kept_images) = estimate_messages_chars(kept_messages);
-    let est_tokens =
-        ((formatted.len() + kept_chars).div_ceil(4) + kept_images * 1000) as i64;
-    Ok((formatted, est_tokens))
+    let summary = format!(
+        "Goal: {}\nCompleted: {}\nFiles Touched: {files}\nKey Decisions: {}\nNext Steps: {}",
+        p.goal, p.completed, p.key_decisions, p.next_steps
+    );
+    let estimated = estimate_tokens(summary.len()) + estimate_message_tokens(kept);
+    Ok((summary, estimated, usage))
 }

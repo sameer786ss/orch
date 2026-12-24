@@ -1,5 +1,5 @@
 use orch_protocol::{DirEntryDto, FileSearchMatchDto, ViewerKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -17,6 +17,7 @@ pub enum ViewFileResult {
     Image {
         path: String,
         mime: String,
+        #[serde(skip)]
         data_url: String,
         size_bytes: usize,
     },
@@ -29,7 +30,7 @@ pub enum ViewFileResult {
     },
 }
 
-#[derive(Debug, Clone, serde::Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileEditSpec {
     pub target: String,
     pub replacement: String,
@@ -85,4 +86,14 @@ pub struct ReadFileBytesResult {
 pub struct WriteFileResult {
     pub path: String,
     pub bytes: usize,
+}
+
+/// Line-numbered excerpt of a text file.
+#[derive(Debug, Clone)]
+pub struct TextSlice {
+    pub content: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub total_lines: usize,
+    pub truncated: bool,
 }

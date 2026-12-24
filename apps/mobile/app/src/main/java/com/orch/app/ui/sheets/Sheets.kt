@@ -907,7 +907,7 @@ fun UsageSheet(
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
+    val threshold = OrchConstants.COMPACTION_THRESHOLD_PCT / 100f
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Context", onClose = onDismiss)
         Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {

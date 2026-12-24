@@ -1,17 +1,37 @@
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
+/// Implements `as_str` and strict `TryFrom<String>` for snake_case wire enums stored as TEXT.
+macro_rules! text_enum {
+    ($ty:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+        impl $ty {
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+        }
+
+        impl TryFrom<String> for $ty {
+            type Error = String;
+
+            fn try_from(raw: String) -> Result<Self, Self::Error> {
+                match raw.as_str() {
+                    $($text => Ok(Self::$variant),)+
+                    other => Err(format!("invalid {} value: {other}", stringify!($ty))),
+                }
+            }
+        }
+    };
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = ApiError)]
-#[serde(rename_all = "camelCase")]
 pub struct ApiErrorDto {
     pub error: String,
     pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -39,7 +59,6 @@ pub enum HealthStatus {
 pub struct HealthResponseDto {
     pub status: HealthStatus,
     pub version: String,
-    pub node: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -49,6 +68,8 @@ pub enum ThinkingLevel {
     Medium,
     High,
 }
+
+text_enum!(ThinkingLevel { Low => "low", Medium => "medium", High => "high" });
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = AuthUser)]
@@ -127,6 +148,7 @@ pub struct ModelOptionDto {
 pub struct ClientLimitsDto {
     pub max_attachment_total_bytes: i64,
     pub max_attachment_file_bytes: i64,
+    pub max_attachment_count: i64,
     pub image_extensions: Vec<String>,
 }
 
@@ -139,6 +161,34 @@ pub struct BudgetStatusDto {
     pub limit_usd: f64,
     pub remaining_usd: f64,
     pub exceeded: bool,
+}
+
+impl BudgetStatusDto {
+    #[must_use]
+    pub fn from_micro(month_start: String, spent_micro: i64, limit_micro: i64) -> Self {
+        let to_usd = |micro: i64| micro as f64 / 1_000_000.0;
+        Self {
+            month_start,
+            spent_usd: to_usd(spent_micro),
+            limit_usd: to_usd(limit_micro),
+            remaining_usd: to_usd((limit_micro - spent_micro).max(0)),
+            exceeded: spent_micro >= limit_micro,
+        }
+    }
+
+    /// Fails with `BUDGET_EXCEEDED` once the monthly credit is used up.
+    pub fn ensure_available(&self) -> crate::OrchResult<()> {
+        if !self.exceeded {
+            return Ok(());
+        }
+        Err(crate::OrchError::rate_limited(
+            format!(
+                "Monthly free compute credit of ${:.2} reached. Resets on the 1st of next month.",
+                self.limit_usd
+            ),
+            crate::error_codes::BUDGET_EXCEEDED,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -162,7 +212,7 @@ pub struct RegisterWorkspaceRequestDto {
     #[serde(default)]
     pub repo_url: Option<String>,
     #[serde(default)]
-    pub init_git: Option<bool>,
+    pub init_git: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -192,18 +242,15 @@ pub enum RunStatus {
     Cancelled,
 }
 
-impl RunStatus {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::WaitingInteraction => "waiting_interaction",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-        }
-    }
+text_enum!(RunStatus {
+    Running => "running",
+    WaitingInteraction => "waiting_interaction",
+    Completed => "completed",
+    Failed => "failed",
+    Cancelled => "cancelled",
+});
 
+impl RunStatus {
     #[must_use]
     pub const fn is_active(self) -> bool {
         matches!(self, Self::Running | Self::WaitingInteraction)
@@ -220,7 +267,6 @@ pub enum ToolIcon {
     Globe,
     Book,
     Cpu,
-    ZapOff,
     Tasks,
 }
 
@@ -242,6 +288,23 @@ pub struct ToolDisplayDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
     pub opens_artifact: bool,
+}
+
+impl ToolDisplayDto {
+    #[must_use]
+    pub fn new(label: impl Into<String>, active_label: impl Into<String>, icon: ToolIcon) -> Self {
+        Self {
+            label: label.into(),
+            active_label: active_label.into(),
+            icon,
+            filename: None,
+            full_path: None,
+            line_range: None,
+            target_text: None,
+            connector: None,
+            opens_artifact: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -267,6 +330,13 @@ pub enum WorkedToolCallStatus {
     Denied,
 }
 
+impl WorkedToolCallStatus {
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Running | Self::WaitingApproval)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = WorkedToolCallItem)]
 #[serde(rename_all = "camelCase")]
@@ -274,14 +344,12 @@ pub struct WorkedToolCallItemDto {
     pub id: String,
     pub tool_call_id: String,
     pub tool_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub args: Option<HashMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub args: Map<String, Value>,
     pub display: ToolDisplayDto,
     pub status: WorkedToolCallStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_error: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -301,6 +369,24 @@ impl WorkedItemDto {
             Self::ToolCall(tc) => &tc.id,
         }
     }
+
+    /// Finalizes an item left open by an interrupted run.
+    pub fn close(&mut self, now_ms: i64, reason: &str) {
+        match self {
+            Self::Thought(t) => {
+                if t.finished_at.is_none() {
+                    t.finished_at = Some(now_ms);
+                    t.duration_ms = Some((now_ms - t.started_at).max(0));
+                }
+            }
+            Self::ToolCall(tc) => {
+                if tc.status.is_open() {
+                    tc.status = WorkedToolCallStatus::Error;
+                    tc.result = Some(serde_json::json!({ "error": reason }));
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -313,55 +399,36 @@ pub enum CompactionStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = TimelineBlock)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineBlockDto {
+    pub id: String,
+    pub thread_id: String,
+    pub run_id: String,
+    pub seq: i64,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(flatten)]
+    pub body: TimelineBlockBody,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TimelineBlockDto {
+pub enum TimelineBlockBody {
     #[serde(rename_all = "camelCase")]
     User {
-        id: String,
-        thread_id: String,
-        run_id: String,
-        seq: i64,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentInputDto>,
-        started_at: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        finished_at: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration_ms: Option<i64>,
     },
     #[serde(rename_all = "camelCase")]
-    Response {
-        id: String,
-        thread_id: String,
-        run_id: String,
-        seq: i64,
-        text: String,
-        started_at: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        finished_at: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration_ms: Option<i64>,
-    },
+    Response { text: String },
     #[serde(rename_all = "camelCase")]
-    Worked {
-        id: String,
-        thread_id: String,
-        run_id: String,
-        seq: i64,
-        items: Vec<WorkedItemDto>,
-        started_at: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        finished_at: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration_ms: Option<i64>,
-    },
+    Worked { items: Vec<WorkedItemDto> },
     #[serde(rename_all = "camelCase")]
     Compaction {
-        id: String,
-        thread_id: String,
-        run_id: String,
-        seq: i64,
         status: CompactionStatus,
         tokens_before: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -370,64 +437,10 @@ pub enum TimelineBlockDto {
         threshold_pct: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
-        started_at: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        finished_at: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration_ms: Option<i64>,
     },
 }
 
-impl TimelineBlockDto {
-    #[must_use]
-    pub fn id(&self) -> &str {
-        match self {
-            Self::User { id, .. }
-            | Self::Response { id, .. }
-            | Self::Worked { id, .. }
-            | Self::Compaction { id, .. } => id,
-        }
-    }
-
-    #[must_use]
-    pub fn thread_id(&self) -> &str {
-        match self {
-            Self::User { thread_id, .. }
-            | Self::Response { thread_id, .. }
-            | Self::Worked { thread_id, .. }
-            | Self::Compaction { thread_id, .. } => thread_id,
-        }
-    }
-
-    #[must_use]
-    pub fn run_id(&self) -> &str {
-        match self {
-            Self::User { run_id, .. }
-            | Self::Response { run_id, .. }
-            | Self::Worked { run_id, .. }
-            | Self::Compaction { run_id, .. } => run_id,
-        }
-    }
-
-    #[must_use]
-    pub const fn seq(&self) -> i64 {
-        match self {
-            Self::User { seq, .. }
-            | Self::Response { seq, .. }
-            | Self::Worked { seq, .. }
-            | Self::Compaction { seq, .. } => *seq,
-        }
-    }
-
-    pub fn set_seq(&mut self, next_seq: i64) {
-        match self {
-            Self::User { seq, .. }
-            | Self::Response { seq, .. }
-            | Self::Worked { seq, .. }
-            | Self::Compaction { seq, .. } => *seq = next_seq,
-        }
-    }
-
+impl TimelineBlockBody {
     #[must_use]
     pub const fn kind_str(&self) -> &'static str {
         match self {
@@ -437,35 +450,46 @@ impl TimelineBlockDto {
             Self::Compaction { .. } => "compaction",
         }
     }
+}
 
+impl TimelineBlockDto {
     #[must_use]
-    pub const fn started_at(&self) -> i64 {
-        match self {
-            Self::User { started_at, .. }
-            | Self::Response { started_at, .. }
-            | Self::Worked { started_at, .. }
-            | Self::Compaction { started_at, .. } => *started_at,
+    pub fn new(thread_id: &str, run_id: &str, started_at: i64, body: TimelineBlockBody) -> Self {
+        Self {
+            id: crate::new_id("blk"),
+            thread_id: thread_id.to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            started_at,
+            finished_at: None,
+            duration_ms: None,
+            body,
         }
     }
 
-    #[must_use]
-    pub const fn finished_at(&self) -> Option<i64> {
-        match self {
-            Self::User { finished_at, .. }
-            | Self::Response { finished_at, .. }
-            | Self::Worked { finished_at, .. }
-            | Self::Compaction { finished_at, .. } => *finished_at,
+    pub fn finish(&mut self, now_ms: i64) {
+        if self.finished_at.is_none() {
+            self.finished_at = Some(now_ms);
+            self.duration_ms = Some((now_ms - self.started_at).max(0));
         }
     }
 
-    #[must_use]
-    pub const fn duration_ms(&self) -> Option<i64> {
-        match self {
-            Self::User { duration_ms, .. }
-            | Self::Response { duration_ms, .. }
-            | Self::Worked { duration_ms, .. }
-            | Self::Compaction { duration_ms, .. } => *duration_ms,
+    /// Closes a block left open by an interrupted run, including its open worked items.
+    pub fn close_interrupted(&mut self, now_ms: i64, reason: &str) {
+        match &mut self.body {
+            TimelineBlockBody::Worked { items } => {
+                for item in items {
+                    item.close(now_ms, reason);
+                }
+            }
+            TimelineBlockBody::Compaction { status, .. } => {
+                if *status == CompactionStatus::Running {
+                    *status = CompactionStatus::Failed;
+                }
+            }
+            TimelineBlockBody::User { .. } | TimelineBlockBody::Response { .. } => {}
         }
+        self.finish(now_ms);
     }
 }
 
@@ -486,103 +510,55 @@ pub enum InteractionStatus {
     Expired,
 }
 
+text_enum!(InteractionStatus {
+    Pending => "pending",
+    Resolved => "resolved",
+    Expired => "expired",
+});
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = Interaction)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractionDto {
+    pub id: String,
+    pub run_id: String,
+    pub thread_id: String,
+    pub tool_call_id: String,
+    pub status: InteractionStatus,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+    #[serde(flatten)]
+    pub kind: InteractionKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum InteractionDto {
+pub enum InteractionKind {
     #[serde(rename_all = "camelCase")]
     Approval {
-        id: String,
-        run_id: String,
-        thread_id: String,
-        tool_call_id: String,
         tool_name: String,
         command: String,
         cwd: String,
-        status: InteractionStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decision: Option<ApprovalDecision>,
-        created_at: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        resolved_at: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Question {
-        id: String,
-        run_id: String,
-        thread_id: String,
-        tool_call_id: String,
         question: String,
         options: Vec<String>,
         allow_free_text: bool,
-        status: InteractionStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
-        created_at: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        resolved_at: Option<String>,
     },
 }
 
-impl InteractionDto {
-    #[must_use]
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Approval { id, .. } | Self::Question { id, .. } => id,
-        }
-    }
-
-    #[must_use]
-    pub fn run_id(&self) -> &str {
-        match self {
-            Self::Approval { run_id, .. } | Self::Question { run_id, .. } => run_id,
-        }
-    }
-
-    #[must_use]
-    pub fn thread_id(&self) -> &str {
-        match self {
-            Self::Approval { thread_id, .. } | Self::Question { thread_id, .. } => thread_id,
-        }
-    }
-
-    #[must_use]
-    pub fn tool_call_id(&self) -> &str {
-        match self {
-            Self::Approval { tool_call_id, .. } | Self::Question { tool_call_id, .. } => {
-                tool_call_id
-            }
-        }
-    }
-
-    #[must_use]
-    pub const fn status(&self) -> InteractionStatus {
-        match self {
-            Self::Approval { status, .. } | Self::Question { status, .. } => *status,
-        }
-    }
-
+impl InteractionKind {
     #[must_use]
     pub const fn kind_str(&self) -> &'static str {
         match self {
             Self::Approval { .. } => "approval",
             Self::Question { .. } => "question",
-        }
-    }
-
-    #[must_use]
-    pub fn created_at(&self) -> &str {
-        match self {
-            Self::Approval { created_at, .. } | Self::Question { created_at, .. } => created_at,
-        }
-    }
-
-    #[must_use]
-    pub fn resolved_at(&self) -> Option<&str> {
-        match self {
-            Self::Approval { resolved_at, .. } | Self::Question { resolved_at, .. } => {
-                resolved_at.as_deref()
-            }
         }
     }
 }
@@ -599,24 +575,14 @@ pub struct RespondInteractionRequestDto {
     pub action_token: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolPolicyScope {
-    Global,
-    Workspace,
-}
-
+/// Saved `run_command` approval for a workspace: an exact command, or `*` for every command.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = ToolPolicy)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolPolicyDto {
     pub id: String,
-    pub scope: ToolPolicyScope,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_uri: Option<String>,
-    pub tool_name: String,
+    pub workspace_uri: String,
     pub pattern: String,
-    pub decision: String,
     pub created_at: String,
 }
 
@@ -627,18 +593,6 @@ pub enum TaskStepStatus {
     InProgress,
     Completed,
     Failed,
-}
-
-impl TaskStepStatus {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::InProgress => "in_progress",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -702,7 +656,7 @@ pub struct ThreadSnapshotResponseDto {
     pub active_run: Option<RunInfoDto>,
     pub blocks: Vec<TimelineBlockDto>,
     pub pending_interactions: Vec<InteractionDto>,
-    pub snapshot_seq: i64,
+    pub snapshot_seq: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -711,8 +665,6 @@ pub struct ThreadSnapshotResponseDto {
 pub struct CreateThreadRequestDto {
     #[serde(default)]
     pub workspace_uri: Option<String>,
-    #[serde(default)]
-    pub workspace_label: Option<String>,
     #[serde(default)]
     pub model_id: Option<String>,
     #[serde(default)]
@@ -784,15 +736,7 @@ pub enum PushPlatform {
     WebPush,
 }
 
-impl PushPlatform {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AndroidFcm => "android_fcm",
-            Self::WebPush => "web_push",
-        }
-    }
-}
+text_enum!(PushPlatform { AndroidFcm => "android_fcm", WebPush => "web_push" });
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -854,6 +798,7 @@ pub enum TerminalServerFrameDto {
 pub struct TranscribeTokenResponseDto {
     pub token: String,
     pub expires_in_secs: i64,
+    pub max_session_secs: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -911,9 +856,10 @@ pub struct FileSearchResponseDto {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WebSearchTopic {
+    #[default]
     General,
     News,
     Finance,
@@ -936,11 +882,11 @@ impl WebSearchTopic {
 pub struct WebSearchArgsDto {
     pub query: String,
     #[serde(default)]
-    pub topic: Option<WebSearchTopic>,
+    pub topic: WebSearchTopic,
     #[serde(default)]
-    pub include_domains: Option<Vec<String>>,
+    pub include_domains: Vec<String>,
     #[serde(default)]
-    pub exclude_domains: Option<Vec<String>>,
+    pub exclude_domains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -974,8 +920,8 @@ pub struct ComposioToolkitDto {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub categories: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     pub connected: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
@@ -988,12 +934,15 @@ pub struct ComposioToolkitsResponseDto {
     pub toolkits: Vec<ComposioToolkitDto>,
 }
 
+/// Composio Tool Router session. `session_id` is an opaque, user-bound signed handle.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = ComposioMetaToolsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposioMetaToolsResponseDto {
     pub session_id: String,
     pub tools: Vec<Map<String, Value>>,
+    /// Display names of the toolkits the user has connected.
+    pub connected_toolkits: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -1035,52 +984,48 @@ pub struct ComposioConnectResponseDto {
     pub status: String,
 }
 
+/// OpenAI-compatible chat completion request accepted by the gateway. Unlisted fields pass through.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = GatewayChatCompletionsRequest)]
 pub struct GatewayChatCompletionsRequestDto {
     pub model: String,
     pub messages: Vec<Map<String, Value>>,
     #[serde(default)]
-    pub stream: Option<bool>,
-    #[serde(default)]
+    pub stream: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<i64>,
-    #[serde(default)]
-    pub n: Option<i64>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = UserEvent)]
+pub struct UserEventDto {
+    pub seq: u64,
+    #[serde(flatten)]
+    pub payload: UserEventPayload,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum UserEventDto {
+pub enum UserEventPayload {
     #[serde(rename_all = "camelCase")]
-    ThreadCreated { seq: u64, thread: ThreadSummaryDto },
+    ThreadCreated { thread: ThreadSummaryDto },
     #[serde(rename_all = "camelCase")]
-    ThreadUpdated { seq: u64, thread: ThreadSummaryDto },
+    ThreadUpdated { thread: ThreadSummaryDto },
     #[serde(rename_all = "camelCase")]
-    ThreadDeleted { seq: u64, thread_id: String },
+    ThreadDeleted { thread_id: String },
     #[serde(rename_all = "camelCase")]
-    RunStarted {
-        seq: u64,
-        thread_id: String,
-        run: RunInfoDto,
-    },
+    RunStarted { thread_id: String, run: RunInfoDto },
     #[serde(rename_all = "camelCase")]
-    RunFinished {
-        seq: u64,
-        thread_id: String,
-        run: RunInfoDto,
-    },
+    RunFinished { thread_id: String, run: RunInfoDto },
     #[serde(rename_all = "camelCase")]
     BlockStarted {
-        seq: u64,
         thread_id: String,
         block: TimelineBlockDto,
     },
     #[serde(rename_all = "camelCase")]
     BlockDelta {
-        seq: u64,
         thread_id: String,
         run_id: String,
         block_id: String,
@@ -1088,13 +1033,11 @@ pub enum UserEventDto {
     },
     #[serde(rename_all = "camelCase")]
     BlockFinished {
-        seq: u64,
         thread_id: String,
         block: TimelineBlockDto,
     },
     #[serde(rename_all = "camelCase")]
     WorkedItemStarted {
-        seq: u64,
         thread_id: String,
         run_id: String,
         block_id: String,
@@ -1102,7 +1045,6 @@ pub enum UserEventDto {
     },
     #[serde(rename_all = "camelCase")]
     WorkedItemDelta {
-        seq: u64,
         thread_id: String,
         run_id: String,
         block_id: String,
@@ -1111,7 +1053,6 @@ pub enum UserEventDto {
     },
     #[serde(rename_all = "camelCase")]
     WorkedItemFinished {
-        seq: u64,
         thread_id: String,
         run_id: String,
         block_id: String,
@@ -1119,86 +1060,52 @@ pub enum UserEventDto {
     },
     #[serde(rename_all = "camelCase")]
     InteractionRequired {
-        seq: u64,
         thread_id: String,
         interaction: InteractionDto,
     },
     #[serde(rename_all = "camelCase")]
     InteractionResolved {
-        seq: u64,
         thread_id: String,
         interaction: InteractionDto,
     },
     #[serde(rename_all = "camelCase")]
     UsageUpdated {
-        seq: u64,
         thread_id: String,
         prompt_tokens: i64,
         context_window: i64,
     },
     #[serde(rename_all = "camelCase")]
     CompactionStarted {
-        seq: u64,
         thread_id: String,
         block: TimelineBlockDto,
     },
     #[serde(rename_all = "camelCase")]
     CompactionFinished {
-        seq: u64,
         thread_id: String,
         block: TimelineBlockDto,
     },
     #[serde(rename_all = "camelCase")]
     StatusUpdated {
-        seq: u64,
         thread_id: String,
         status: Option<ThreadStatusDto>,
     },
     #[serde(rename_all = "camelCase")]
-    BudgetUpdated { seq: u64, budget: BudgetStatusDto },
+    BudgetUpdated { budget: BudgetStatusDto },
     #[serde(rename_all = "camelCase")]
     WorkspaceFilesChanged {
-        seq: u64,
         workspace_uri: String,
         paths: Vec<String>,
+        /// Too many changes to enumerate; clients should reload the whole tree.
+        #[serde(default)]
+        full_rescan: bool,
     },
     #[serde(rename_all = "camelCase")]
-    WorkspaceDeleted { seq: u64, workspace_uri: String },
-    #[serde(rename_all = "camelCase")]
-    ResyncRequired { seq: u64 },
-    #[serde(rename_all = "camelCase")]
-    Heartbeat { seq: u64 },
+    WorkspaceDeleted { workspace_uri: String },
+    ResyncRequired,
+    Heartbeat,
 }
 
-impl UserEventDto {
-    #[must_use]
-    pub const fn seq(&self) -> u64 {
-        match self {
-            Self::ThreadCreated { seq, .. }
-            | Self::ThreadUpdated { seq, .. }
-            | Self::ThreadDeleted { seq, .. }
-            | Self::RunStarted { seq, .. }
-            | Self::RunFinished { seq, .. }
-            | Self::BlockStarted { seq, .. }
-            | Self::BlockDelta { seq, .. }
-            | Self::BlockFinished { seq, .. }
-            | Self::WorkedItemStarted { seq, .. }
-            | Self::WorkedItemDelta { seq, .. }
-            | Self::WorkedItemFinished { seq, .. }
-            | Self::InteractionRequired { seq, .. }
-            | Self::InteractionResolved { seq, .. }
-            | Self::UsageUpdated { seq, .. }
-            | Self::CompactionStarted { seq, .. }
-            | Self::CompactionFinished { seq, .. }
-            | Self::StatusUpdated { seq, .. }
-            | Self::BudgetUpdated { seq, .. }
-            | Self::WorkspaceFilesChanged { seq, .. }
-            | Self::WorkspaceDeleted { seq, .. }
-            | Self::ResyncRequired { seq }
-            | Self::Heartbeat { seq } => *seq,
-        }
-    }
-
+impl UserEventPayload {
     #[must_use]
     pub const fn event_name(&self) -> &'static str {
         match self {
@@ -1222,8 +1129,14 @@ impl UserEventDto {
             Self::BudgetUpdated { .. } => "budget_updated",
             Self::WorkspaceFilesChanged { .. } => "workspace_files_changed",
             Self::WorkspaceDeleted { .. } => "workspace_deleted",
-            Self::ResyncRequired { .. } => "resync_required",
-            Self::Heartbeat { .. } => "heartbeat",
+            Self::ResyncRequired => "resync_required",
+            Self::Heartbeat => "heartbeat",
         }
+    }
+
+    /// Connection-level signals that do not advance the sequence and are never replayed.
+    #[must_use]
+    pub const fn is_ephemeral(&self) -> bool {
+        matches!(self, Self::ResyncRequired | Self::Heartbeat)
     }
 }

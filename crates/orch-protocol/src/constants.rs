@@ -2,7 +2,7 @@ use crate::schemas::{ModelOptionDto, ThinkingLevel};
 
 pub const ORCH_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub const COMPACTION_THRESHOLD_RATIO: f64 = 0.80;
+/// Context usage (percent of the model window) that triggers history compaction.
 pub const COMPACTION_THRESHOLD_PCT: i64 = 80;
 
 pub const MAX_ATTACHMENT_SOURCE_BYTES: usize = 10 * 1024 * 1024;
@@ -16,7 +16,10 @@ pub const TERMINAL_MAX_COLS: u16 = 240;
 pub const TERMINAL_MIN_ROWS: u16 = 10;
 pub const TERMINAL_MAX_ROWS: u16 = 100;
 
+/// Entry cap for UI file-tree listings.
 pub const MAX_DIR_ENTRIES: usize = 5_000;
+/// Entry cap for directory listings returned to the model.
+pub const MAX_TOOL_DIR_ENTRIES: usize = 500;
 pub const MAX_SEARCH_RESULTS: usize = 200;
 pub const MAX_TEXT_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_WEB_SEARCH_RESULTS: usize = 5;
@@ -25,21 +28,34 @@ pub const STREAM_KEEPALIVE_SECS: u64 = 15;
 pub const COMMAND_FOREGROUND_TIMEOUT_MS: u64 = 30_000;
 pub const E2B_IDLE_PAUSE_SECS: u64 = 40;
 pub const E2B_SANDBOX_SAFETY_TIMEOUT_SECS: u64 = 300;
-pub const MONTHLY_BUDGET_USD: f64 = 20.0;
+
+/// Monthly free compute credit, in micro-USD (1 USD = 1_000_000).
+pub const MONTHLY_BUDGET_MICRO_USD: i64 = 20_000_000;
 
 pub const CLOUD_DEFAULT_WORKSPACE: &str = "cloud://default";
 pub const LOCAL_DEFAULT_WORKSPACE: &str = "local://default";
 pub const CLOUD_WORKSPACE_PREFIX: &str = "cloud://";
 pub const DEFAULT_WORKSPACE_LABEL: &str = "Default";
+pub const DEFAULT_THREAD_TITLE: &str = "New conversation";
 
 pub const DEFAULT_CLOUD_API_URL: &str = "https://api.orch.live";
 pub const DEFAULT_WEB_APP_URL: &str = "https://orch.live";
 pub const DEFAULT_APP_URL: &str = "https://code.orch.live";
 pub const ALLOWED_CORS_ORIGINS: &[&str] = &[DEFAULT_APP_URL, DEFAULT_WEB_APP_URL];
+/// Origins of the Tauri webview on macOS/Linux (`tauri://`) and Windows (`http(s)://tauri.localhost`).
+pub const DESKTOP_WEBVIEW_ORIGINS: &[&str] = &[
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
 
 pub const NVIDIA_BASE_URL: &str = "https://integrate.api.nvidia.com/v1";
 pub const GEMINI_OPENAI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+
 pub const UTILITY_MODEL_ID: &str = "gemini-3.5-flash-lite";
+pub const UTILITY_MODEL_MAX_TOKENS: i64 = 8_192;
+pub const UTILITY_COST_INPUT_MICRO_PER_M: i64 = 100_000;
+pub const UTILITY_COST_OUTPUT_MICRO_PER_M: i64 = 400_000;
 
 pub const THINKING_LEVELS: &[ThinkingLevel] = &[
     ThinkingLevel::Low,
@@ -48,16 +64,17 @@ pub const THINKING_LEVELS: &[ThinkingLevel] = &[
 ];
 pub const DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel::Medium;
 
-pub const RASTER_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff",
-];
+/// Image types accepted as prompt attachments and as `view_file` vision input.
+pub const IMAGE_ATTACHMENT_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+pub const VISION_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-pub const VISION_MIME_TYPES: &[&str] = &[
-    "image/png",
-    "image/jpeg",
-    "image/webp",
-    "image/gif",
-];
+#[must_use]
+pub fn is_vision_mime(mime_type: &str) -> bool {
+    let essence = mime_type.split(';').next().unwrap_or("").trim();
+    VISION_MIME_TYPES
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(essence))
+}
 
 pub const IMAGE_VIEWER_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg",
@@ -74,7 +91,7 @@ pub const BINARY_EXTENSIONS: &[&str] = &[
     "xlsx", "ppt", "pptx",
 ];
 
-/// Canonical MIME overrides for source/config/script formats where OS or `mime_guess` maps collide.
+/// Canonical MIME types for source/config/script formats where OS or `mime_guess` mappings collide.
 pub const CODE_MIME_TYPES: &[(&str, &str)] = &[
     ("ts", "text/typescript"),
     ("tsx", "text/tsx"),
@@ -263,10 +280,9 @@ pub const CODE_MIME_TYPES: &[(&str, &str)] = &[
 
 #[must_use]
 pub fn code_mime_type(ext: &str) -> Option<&'static str> {
-    let lower = ext.to_ascii_lowercase();
     CODE_MIME_TYPES
         .iter()
-        .find(|(k, _)| *k == lower)
+        .find(|(k, _)| k.eq_ignore_ascii_case(ext))
         .map(|(_, v)| *v)
 }
 
@@ -287,12 +303,15 @@ pub const SKIP_DIRS: &[&str] = &[
     ".venv",
     "venv",
     ".gradle",
+    ".pnpm-store",
+    ".nuxt",
+    ".cache",
+    ".parcel-cache",
+    ".vite",
+    "coverage",
+    "Pods",
+    "DerivedData",
 ];
-
-#[must_use]
-pub fn is_skip_dir(name: &str) -> bool {
-    SKIP_DIRS.contains(&name)
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StaticModelDefinition {
@@ -304,8 +323,10 @@ pub struct StaticModelDefinition {
     pub context_window: i64,
     pub max_tokens: i64,
     pub thinking_levels: &'static [ThinkingLevel],
-    pub cost_input_per_m: f64,
-    pub cost_output_per_m: f64,
+    /// Price per million input tokens, in micro-USD.
+    pub cost_input_micro_per_m: i64,
+    /// Price per million output tokens, in micro-USD.
+    pub cost_output_micro_per_m: i64,
 }
 
 pub const MODEL_CATALOG: &[StaticModelDefinition] = &[StaticModelDefinition {
@@ -317,21 +338,20 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[StaticModelDefinition {
     context_window: 262_144,
     max_tokens: 32_768,
     thinking_levels: THINKING_LEVELS,
-    cost_input_per_m: 2.0,
-    cost_output_per_m: 8.0,
+    cost_input_micro_per_m: 2_000_000,
+    cost_output_micro_per_m: 8_000_000,
 }];
 
 pub const DEFAULT_MODEL_ID: &str = MODEL_CATALOG[0].id;
 
 #[must_use]
-pub fn is_valid_model_id(model_id: Option<&str>) -> bool {
-    let Some(id) = model_id else { return false };
-    MODEL_CATALOG.iter().any(|m| m.id == id)
+pub fn find_model_definition(model_id: &str) -> Option<&'static StaticModelDefinition> {
+    MODEL_CATALOG.iter().find(|m| m.id == model_id)
 }
 
 #[must_use]
-pub fn find_model_definition(model_id: &str) -> Option<&'static StaticModelDefinition> {
-    MODEL_CATALOG.iter().find(|m| m.id == model_id)
+pub fn is_valid_model_id(model_id: &str) -> bool {
+    find_model_definition(model_id).is_some()
 }
 
 #[must_use]
@@ -351,32 +371,40 @@ pub fn to_model_option_dtos() -> Vec<ModelOptionDto> {
         .collect()
 }
 
+/// Per-million token prices (micro-USD) for any model the gateway serves.
 #[must_use]
-pub fn is_billed_model(model_id: Option<&str>) -> bool {
-    is_valid_model_id(model_id)
+pub fn model_pricing_micro(model_id: &str) -> Option<(i64, i64)> {
+    if model_id == UTILITY_MODEL_ID {
+        return Some((UTILITY_COST_INPUT_MICRO_PER_M, UTILITY_COST_OUTPUT_MICRO_PER_M));
+    }
+    find_model_definition(model_id).map(|m| (m.cost_input_micro_per_m, m.cost_output_micro_per_m))
 }
 
+/// Exact cost of a turn in micro-USD, rounded up so fractional usage is never free.
 #[must_use]
-pub fn get_model_pricing(model_id: Option<&str>) -> (f64, f64) {
-    let Some(model) = model_id.and_then(find_model_definition) else {
-        return (0.0, 0.0);
+pub fn turn_cost_micro_usd(model_id: &str, input_tokens: i64, output_tokens: i64) -> i64 {
+    let Some((cost_in, cost_out)) = model_pricing_micro(model_id) else {
+        return 0;
     };
-    (model.cost_input_per_m, model.cost_output_per_m)
+    let total = i128::from(input_tokens.max(0)) * i128::from(cost_in)
+        + i128::from(output_tokens.max(0)) * i128::from(cost_out);
+    i64::try_from((total + 999_999) / 1_000_000).unwrap_or(i64::MAX)
 }
 
+/// Rough token estimate (4 chars per token) for usage that ended before the provider reported it.
 #[must_use]
-pub fn compute_turn_cost_usd(model_id: Option<&str>, input_tokens: i64, output_tokens: i64) -> f64 {
-    let (cost_in, cost_out) = get_model_pricing(model_id);
-    (input_tokens as f64 / 1_000_000.0) * cost_in
-        + (output_tokens as f64 / 1_000_000.0) * cost_out
+pub fn estimate_tokens(chars: usize) -> i64 {
+    i64::try_from(chars.div_ceil(4)).unwrap_or(i64::MAX)
 }
 
 pub mod error_codes {
     pub const UNAUTHENTICATED: &str = "UNAUTHENTICATED";
+    pub const FORBIDDEN: &str = "FORBIDDEN";
     pub const GOOGLE_ACCOUNT_REQUIRED: &str = "GOOGLE_ACCOUNT_REQUIRED";
     pub const PHONE_VERIFICATION_REQUIRED: &str = "PHONE_VERIFICATION_REQUIRED";
     pub const PHONE_ALREADY_USED: &str = "PHONE_ALREADY_USED";
     pub const BUDGET_EXCEEDED: &str = "BUDGET_EXCEEDED";
+    pub const RATE_LIMITED: &str = "RATE_LIMITED";
     pub const BAD_REQUEST: &str = "BAD_REQUEST";
     pub const NOT_FOUND: &str = "NOT_FOUND";
     pub const CONFLICT: &str = "CONFLICT";
@@ -385,18 +413,26 @@ pub mod error_codes {
     pub const UPSTREAM_ERROR: &str = "UPSTREAM_ERROR";
     pub const INTERNAL_ERROR: &str = "INTERNAL_ERROR";
 
-    pub const ALL: &[(&str, &str)] = &[
-        ("UNAUTHENTICATED", UNAUTHENTICATED),
-        ("GOOGLE_ACCOUNT_REQUIRED", GOOGLE_ACCOUNT_REQUIRED),
-        ("PHONE_VERIFICATION_REQUIRED", PHONE_VERIFICATION_REQUIRED),
-        ("PHONE_ALREADY_USED", PHONE_ALREADY_USED),
-        ("BUDGET_EXCEEDED", BUDGET_EXCEEDED),
-        ("BAD_REQUEST", BAD_REQUEST),
-        ("NOT_FOUND", NOT_FOUND),
-        ("CONFLICT", CONFLICT),
-        ("PAYLOAD_TOO_LARGE", PAYLOAD_TOO_LARGE),
-        ("UNAVAILABLE", UNAVAILABLE),
-        ("UPSTREAM_ERROR", UPSTREAM_ERROR),
-        ("INTERNAL_ERROR", INTERNAL_ERROR),
+    pub const ALL: &[&str] = &[
+        UNAUTHENTICATED,
+        FORBIDDEN,
+        GOOGLE_ACCOUNT_REQUIRED,
+        PHONE_VERIFICATION_REQUIRED,
+        PHONE_ALREADY_USED,
+        BUDGET_EXCEEDED,
+        RATE_LIMITED,
+        BAD_REQUEST,
+        NOT_FOUND,
+        CONFLICT,
+        PAYLOAD_TOO_LARGE,
+        UNAVAILABLE,
+        UPSTREAM_ERROR,
+        INTERNAL_ERROR,
     ];
+
+    /// Resolves a wire error code to its static constant.
+    #[must_use]
+    pub fn lookup(code: &str) -> Option<&'static str> {
+        ALL.iter().copied().find(|c| *c == code)
+    }
 }

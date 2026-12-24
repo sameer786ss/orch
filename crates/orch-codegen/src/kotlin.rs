@@ -1,23 +1,20 @@
 use std::fmt::Write as _;
 
 use orch_protocol::{
-    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, CLOUD_DEFAULT_WORKSPACE, CODE_MIME_TYPES,
-    COMPACTION_THRESHOLD_PCT, COMPACTION_THRESHOLD_RATIO, DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL,
-    DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL, DEFAULT_WEB_APP_URL, DEFAULT_WORKSPACE_LABEL,
-    IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE, MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_COUNT,
-    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_TEXT_FILE_BYTES, MODEL_CATALOG,
-    PDF_EXTENSIONS, RASTER_EXTENSIONS, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
+    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, CLOUD_DEFAULT_WORKSPACE, CODE_MIME_TYPES, COMPACTION_THRESHOLD_PCT,
+    DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL, DEFAULT_WEB_APP_URL,
+    DEFAULT_WORKSPACE_LABEL, IMAGE_ATTACHMENT_EXTENSIONS, IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE,
+    MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES,
+    MAX_TEXT_FILE_BYTES, MODEL_CATALOG, PDF_EXTENSIONS, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
     TERMINAL_MIN_ROWS, ThinkingLevel, VIDEO_EXTENSIONS, error_codes,
 };
 
-fn json_str(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
-}
+use crate::json_literal as json_str;
 
 fn kotlin_string_set(items: &[&str]) -> String {
     let joined = items
         .iter()
-        .map(|s| json_str(s))
+        .map(json_str)
         .collect::<Vec<_>>()
         .join(", ");
     format!("setOf({joined})")
@@ -32,20 +29,12 @@ fn kotlin_string_map(entries: &[(&str, &str)]) -> String {
     format!("mapOf({joined})")
 }
 
-fn thinking_level_enum(level: ThinkingLevel) -> &'static str {
-    match level {
-        ThinkingLevel::Low => "ThinkingLevel.LOW",
-        ThinkingLevel::Medium => "ThinkingLevel.MEDIUM",
-        ThinkingLevel::High => "ThinkingLevel.HIGH",
-    }
+fn thinking_level_enum(level: ThinkingLevel) -> String {
+    format!("ThinkingLevel.{}", level.as_str().to_ascii_uppercase())
 }
 
 pub fn generate_kotlin_constants() -> String {
-    let default_thinking = match DEFAULT_THINKING_LEVEL {
-        ThinkingLevel::Low => "LOW",
-        ThinkingLevel::Medium => "MEDIUM",
-        ThinkingLevel::High => "HIGH",
-    };
+    let default_thinking = thinking_level_enum(DEFAULT_THINKING_LEVEL);
 
     let mut model_entries = String::new();
     for (idx, m) in MODEL_CATALOG.iter().enumerate() {
@@ -71,8 +60,8 @@ pub fn generate_kotlin_constants() -> String {
     }
 
     let mut error_code_entries = String::new();
-    for (k, v) in error_codes::ALL {
-        let _ = writeln!(error_code_entries, "    const val {k} = {}", json_str(v));
+    for code in error_codes::ALL {
+        let _ = writeln!(error_code_entries, "    const val {code} = {}", json_str(code));
     }
 
     let text_exts: Vec<&str> = CODE_MIME_TYPES.iter().map(|(k, _)| *k).collect();
@@ -114,7 +103,6 @@ object OrchConstants {{
     const val CLOUD_DEFAULT_WORKSPACE = {cloud_default_workspace}
     const val LOCAL_DEFAULT_WORKSPACE = {local_default_workspace}
     const val DEFAULT_WORKSPACE_LABEL = {default_workspace_label}
-    const val COMPACTION_THRESHOLD_RATIO = {COMPACTION_THRESHOLD_RATIO}
     const val COMPACTION_THRESHOLD_PCT = {COMPACTION_THRESHOLD_PCT}
     const val MAX_ATTACHMENT_SOURCE_BYTES = {MAX_ATTACHMENT_SOURCE_BYTES}L
     const val MAX_TEXT_FILE_BYTES = {MAX_TEXT_FILE_BYTES}L
@@ -125,10 +113,10 @@ object OrchConstants {{
     const val TERMINAL_MIN_ROWS = {TERMINAL_MIN_ROWS}
     const val TERMINAL_MAX_ROWS = {TERMINAL_MAX_ROWS}
     const val DEFAULT_MODEL_ID = {default_model_id}
-    val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.{default_thinking}
+    val DEFAULT_THINKING_LEVEL: ThinkingLevel = {default_thinking}
     val MODEL_CATALOG: List<StaticModelDefinition> = listOf(
 {model_entries}    )
-    val RASTER_EXTENSIONS: Set<String> = {raster_exts}
+    val IMAGE_ATTACHMENT_EXTENSIONS: Set<String> = {image_attachment_exts}
     val IMAGE_VIEWER_EXTENSIONS: Set<String> = {image_viewer_exts}
     val VIDEO_EXTENSIONS: Set<String> = {video_exts}
     val AUDIO_EXTENSIONS: Set<String> = {audio_exts}
@@ -159,7 +147,7 @@ val OrchJson = Json {{
         local_default_workspace = json_str(LOCAL_DEFAULT_WORKSPACE),
         default_workspace_label = json_str(DEFAULT_WORKSPACE_LABEL),
         default_model_id = json_str(DEFAULT_MODEL_ID),
-        raster_exts = kotlin_string_set(RASTER_EXTENSIONS),
+        image_attachment_exts = kotlin_string_set(IMAGE_ATTACHMENT_EXTENSIONS),
         image_viewer_exts = kotlin_string_set(IMAGE_VIEWER_EXTENSIONS),
         video_exts = kotlin_string_set(VIDEO_EXTENSIONS),
         audio_exts = kotlin_string_set(AUDIO_EXTENSIONS),
@@ -217,7 +205,6 @@ sealed class WorkedItem {
         val display: ToolDisplay,
         val status: WorkedToolCallStatus,
         val result: JsonElement? = null,
-        val isError: Boolean? = null,
     ) : WorkedItem()
 }
 
@@ -519,6 +506,7 @@ sealed class UserEvent {
         override val seq: Long,
         val workspaceUri: String,
         val paths: List<String> = emptyList(),
+        val fullRescan: Boolean = false,
     ) : UserEvent()
 
     @Serializable

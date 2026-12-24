@@ -10,19 +10,15 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
-bytes.workspace = true
 futures-util.workspace = true
 orch-exec = { path = "../orch-exec" }
 orch-harness = { path = "../orch-harness" }
-orch-protocol = { path = "../orch-protocol" }
+orch-protocol = { path = "../orch-protocol", features = ["axum"] }
 orch-storage = { path = "../orch-storage" }
+sentry.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tokio-stream.workspace = true
-tower.workspace = true
+tokio-util.workspace = true
 tower-http.workspace = true
-tracing.workspace = true
 tracing-subscriber.workspace = true
-utoipa.workspace = true
-utoipa-axum.workspace = true

@@ -81,7 +81,6 @@ fun changedFiles(items: List<WorkedItem>): List<ChangedFile> =
         .filterIsInstance<WorkedItem.ToolCall>()
         .filter { call ->
             call.toolName in WriteToolNames &&
-                call.isError != true &&
                 call.status != WorkedToolCallStatus.ERROR &&
                 call.status != WorkedToolCallStatus.DENIED
         }

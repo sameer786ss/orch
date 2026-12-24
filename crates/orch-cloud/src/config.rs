@@ -1,27 +1,25 @@
+use orch_exec::CloudE2bConfig;
+use orch_gateway::{GatewayAuthConfig, GatewayProviderConfig, GoogleServiceAccount, PushServiceConfig};
 use orch_protocol::{OrchError, OrchResult};
+
+/// Shortest accepted `SERVER_SECRET`; every HMAC key is derived from it.
+const MIN_SERVER_SECRET_LEN: usize = 32;
+const E2B_TEMPLATE_ID: &str = "claude";
+const VAPID_SUBJECT: &str = "mailto:sameer@orch.live";
+pub const SENTRY_ENVIRONMENT: &str = "production";
 
 #[derive(Debug, Clone)]
 pub struct CloudConfig {
     pub port: u16,
-    pub vertex_project_id: String,
     pub database_url: String,
-    pub nvidia_api_key: String,
-    pub tavily_api_key: String,
-    pub assembly_ai_api_key: String,
-    pub e2b_api_key: String,
-    pub e2b_template_id: String,
-    pub composio_api_key: String,
-    pub gemini_api_keys: Vec<String>,
-    pub vapid_public_key: String,
-    pub vapid_private_key: String,
-    pub vapid_subject: String,
-    pub action_token_secret: String,
     pub sentry_dsn: String,
-    pub max_sandbox_leases_per_user: usize,
-    pub max_sandbox_leases_total: usize,
+    pub auth: GatewayAuthConfig,
+    pub providers: GatewayProviderConfig,
+    pub push: PushServiceConfig,
+    pub e2b: CloudE2bConfig,
 }
 
-fn required_env(name: &str) -> OrchResult<String> {
+fn required(name: &str) -> OrchResult<String> {
     std::env::var(name)
         .ok()
         .map(|v| v.trim().to_string())
@@ -29,67 +27,70 @@ fn required_env(name: &str) -> OrchResult<String> {
         .ok_or_else(|| OrchError::internal(format!("Missing required environment variable: {name}")))
 }
 
-fn optional_usize(name: &str, fallback: usize) -> OrchResult<usize> {
-    let Ok(raw) = std::env::var(name) else {
-        return Ok(fallback);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(fallback);
+fn optional_parsed<T: std::str::FromStr>(name: &str, default: T) -> OrchResult<T> {
+    match std::env::var(name) {
+        Ok(raw) if !raw.trim().is_empty() => raw
+            .trim()
+            .parse()
+            .map_err(|_| OrchError::internal(format!("Invalid value for environment variable: {name}"))),
+        _ => Ok(default),
     }
-    let parsed = trimmed.parse::<usize>().map_err(|_| {
-        OrchError::internal(format!(
-            "Invalid positive integer for environment variable: {name}"
-        ))
-    })?;
-    if parsed == 0 {
-        return Err(OrchError::internal(format!(
-            "Invalid positive integer for environment variable: {name}"
-        )));
-    }
-    Ok(parsed)
 }
 
-fn optional_u16(name: &str, fallback: u16) -> OrchResult<u16> {
-    let val = optional_usize(name, usize::from(fallback))?;
-    u16::try_from(val).map_err(|_| {
-        OrchError::internal(format!("Port out of u16 range for {name}"))
-    })
-}
-
-fn parse_csv_list(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
+fn positive(name: &str, default: usize) -> OrchResult<usize> {
+    let value = optional_parsed(name, default)?;
+    if value == 0 {
+        return Err(OrchError::internal(format!("{name} must be greater than zero")));
+    }
+    Ok(value)
 }
 
 pub fn load_cloud_config() -> OrchResult<CloudConfig> {
-    let gemini_api_keys = parse_csv_list(&required_env("GEMINI_API_KEYS")?);
+    let gemini_api_keys: Vec<String> = required("GEMINI_API_KEYS")?
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
     if gemini_api_keys.is_empty() {
-        return Err(OrchError::internal(
-            "GEMINI_API_KEYS must contain at least one API key",
-        ));
+        return Err(OrchError::internal("GEMINI_API_KEYS must contain at least one API key"));
     }
+    let server_secret = required("SERVER_SECRET")?;
+    if server_secret.len() < MIN_SERVER_SECRET_LEN {
+        return Err(OrchError::internal(format!(
+            "SERVER_SECRET must be at least {MIN_SERVER_SECRET_LEN} characters"
+        )));
+    }
+    let project_id = required("VERTEX_PROJECT_ID")?;
 
     Ok(CloudConfig {
-        port: optional_u16("PORT", 8080)?,
-        vertex_project_id: required_env("VERTEX_PROJECT_ID")?,
-        database_url: required_env("DATABASE_URL")?,
-        nvidia_api_key: required_env("NVIDIA_API_KEY")?,
-        tavily_api_key: required_env("TAVILY_API_KEY")?,
-        assembly_ai_api_key: required_env("ASSEMBLYAI_API_KEY")?,
-        e2b_api_key: required_env("E2B_API_KEY")?,
-        e2b_template_id: "claude".to_string(),
-        composio_api_key: required_env("COMPOSIO_API_KEY")?,
-        gemini_api_keys,
-        vapid_public_key: required_env("VAPID_PUBLIC_KEY")?,
-        vapid_private_key: required_env("VAPID_PRIVATE_KEY")?,
-        vapid_subject: "mailto:sameer@orch.live".to_string(),
-        action_token_secret: required_env("ACTION_TOKEN_SECRET")?,
-        sentry_dsn: required_env("SENTRY_DSN")?,
-        max_sandbox_leases_per_user: optional_usize("MAX_SANDBOX_LEASES_PER_USER", 4)?,
-        max_sandbox_leases_total: optional_usize("MAX_SANDBOX_LEASES_TOTAL", 32)?,
+        port: optional_parsed("PORT", 8080)?,
+        database_url: required("DATABASE_URL")?,
+        sentry_dsn: required("SENTRY_DSN")?,
+        auth: GatewayAuthConfig {
+            project_id: project_id.clone(),
+            server_secret: server_secret.clone(),
+            service_account: GoogleServiceAccount::from_json(&required("FIREBASE_SERVICE_ACCOUNT_JSON")?)?,
+        },
+        providers: GatewayProviderConfig {
+            nvidia_api_key: required("NVIDIA_API_KEY")?,
+            gemini_api_keys,
+            tavily_api_key: required("TAVILY_API_KEY")?,
+            composio_api_key: required("COMPOSIO_API_KEY")?,
+            assembly_ai_api_key: required("ASSEMBLYAI_API_KEY")?,
+            server_secret,
+        },
+        push: PushServiceConfig {
+            project_id,
+            vapid_public_key: required("VAPID_PUBLIC_KEY")?,
+            vapid_private_key: required("VAPID_PRIVATE_KEY")?,
+            vapid_subject: VAPID_SUBJECT.to_string(),
+        },
+        e2b: CloudE2bConfig {
+            api_key: required("E2B_API_KEY")?,
+            template_id: E2B_TEMPLATE_ID.to_string(),
+            max_leases_per_user: positive("MAX_SANDBOX_LEASES_PER_USER", 4)?,
+            max_leases_total: positive("MAX_SANDBOX_LEASES_TOTAL", 32)?,
+        },
     })
 }
