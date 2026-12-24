@@ -326,7 +326,6 @@ class ChatStreamController(
                     val created = core.api.createThread(
                         CreateThreadRequest(
                             workspaceUri = afterEncode.workspaceUri,
-                            workspaceLabel = afterEncode.workspaceLabel,
                             modelId = modelId,
                             thinkingLevel = thinking,
                         )

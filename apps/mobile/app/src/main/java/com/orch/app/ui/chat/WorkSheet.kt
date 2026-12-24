@@ -295,7 +295,6 @@ private fun toolGlyph(call: WorkedItem.ToolCall): String = when (call.display.ic
     ToolIcon.GLOBE -> Symbols.Language
     ToolIcon.BOOK -> Symbols.MenuBook
     ToolIcon.CPU -> if (call.toolName == "ask_user") Symbols.Help else Symbols.Memory
-    ToolIcon.ZAP_OFF -> Symbols.Warning
     ToolIcon.TASKS -> Symbols.Checklist
 }
 
