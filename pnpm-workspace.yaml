@@ -1,17 +1,12 @@
 packages:
   - "apps/ui"
   - "apps/web"
-  - "apps/desktop"
   - "packages/*"
-  - "services/*"
 
 allowBuilds:
   "@firebase/util": true
-  "electron": true
   "esbuild": true
-  "node-pty": true
   "protobufjs": true
-  "sd-notify": true
 
 overrides:
   react: "19.1.1"

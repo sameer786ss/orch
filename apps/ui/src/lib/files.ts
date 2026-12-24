@@ -1,11 +1,12 @@
 import {
+  basenameOfPath,
+  fileExt,
   readRawFileBlob,
   type AttachmentInputDto,
   type DirEntryDto,
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { basenameOfPath, fileExt } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";

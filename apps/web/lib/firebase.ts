@@ -1,5 +1,4 @@
-import { createOrchClient, toOrchHttpError } from '@orch/api-client'
-import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
+import { createOrchClient, DEFAULT_CLOUD_API_URL, toOrchHttpError } from '@orch/api-client'
 import { getApps, initializeApp } from 'firebase/app'
 import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js'
 import {

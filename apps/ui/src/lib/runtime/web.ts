@@ -1,14 +1,12 @@
 import {
-  createOrchClient,
-  type TerminalClientFrameDto,
-  type TerminalServerFrameDto,
-} from "@orch/api-client";
-import {
   CLOUD_DEFAULT_WORKSPACE,
+  createOrchClient,
   DEFAULT_APP_URL,
   DEFAULT_CLOUD_API_URL,
   DEFAULT_WEB_APP_URL,
-} from "@orch/protocol";
+  type TerminalClientFrameDto,
+  type TerminalServerFrameDto,
+} from "@orch/api-client";
 import { captureSentryError } from "../sentry";
 import { errorMessage } from "../utils";
 import type { AppRuntime, RuntimeAppView } from "./types";

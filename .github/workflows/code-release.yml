@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.1.0)"
+        description: "Release version (e.g. 2.0.0)"
         required: true
         type: string
 
@@ -25,28 +25,26 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  create-release:
-    name: Create Draft GitHub Release
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Create draft release
-        run: |
-          set -euo pipefail
-          version="${{ inputs.version }}"
-          tag="code-v${version}"
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" \
-            --draft \
-            --target "$GITHUB_SHA" \
-            --title "Orch Desktop v${version}" \
-            --notes ""
-
-  build-mac-arm64:
-    name: Build & Upload macOS (arm64)
-    runs-on: macos-26
+  build-tauri:
+    name: Build Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+            bundle_args: --bundles dmg
+          - platform: macOS x64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            bundle_args: --bundles dmg
+          - platform: Windows x64
+            os: windows-2025-vs2026
+            target: x86_64-pc-windows-msvc
+            bundle_args: ""
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    needs: [create-release]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,153 +58,50 @@ jobs:
           node-version: "24"
           cache: "pnpm"
 
-      - uses: actions/cache@v5
+      - uses: dtolnay/rust-toolchain@master
         with:
-          path: |
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-          key: electron-mac-arm64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
-          restore-keys: |
-            electron-mac-arm64-
+          targets: ${{ matrix.target }}
 
-      - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Build & Package macOS arm64 DMG
-        working-directory: apps/desktop
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile --filter @orch/ui...
+
+      - name: Stamp release version and build UI bundle
+        shell: bash
         run: |
           set -euo pipefail
-          npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run build
-          pnpm exec sentry sourcemap inject ./out
-          pnpm exec sentry sourcemap upload --release="orch-desktop@${{ inputs.version }}" ./out
-          find out -name '*.map' -delete
-          pnpm exec electron-builder --mac dmg --arm64 --publish never
+          node -e '
+            const fs = require("node:fs");
+            const v = process.env.RELEASE_VERSION;
+            const uiPkgPath = "apps/ui/package.json";
+            const uiPkg = JSON.parse(fs.readFileSync(uiPkgPath, "utf8"));
+            uiPkg.version = v;
+            fs.writeFileSync(uiPkgPath, JSON.stringify(uiPkg, null, 2) + "\n");
+            const confPath = "apps/desktop/src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = v;
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+          '
+          pnpm --filter @orch/ui build
+          if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
+            npx --yes @sentry/cli sourcemaps inject apps/ui/dist
+            npx --yes @sentry/cli sourcemaps upload --release="orch-desktop@${RELEASE_VERSION}" apps/ui/dist
+          fi
+          find apps/ui/dist -name '*.map' -delete
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
 
-      - name: Upload macOS arm64 DMG
-        working-directory: apps/desktop/dist-release
-        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS-arm64.dmg --clobber
-
-  build-mac-x64:
-    name: Build & Upload macOS (x64)
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    needs: [create-release]
-    steps:
-      - uses: actions/checkout@v5
+      - name: Build and upload Tauri bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: "pnpm"
-
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-          key: electron-mac-x64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
-          restore-keys: |
-            electron-mac-x64-
-
-      - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
-
-      - name: Build & Package macOS x64 DMG
-        working-directory: apps/desktop
-        run: |
-          set -euo pipefail
-          npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run build
-          pnpm exec sentry sourcemap inject ./out
-          pnpm exec sentry sourcemap upload --release="orch-desktop@${{ inputs.version }}" ./out
-          find out -name '*.map' -delete
-          pnpm exec electron-builder --mac dmg --x64 --publish never
-
-      - name: Upload macOS x64 DMG
-        working-directory: apps/desktop/dist-release
-        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS-x64.dmg --clobber
-
-  build-windows:
-    name: Build & Upload Windows (x64)
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 45
-    needs: [create-release]
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: "pnpm"
-
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/AppData/Local/electron/Cache
-            ~/AppData/Local/electron-builder/Cache
-          key: electron-win-x64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
-          restore-keys: |
-            electron-win-x64-
-
-      - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
-
-      - name: Build & Package Windows x64 NSIS
-        working-directory: apps/desktop
-        shell: powershell
-        run: |
-          npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm exec sentry sourcemap inject ./out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm exec sentry sourcemap upload --release="orch-desktop@${{ inputs.version }}" ./out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem -Path out -Filter *.map -Recurse | Remove-Item -Force
-          pnpm exec electron-builder --win nsis --x64 --publish never
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload Windows assets
-        working-directory: apps/desktop/dist-release
-        shell: powershell
-        run: |
-          $tag = "code-v${{ inputs.version }}"
-          $assets = @("Orch-Windows-Setup.exe", "latest.yml")
-          if (Test-Path "Orch-Windows-Setup.exe.blockmap") {
-            $assets += "Orch-Windows-Setup.exe.blockmap"
-          }
-          gh release upload $tag $assets --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  publish-release:
-    name: Promote Release
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    needs: [build-mac-arm64, build-mac-x64, build-windows]
-    steps:
-      - name: Verify release assets and promote
-        run: |
-          set -euo pipefail
-          tag="code-v${{ inputs.version }}"
-          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe latest.yml; do
-            case $'\n'"$assets"$'\n' in
-              *$'\n'"$required"$'\n'*) ;;
-              *)
-                echo "Missing required release asset: $required" >&2
-                exit 1
-                ;;
-            esac
-          done
-          gh release edit "$tag" --draft=false --latest
+          projectPath: apps/desktop/src-tauri
+          tagName: code-v${{ inputs.version }}
+          releaseName: "Orch Desktop v${{ inputs.version }}"
+          releaseDraft: true
+          prerelease: false
+          args: --target ${{ matrix.target }} ${{ matrix.bundle_args }} --config '{"build":{"beforeBuildCommand":""}}'

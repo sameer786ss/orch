@@ -1,0 +1,28 @@
+[package]
+name = "orch-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+orch-exec = { path = "../orch-exec" }
+orch-harness = { path = "../orch-harness" }
+orch-protocol = { path = "../orch-protocol" }
+orch-storage = { path = "../orch-storage" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true

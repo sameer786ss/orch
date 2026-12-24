@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { Outfit } from 'next/font/google'
-import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
+import { DEFAULT_CLOUD_API_URL } from '@orch/api-client'
 import { JsonLd } from '@/components/marketing'
 import { SiteFooter } from '@/components/site-footer'
 import { SiteHeader } from '@/components/site-header'

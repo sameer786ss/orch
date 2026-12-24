@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { basenameOfPath } from "@orch/protocol";
+import { basenameOfPath } from "@orch/api-client";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
 

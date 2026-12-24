@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/react";
-import { DEFAULT_CLOUD_API_URL } from "@orch/protocol";
+import { DEFAULT_CLOUD_API_URL } from "@orch/api-client";
 import type { AppRuntime } from "./runtime/types";
 import { initPlatformSentry } from "./sentryPlatform";
 import { errorMessage } from "./transport";

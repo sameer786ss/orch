@@ -1,4 +1,4 @@
-import { basenameOfPath, fileExt } from "@orch/protocol";
+import { basenameOfPath, fileExt } from "@orch/api-client";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler } from "./authReset";

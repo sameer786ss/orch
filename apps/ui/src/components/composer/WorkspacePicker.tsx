@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
+import { DEFAULT_WORKSPACE_LABEL } from "@orch/api-client";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";

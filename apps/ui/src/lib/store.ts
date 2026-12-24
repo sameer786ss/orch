@@ -1,19 +1,19 @@
-import type {
-  ApprovalDecision,
-  AttachmentInputDto,
-  BootstrapResponseDto,
-  InteractionDto,
-  ModelOptionDto,
-  RunInfoDto,
-  ThinkingLevel,
-  ThreadStatusDto,
-  ThreadSummaryDto,
-  TimelineBlockDto,
-  ToolPolicyDto,
-  UserEventDto,
+import {
+  DEFAULT_THINKING_LEVEL,
+  OrchHttpError,
+  type ApprovalDecision,
+  type AttachmentInputDto,
+  type BootstrapResponseDto,
+  type InteractionDto,
+  type ModelOptionDto,
+  type RunInfoDto,
+  type ThinkingLevel,
+  type ThreadStatusDto,
+  type ThreadSummaryDto,
+  type TimelineBlockDto,
+  type ToolPolicyDto,
+  type UserEventDto,
 } from "@orch/api-client";
-import { OrchHttpError } from "@orch/api-client";
-import { DEFAULT_THINKING_LEVEL } from "@orch/protocol";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
@@ -208,7 +208,7 @@ export const useChatStore = create(
 
         set((s) => {
           s.thread = data.thread;
-          s.activeRun = data.activeRun;
+          s.activeRun = data.activeRun ?? null;
           s.taskStatus = data.thread.taskStatus ?? null;
           s.blocks = data.blocks;
           s.pendingInteractions = data.pendingInteractions;
@@ -608,7 +608,7 @@ export const useChatStore = create(
             break;
           }
           case "status_updated": {
-            s.taskStatus = ev.status;
+            s.taskStatus = ev.status ?? null;
             break;
           }
         }

@@ -1,48 +1,67 @@
-import { createOrchClient } from "@orch/api-client";
-import { LOCAL_DEFAULT_WORKSPACE } from "@orch/protocol";
-import type { OrchDesktopBridge } from "../../vite-env";
+import {
+  createOrchClient,
+  LOCAL_DEFAULT_WORKSPACE,
+  type DesktopAuthTokens,
+  type TerminalClientFrameDto,
+  type TerminalServerFrameDto,
+} from "@orch/api-client";
+import type {
+  TauriGlobalApi,
+  TauriUpdaterPayload,
+  TauriWindowStatePayload,
+} from "../../vite-env";
 import { captureSentryError, captureSentryMessage } from "../sentry";
-import { errorMessage, newId } from "../utils";
-import type { AppRuntime, TerminalEvent, UpdaterStatusSnapshot } from "./types";
+import { errorMessage } from "../utils";
+import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
 
-type PortOutboundMessage =
-  | {
-      kind: "http-response";
-      id: string;
-      status: number;
-      statusText: string;
-      headers: [string, string][];
-      hasBody: boolean;
-    }
-  | { kind: "http-chunk"; id: string; chunk: Uint8Array }
-  | { kind: "http-end"; id: string }
-  | { kind: "http-error"; id: string; message: string }
-  | { kind: "term-event"; termId: string; event: TerminalEvent };
+const UTF8_ENCODER = new TextEncoder();
+const LOOPBACK_ORIGIN_PLACEHOLDER = "http://orch.local";
 
-interface PendingHttpCall {
-  resolveResponse: (res: Response) => void;
-  rejectResponse: (err: Error) => void;
-  streamController?: ReadableStreamDefaultController<Uint8Array>;
-  settled: boolean;
-  cleanup: () => void;
+function getTauri(): TauriGlobalApi {
+  const tauri = typeof window !== "undefined" ? window.__TAURI__ : undefined;
+  if (!tauri?.core?.invoke || !tauri?.event?.listen) {
+    throw new Error("Tauri runtime API unavailable");
+  }
+  return tauri;
 }
 
-function getBridge(): OrchDesktopBridge {
-  const bridge = typeof window !== "undefined" ? window.orchDesktop : undefined;
-  if (!bridge?.isElectron) {
-    throw new Error("Desktop bridge unavailable");
-  }
-  return bridge;
+function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return getTauri().core.invoke<T>(cmd, args);
+}
+
+function listenTauri<T>(event: string, handler: (payload: T) => void): () => void {
+  let cancelled = false;
+  let unlistenFn: (() => void) | null = null;
+  void getTauri()
+    .event.listen<T>(event, (ev) => {
+      if (!cancelled) handler(ev.payload);
+    })
+    .then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlistenFn = fn;
+      }
+    })
+    .catch((err) => {
+      captureSentryError(err, { area: "desktop", action: `listen_${event}` });
+    });
+
+  return () => {
+    cancelled = true;
+    unlistenFn?.();
+    unlistenFn = null;
+  };
 }
 
 export function createDesktopRuntime(): AppRuntime {
-  const platformName = getBridge().platform;
-  const isMac = platformName === "darwin";
-  const isWin = platformName === "win32";
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isMac = /Macintosh|Mac OS X/.test(ua);
+  const isWin = /Windows/.test(ua);
+  const initialPlatform = isMac ? "darwin" : isWin ? "win32" : "linux";
 
-  let localPortPromise: Promise<MessagePort> | null = null;
-  const pendingHttpCalls = new Map<string, PendingHttpCall>();
-  const localTerminalListeners = new Map<string, (ev: TerminalEvent) => void>();
+  let localBaseUrlPromise: Promise<string> | null = null;
+  const activeTerminals = new Map<string, WebSocket>();
 
   let unsubAuth: (() => void) | null = null;
   let unsubAuthError: (() => void) | null = null;
@@ -67,209 +86,50 @@ export function createDesktopRuntime(): AppRuntime {
     return status as UpdaterStatusSnapshot["status"];
   }
 
-  function resetLocalPort(reason: string): void {
-    localPortPromise = null;
-    const err = new Error(reason);
-    for (const [id, pending] of pendingHttpCalls) {
-      pendingHttpCalls.delete(id);
-      pending.cleanup();
-      if (!pending.settled) {
-        pending.settled = true;
-        pending.rejectResponse(err);
-      } else {
-        try {
-          pending.streamController?.error(err);
-        } catch {
-        }
-      }
-    }
-    for (const [termId, listener] of localTerminalListeners) {
-      localTerminalListeners.delete(termId);
-      listener({ type: "exit", code: null });
-    }
-  }
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("message", (event: MessageEvent) => {
-      if (event.source === window && event.data?.type === "orch:utility-reset") {
-        resetLocalPort("Local utility process restarted");
-      }
-    });
-  }
-
-  function handlePortMessage(msg: PortOutboundMessage): void {
-    if (!msg || typeof msg !== "object") return;
-
-    if (msg.kind === "term-event") {
-      localTerminalListeners.get(msg.termId)?.(msg.event);
-      if (msg.event.type === "exit") {
-        localTerminalListeners.delete(msg.termId);
-      }
-      return;
-    }
-
-    const pending = pendingHttpCalls.get(msg.id);
-    if (!pending) return;
-
-    if (msg.kind === "http-response") {
-      let body: ReadableStream<Uint8Array> | null = null;
-      if (msg.hasBody) {
-        body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            pending.streamController = controller;
-          },
-          cancel() {
-            pendingHttpCalls.delete(msg.id);
-            pending.cleanup();
-            void getLocalUtilityPort()
-              .then((port) => port.postMessage({ kind: "http-abort", id: msg.id }))
-              .catch(() => undefined);
-          },
-        });
-      } else {
-        pendingHttpCalls.delete(msg.id);
-        pending.cleanup();
-      }
-      pending.settled = true;
-      pending.resolveResponse(
-        new Response(body, {
-          status: msg.status,
-          statusText: msg.statusText,
-          headers: msg.headers,
-        }),
-      );
-    } else if (msg.kind === "http-chunk") {
-      try {
-        pending.streamController?.enqueue(
-          msg.chunk instanceof Uint8Array ? msg.chunk : new Uint8Array(msg.chunk),
-        );
-      } catch {
-        pendingHttpCalls.delete(msg.id);
-        pending.cleanup();
-      }
-    } else if (msg.kind === "http-end") {
-      pendingHttpCalls.delete(msg.id);
-      pending.cleanup();
-      try {
-        pending.streamController?.close();
-      } catch {
-      }
-    } else if (msg.kind === "http-error") {
-      pendingHttpCalls.delete(msg.id);
-      pending.cleanup();
-      const err = new Error(msg.message);
-      if (!pending.settled) {
-        pending.settled = true;
-        pending.rejectResponse(err);
-      } else {
-        try {
-          pending.streamController?.error(err);
-        } catch {
-        }
-      }
-    }
-  }
-
-  function getLocalUtilityPort(): Promise<MessagePort> {
-    if (localPortPromise) return localPortPromise;
-    const bridge = getBridge();
-
-    localPortPromise = new Promise<MessagePort>((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        window.removeEventListener("message", onMessage);
-        localPortPromise = null;
-        reject(new Error("Timed out waiting for utility MessagePort"));
-      }, 15_000);
-
-      const onMessage = (event: MessageEvent) => {
-        if (event.source !== window || event.data?.type !== "orch:utility-port") return;
-        const port = event.ports[0];
-        if (!port) return;
-        window.clearTimeout(timer);
-        window.removeEventListener("message", onMessage);
-        port.onmessage = (ev) => handlePortMessage(ev.data as PortOutboundMessage);
-        port.onmessageerror = () => resetLocalPort("Utility MessagePort error");
-        port.start();
-        resolve(port);
-      };
-
-      window.addEventListener("message", onMessage);
-      bridge.requestUtilityPort();
-    });
-
-    return localPortPromise;
-  }
-
-  const localPortFetch: typeof globalThis.fetch = async (input, init) => {
-    const req = input instanceof Request ? input : new Request(input, init);
-    const signal = req.signal || init?.signal;
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-
-    const port = await getLocalUtilityPort();
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-
-    const id = newId();
-    const hasBody = req.body !== null && req.method !== "GET" && req.method !== "HEAD";
-    const body = hasBody ? new Uint8Array(await req.arrayBuffer()) : null;
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-
-    return new Promise<Response>((resolve, reject) => {
-      const onAbort = () => {
-        pendingHttpCalls.delete(id);
-        pending.cleanup();
-        port.postMessage({ kind: "http-abort", id });
-        const abortErr = new DOMException("Aborted", "AbortError");
-        if (!pending.settled) {
-          pending.settled = true;
-          reject(abortErr);
-        } else {
-          try {
-            pending.streamController?.error(abortErr);
-          } catch {
-          }
-        }
-      };
-
-      const pending: PendingHttpCall = {
-        resolveResponse: resolve,
-        rejectResponse: reject,
-        settled: false,
-        cleanup: () => {
-          signal?.removeEventListener("abort", onAbort);
-        },
-      };
-      pendingHttpCalls.set(id, pending);
-
-      if (signal) {
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-
-      port.postMessage({
-        kind: "http-request",
-        id,
-        method: req.method,
-        url: req.url,
-        headers: Array.from(req.headers.entries()),
-        body,
+  function getLocalBaseUrl(): Promise<string> {
+    if (!localBaseUrlPromise) {
+      localBaseUrlPromise = invokeTauri<string>("get_local_api_base_url").catch((err) => {
+        localBaseUrlPromise = null;
+        throw err;
       });
-    });
+    }
+    return localBaseUrlPromise;
+  }
+
+  const localLoopbackFetch: typeof globalThis.fetch = async (input, init) => {
+    const baseUrl = await getLocalBaseUrl();
+    if (typeof input === "string") {
+      const target = input.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)
+        ? `${baseUrl}${input.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`
+        : input.startsWith("/")
+          ? `${baseUrl}${input}`
+          : input;
+      return globalThis.fetch(target, init);
+    }
+    if (input instanceof URL) {
+      const href = input.toString();
+      const target = href.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)
+        ? `${baseUrl}${href.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`
+        : href;
+      return globalThis.fetch(target, init);
+    }
+    if (input.url.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
+      const rewrittenUrl = `${baseUrl}${input.url.slice(LOOPBACK_ORIGIN_PLACEHOLDER.length)}`;
+      const cloned = new Request(rewrittenUrl, input);
+      return globalThis.fetch(cloned, init);
+    }
+    return globalThis.fetch(input, init);
   };
 
   return {
     kind: "desktop",
     target: "local",
-    apiBaseUrl: "http://orch.local",
-    fetch: localPortFetch,
+    apiBaseUrl: LOOPBACK_ORIGIN_PLACEHOLDER,
+    fetch: localLoopbackFetch,
     api: createOrchClient({
-      baseUrl: "http://orch.local",
+      baseUrl: LOOPBACK_ORIGIN_PLACEHOLDER,
       getToken: () => null,
-      fetch: localPortFetch,
+      fetch: localLoopbackFetch,
     }),
     isMac,
     isWin,
@@ -281,21 +141,30 @@ export function createDesktopRuntime(): AppRuntime {
       "Your AI software engineer on the desktop. Sign in to plan, build and ship.",
     sentryRelease: `orch-desktop@${__ORCH_APP_VERSION__}`,
     sentryPlatform: "desktop",
-    sentryRuntime: "electron-renderer",
+    sentryRuntime: "tauri-webview",
 
     initWindowChrome() {
       const root = document.documentElement;
-      const bridge = getBridge();
-      root.dataset.electron = "true";
-      root.dataset.platform = bridge.platform;
-      bridge.onWindowState(({ maximized, fullscreen, focused }) => {
-        if (maximized) root.dataset.maximized = "true";
-        else delete root.dataset.maximized;
-        if (fullscreen) root.dataset.fullscreen = "true";
-        else delete root.dataset.fullscreen;
-        if (focused) delete root.dataset.unfocused;
-        else root.dataset.unfocused = "true";
-      });
+      root.dataset.desktop = "true";
+      root.dataset.platform = initialPlatform;
+
+      void invokeTauri<string>("get_platform")
+        .then((platform) => {
+          root.dataset.platform = platform;
+        })
+        .catch(() => {});
+
+      listenTauri<TauriWindowStatePayload>(
+        "orch:window-state",
+        ({ maximized, fullscreen, focused }) => {
+          if (maximized) root.dataset.maximized = "true";
+          else delete root.dataset.maximized;
+          if (fullscreen) root.dataset.fullscreen = "true";
+          else delete root.dataset.fullscreen;
+          if (focused) delete root.dataset.unfocused;
+          else root.dataset.unfocused = "true";
+        },
+      );
 
       let resizeTimer: number | undefined;
       window.addEventListener(
@@ -312,57 +181,124 @@ export function createDesktopRuntime(): AppRuntime {
     },
 
     async openExternal(url) {
-      await getBridge().openExternal(url);
+      await invokeTauri<void>("open_external", { url });
     },
 
     async prepareConnectorCallbackUrl() {
-      return getBridge().startConnectorOAuth();
+      return invokeTauri<string>("start_connector_oauth");
     },
 
     async openConnectorRedirect(url) {
-      await getBridge().openExternal(url);
+      await invokeTauri<void>("open_external", { url });
     },
 
     async pickDirectory() {
-      return getBridge().pickDirectory();
+      return invokeTauri<string | null>("pick_directory");
     },
 
     onConnectorCallback(cb) {
-      return getBridge().onConnectorCallback((query) => cb(new URLSearchParams(query)));
+      return listenTauri<string>("orch:connector-callback", (query) => {
+        cb(new URLSearchParams(query));
+      });
     },
 
     onOpenThread(cb) {
-      return getBridge().onOpenThread(cb);
+      return listenTauri<string>("orch:open-thread", cb);
     },
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
-      const port = await getLocalUtilityPort();
-      localTerminalListeners.set(termId, onEvent);
-      port.postMessage({
-        kind: "term-open",
-        termId,
-        workspaceUri,
-        cols,
-        rows,
+      const baseUrl = await getLocalBaseUrl();
+      const wsBase = baseUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
+      const url = new URL(`${wsBase}/v1/terminal/ws`);
+      url.searchParams.set("workspaceUri", workspaceUri);
+      url.searchParams.set("cols", String(cols));
+      url.searchParams.set("rows", String(rows));
+
+      const ws = new WebSocket(url.toString());
+      ws.binaryType = "arraybuffer";
+      activeTerminals.set(termId, ws);
+
+      const decoder = new TextDecoder("utf-8", { fatal: false });
+      let opened = false;
+      let exited = false;
+
+      await new Promise<void>((resolve, reject) => {
+        const settleReject = (message: string) => {
+          if (activeTerminals.get(termId) === ws) {
+            activeTerminals.delete(termId);
+          }
+          reject(new Error(message));
+        };
+
+        ws.onopen = () => {
+          opened = true;
+          resolve();
+        };
+        ws.onerror = () => {
+          if (!opened) {
+            settleReject("Terminal WebSocket connection failed");
+          } else {
+            onEvent({ type: "error", message: "Terminal WebSocket error" });
+          }
+        };
+        ws.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) {
+            const text = decoder.decode(ev.data, { stream: true });
+            if (text) onEvent({ type: "data", data: text });
+          } else if (typeof ev.data === "string") {
+            try {
+              const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
+              if (frame.type === "exit") {
+                exited = true;
+                const trailing = decoder.decode();
+                if (trailing) onEvent({ type: "data", data: trailing });
+                onEvent({ type: "exit", code: frame.code });
+              } else if (frame.type === "error") {
+                onEvent({ type: "error", message: frame.message });
+              }
+            } catch {
+              onEvent({ type: "data", data: ev.data });
+            }
+          }
+        };
+        ws.onclose = () => {
+          if (activeTerminals.get(termId) === ws) {
+            activeTerminals.delete(termId);
+          }
+          if (!opened) {
+            settleReject("Terminal WebSocket closed before connecting");
+            return;
+          }
+          const trailing = decoder.decode();
+          if (trailing) onEvent({ type: "data", data: trailing });
+          if (!exited) {
+            exited = true;
+            onEvent({ type: "exit", code: null });
+          }
+        };
       });
     },
 
     async terminalWrite(termId, data) {
-      if (!localTerminalListeners.has(termId)) return;
-      const port = await getLocalUtilityPort();
-      port.postMessage({ kind: "term-write", termId, data });
+      const ws = activeTerminals.get(termId);
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(UTF8_ENCODER.encode(data));
+      }
     },
 
     async terminalResize(termId, cols, rows) {
-      if (!localTerminalListeners.has(termId)) return;
-      const port = await getLocalUtilityPort();
-      port.postMessage({ kind: "term-resize", termId, cols, rows });
+      const ws = activeTerminals.get(termId);
+      if (ws?.readyState === WebSocket.OPEN) {
+        const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
+        ws.send(JSON.stringify(frame));
+      }
     },
 
     async terminalClose(termId) {
-      if (!localTerminalListeners.delete(termId)) return;
-      const port = await getLocalUtilityPort().catch(() => null);
-      port?.postMessage({ kind: "term-close", termId });
+      const ws = activeTerminals.get(termId);
+      if (!ws) return;
+      activeTerminals.delete(termId);
+      ws.close();
     },
 
     navigation: {
@@ -374,11 +310,10 @@ export function createDesktopRuntime(): AppRuntime {
 
     auth: {
       async initialize(callbacks) {
-        const bridge = getBridge();
         unsubAuth?.();
         unsubAuthError?.();
 
-        unsubAuthError = bridge.onAuthError((message) => {
+        unsubAuthError = listenTauri<string>("orch:auth-error", (message) => {
           captureSentryMessage(message, {
             area: "auth",
             action: "desktop_loopback_error",
@@ -387,7 +322,7 @@ export function createDesktopRuntime(): AppRuntime {
           callbacks.onAuthError(message);
         });
 
-        unsubAuth = bridge.onAuthUpdated((tokens) => {
+        unsubAuth = listenTauri<DesktopAuthTokens | null>("orch:auth-updated", (tokens) => {
           if (!tokens) {
             callbacks.onSessionRevoked();
           } else {
@@ -399,12 +334,12 @@ export function createDesktopRuntime(): AppRuntime {
         });
 
         try {
-          const existing = await bridge.getAuthState();
+          const existing = await invokeTauri<DesktopAuthTokens | null>("get_auth_state");
           if (existing) {
             let active = existing;
             if (existing.expiresAt - Date.now() < 60_000) {
               try {
-                const refreshed = await bridge.refreshAuth();
+                const refreshed = await invokeTauri<DesktopAuthTokens | null>("refresh_auth");
                 if (!refreshed) {
                   callbacks.onSignedOut(null);
                   return;
@@ -427,11 +362,11 @@ export function createDesktopRuntime(): AppRuntime {
       },
 
       async signInWithGoogle() {
-        await getBridge().openSignIn();
+        await invokeTauri<boolean>("open_sign_in");
       },
 
       async signOut() {
-        await getBridge().clearAuth().catch(() => false);
+        await invokeTauri<boolean>("clear_auth").catch(() => false);
       },
     },
 
@@ -442,7 +377,7 @@ export function createDesktopRuntime(): AppRuntime {
       subscribe(cb) {
         if (!updaterHooked) {
           updaterHooked = true;
-          getBridge().onUpdaterStatus((payload) => {
+          listenTauri<TauriUpdaterPayload>("orch:updater-status", (payload) => {
             emitUpdater({
               status: mapUpdaterStatus(payload.status),
               version: payload.version ?? updaterSnap.version,
@@ -457,7 +392,7 @@ export function createDesktopRuntime(): AppRuntime {
       },
       async start() {
         emitUpdater({ status: "checking", percent: 0, error: null });
-        const res = await getBridge().checkForUpdates();
+        const res = await invokeTauri<TauriUpdaterPayload>("check_for_updates");
         if (updaterSnap.status !== "checking" && res.status !== "error") {
           return;
         }
@@ -469,7 +404,7 @@ export function createDesktopRuntime(): AppRuntime {
         });
       },
       async apply() {
-        await getBridge().installUpdate();
+        await invokeTauri<boolean>("install_update");
       },
     },
   };

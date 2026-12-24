@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { COMPACTION_THRESHOLD_PCT } from "@orch/protocol";
+import { COMPACTION_THRESHOLD_PCT } from "@orch/api-client";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { formatBudgetResetDate, formatTokens, formatUsd } from "../../lib/utils";
 import { useBudgetQuery } from "../../lib/workspaces";

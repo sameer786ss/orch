@@ -1,39 +1,38 @@
 /// <reference types="vite/client" />
-import type { DesktopAuthTokens } from "@orch/protocol";
+import type { DesktopAuthTokens } from "@orch/api-client";
 
-export interface UpdaterStatusPayload {
+export interface TauriEvent<T> {
+  event: string;
+  id: number;
+  payload: T;
+}
+
+export interface TauriGlobalApi {
+  core: {
+    invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+  event: {
+    listen: <T = unknown>(
+      event: string,
+      handler: (event: TauriEvent<T>) => void,
+    ) => Promise<() => void>;
+  };
+}
+
+export interface TauriUpdaterPayload {
   status: string;
   version?: string;
   percent?: number;
   error?: string;
 }
 
-export interface WindowStatePayload {
+export interface TauriWindowStatePayload {
   maximized: boolean;
   fullscreen: boolean;
   focused: boolean;
 }
 
-export interface OrchDesktopBridge {
-  isElectron: true;
-  platform: string;
-  requestUtilityPort: () => void;
-  getAuthState: () => Promise<DesktopAuthTokens | null>;
-  openSignIn: () => Promise<boolean>;
-  refreshAuth: () => Promise<DesktopAuthTokens | null>;
-  clearAuth: () => Promise<boolean>;
-  pickDirectory: () => Promise<string | null>;
-  openExternal: (url: string) => Promise<void>;
-  startConnectorOAuth: () => Promise<string>;
-  checkForUpdates: () => Promise<UpdaterStatusPayload>;
-  installUpdate: () => Promise<boolean>;
-  onAuthUpdated: (cb: (tokens: DesktopAuthTokens | null) => void) => () => void;
-  onAuthError: (cb: (message: string) => void) => () => void;
-  onConnectorCallback: (cb: (query: string) => void) => () => void;
-  onUpdaterStatus: (cb: (payload: UpdaterStatusPayload) => void) => () => void;
-  onWindowState: (cb: (payload: WindowStatePayload) => void) => () => void;
-  onOpenThread: (cb: (threadId: string) => void) => () => void;
-}
+export type DesktopAuthSnapshot = DesktopAuthTokens;
 
 declare global {
   const __ORCH_IS_WEB__: boolean;
@@ -44,6 +43,6 @@ declare global {
   }
 
   interface Window {
-    orchDesktop?: OrchDesktopBridge;
+    __TAURI__?: TauriGlobalApi;
   }
 }

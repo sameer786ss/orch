@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { basenameOfPath, fileExt } from "@orch/protocol";
+import { basenameOfPath, fileExt } from "@orch/api-client";
 import {
   pickAttachmentFiles,
   revokeAttachmentPreviews,

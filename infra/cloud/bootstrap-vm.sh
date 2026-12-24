@@ -3,16 +3,9 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
-echo "==> Installing system dependencies, Node 24 LTS, and Caddy..."
+echo "==> Installing system dependencies and Caddy..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg debian-keyring debian-archive-keyring apt-transport-https libsystemd0
-
-# Node.js 24 LTS (Nodesource)
-if ! node -v 2>/dev/null | grep -q '^v24\.'; then
-  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
-  sudo apt-get install -y -qq nodejs
-fi
-echo "Node version: $(node -v)"
+sudo apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg debian-keyring debian-archive-keyring apt-transport-https
 
 # Caddy
 if ! command -v caddy >/dev/null 2>&1; then

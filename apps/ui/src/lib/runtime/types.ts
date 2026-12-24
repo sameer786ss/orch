@@ -55,7 +55,7 @@ export interface AppRuntime {
   readonly signInSubtitle: string;
   readonly sentryRelease: string;
   readonly sentryPlatform: "web" | "desktop";
-  readonly sentryRuntime: "browser" | "electron-renderer";
+  readonly sentryRuntime: "browser" | "tauri-webview";
   initWindowChrome: () => void;
   openExternal: (url: string) => Promise<void>;
   prepareConnectorCallbackUrl: () => Promise<string>;

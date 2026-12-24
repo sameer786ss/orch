@@ -1,10 +1,10 @@
-import type {
-  BootstrapResponseDto,
-  BudgetStatusDto,
-  ThreadSummaryDto,
-  WorkspaceRefDto,
+import {
+  DEFAULT_WORKSPACE_LABEL,
+  type BootstrapResponseDto,
+  type BudgetStatusDto,
+  type ThreadSummaryDto,
+  type WorkspaceRefDto,
 } from "@orch/api-client";
-import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";

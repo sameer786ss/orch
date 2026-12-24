@@ -1,5 +1,5 @@
 import type { SyntheticEvent } from "react";
-import { basenameOfPath } from "@orch/protocol";
+import { basenameOfPath } from "@orch/api-client";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { FileIcon } from "./FileIcon";
 

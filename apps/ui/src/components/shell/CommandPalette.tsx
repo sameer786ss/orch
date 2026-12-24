@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { basenameOfPath } from "@orch/protocol";
+import { basenameOfPath } from "@orch/api-client";
 import { Command } from "cmdk";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { useAuthStore } from "../../lib/auth";

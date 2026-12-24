@@ -14,53 +14,28 @@ jobs:
   deploy:
     name: Build & Deploy Cloud Server
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@master
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: "pnpm"
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Install native systemd headers for sd-notify
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libsystemd-dev
-
-      - name: Install cloud workspace dependencies
-        run: pnpm install --frozen-lockfile --filter @orch/cloud...
-
-      - name: Build single-bundle @orch/cloud
-        run: pnpm --filter @orch/cloud build
-
-      - name: Upload @orch/cloud source map to Sentry
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ secrets.SENTRY_CLOUD_PROJECT }}
-        run: |
-          set -euo pipefail
-          orch_version="$(node -e 'const fs=require("node:fs"); const m=fs.readFileSync("packages/protocol/src/constants.ts","utf8").match(/ORCH_VERSION\s*=\s*"([^"]+)"/); if(!m) process.exit(1); console.log(m[1]);')"
-          rm -rf /tmp/orch-cloud-maps
-          mkdir -p /tmp/orch-cloud-maps
-          cp services/cloud/dist/main.js services/cloud/dist/main.js.map /tmp/orch-cloud-maps/
-          npx --yes sentry sourcemap inject /tmp/orch-cloud-maps
-          npx --yes sentry sourcemap upload --release="orch-cloud@${orch_version}" /tmp/orch-cloud-maps
-          cp /tmp/orch-cloud-maps/main.js services/cloud/dist/main.js
-          rm -rf /tmp/orch-cloud-maps
+      - name: Build release orch-cloud binary
+        run: cargo build --release --bin orch-cloud
 
       - name: Assemble ultra-lean deployment bundle
         run: |
-          find services/cloud/dist -name '*.map' -delete
+          set -euo pipefail
+          test -x target/release/orch-cloud
           rm -rf /tmp/orch-deploy /tmp/orch-deploy.tar.gz
           mkdir -p /tmp/orch-deploy/infra
-          cp -r services/cloud/dist /tmp/orch-deploy/dist
+          cp target/release/orch-cloud /tmp/orch-deploy/orch-cloud
+          chmod 755 /tmp/orch-deploy/orch-cloud
           cp infra/cloud/orch.service /tmp/orch-deploy/infra/orch.service
           cp infra/cloud/Caddyfile /tmp/orch-deploy/infra/Caddyfile
           tar -czf /tmp/orch-deploy.tar.gz -C /tmp/orch-deploy .

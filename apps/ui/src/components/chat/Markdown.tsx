@@ -7,7 +7,7 @@ import {
   PDF_EXTENSIONS,
   TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
-} from "@orch/protocol";
+} from "@orch/api-client";
 import { math } from "@streamdown/math";
 import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";

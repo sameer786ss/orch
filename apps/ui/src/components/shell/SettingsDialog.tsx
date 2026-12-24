@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { WorkspaceRefDto } from "@orch/api-client";
-import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
+import { DEFAULT_WORKSPACE_LABEL, type WorkspaceRefDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";
@@ -276,8 +275,14 @@ function AboutSection() {
   const start = useUpdaterStore((s) => s.start);
   const desktop = runtime.supportsUpdater;
 
+  const updateDesc = desktop
+    ? runtime.isMac
+      ? "Download new macOS releases manually from GitHub."
+      : "Desktop updates download in the background."
+    : "The web app is always up to date.";
+
   return (
-    <Section title="About & updates" desc={desktop ? "Desktop updates download in the background." : "The web app is always up to date."}>
+    <Section title="About & updates" desc={updateDesc}>
       <div className="set-card">
         <div className="set-row">
           <img src="/icon.png" alt="" className="set-logo" />

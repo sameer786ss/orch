@@ -1,9 +1,9 @@
-import type { UserEventDto } from "@orch/protocol";
+import type { UserEventDto } from "./protocol.ts";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "./schema.d.ts";
 
-export * from "@orch/protocol";
+export * from "./protocol.ts";
 export type * from "./schema.d.ts";
 
 export interface OrchClientOptions {

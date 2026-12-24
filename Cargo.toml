@@ -1,0 +1,95 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/orch-protocol",
+    "crates/orch-codegen",
+    "crates/orch-storage",
+    "crates/orch-exec",
+    "crates/orch-harness",
+    "crates/orch-gateway",
+    "crates/orch-http",
+    "crates/orch-cloud",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+# Runtime & Concurrency
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "process", "fs", "sync", "time", "net"] }
+tokio-util = { version = "0.7", features = ["rt", "io"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = "0.3"
+dashmap = "6"
+
+# HTTP / Server / OpenAPI
+axum = { version = "0.8.9", features = ["ws", "macros", "http2"] }
+tower = "0.5"
+tower-http = { version = "0.6.8", features = ["cors", "trace", "limit", "compression-zstd", "compression-gzip", "timeout"] }
+utoipa = { version = "5.5", features = ["axum_extras", "uuid", "chrono", "decimal", "url"] }
+utoipa-axum = "0.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls", "http2", "gzip", "zstd", "form", "query"] }
+eventsource-stream = "0.2"
+
+# Data & Serialization
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "macros", "migrate", "json", "chrono", "uuid", "rust_decimal"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rust_decimal = { version = "1.36", features = ["serde-with-float"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.12", features = ["v4", "v7", "serde"] }
+bytes = "1"
+base64 = "0.22"
+url = "2"
+
+# Execution, Search, Crypto & Auth
+ignore = "0.4"
+notify = "8"
+mime_guess = "2"
+regex = "1"
+jsonwebtoken = "9"
+hmac = "0.12"
+sha2 = "0.10"
+subtle = "2"
+rand = "0.9"
+web-push = "0.11"
+portable-pty = "0.9"
+keyring = "3"
+
+# Observability & Errors
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+sentry = { version = "0.37", features = ["tracing", "reqwest", "rustls"] }
+
+# Desktop (Tauri 2.13.1)
+tauri = "2.13.1"
+tauri-build = "2.8.1"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-opener = "2.7.3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace.lints.cargo]
+unused_dependencies = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

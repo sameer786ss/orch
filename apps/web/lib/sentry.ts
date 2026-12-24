@@ -1,4 +1,4 @@
-import { ORCH_VERSION } from '@orch/protocol'
+import { ORCH_VERSION } from '@orch/api-client'
 import * as Sentry from '@sentry/nextjs'
 
 export function resolveWebSentryDsn(): string {

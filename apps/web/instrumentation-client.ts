@@ -1,4 +1,4 @@
-import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
+import { DEFAULT_CLOUD_API_URL } from '@orch/api-client'
 import * as Sentry from '@sentry/nextjs'
 import { createWebSentryOptions, resolveWebSentryDsn } from '@/lib/sentry'
 

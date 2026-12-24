@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@orch/api-client": "workspace:*",
-    "@orch/protocol": "workspace:*",
     "@react-symbols/icons": "^1.4.1",
     "@sentry/react": "^11.21.0",
     "@streamdown/math": "^1.0.4",

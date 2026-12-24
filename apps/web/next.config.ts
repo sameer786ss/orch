@@ -76,7 +76,7 @@ const config: NextConfig = {
       ''
     ).trim(),
   },
-  transpilePackages: ['@orch/protocol', '@orch/api-client'],
+  transpilePackages: ['@orch/api-client'],
   turbopack: {
     root: monorepoRoot,
   },
