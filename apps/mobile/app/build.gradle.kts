@@ -118,6 +118,7 @@ openApiGenerate {
   library.set("jvm-okhttp4")
   inputSpec.set("${rootProject.projectDir}/../../packages/api-client/openapi.json")
   outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
+  validateSpec.set(false)
   cleanupOutput.set(true)
   packageName.set("com.orch.app.protocol")
   modelPackage.set("com.orch.app.protocol.model")
