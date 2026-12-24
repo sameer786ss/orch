@@ -284,7 +284,7 @@ fun Composer(
         requests.collect { request ->
             when (request) {
                 ComposerRequest.Focus -> {
-                    withFrameNanos {}
+                    delay(220)
                     focusRequester.requestFocus()
                     keyboardController?.show()
                 }
