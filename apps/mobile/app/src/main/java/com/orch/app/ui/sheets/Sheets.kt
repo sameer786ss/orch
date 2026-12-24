@@ -291,15 +291,6 @@ private fun FileRow(
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     ListItem(
-        headlineContent = {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
         supportingContent = if (detail != null) {
             {
                 Text(
@@ -335,7 +326,15 @@ private fun FileRow(
         modifier = Modifier
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp)
-    )
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -377,9 +376,6 @@ fun ModelSheet(
                             .selectable(selected = isSelected, role = Role.RadioButton) { onSelectModel(model.id) }
                     ) {
                         ListItem(
-                            headlineContent = {
-                                Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
                             supportingContent = {
                                 Text(
                                     text = modelDetails(model),
@@ -393,7 +389,9 @@ fun ModelSheet(
                                 RadioButton(selected = isSelected, onClick = null)
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -539,13 +537,6 @@ private fun AccountRow(
     val scheme = MaterialTheme.colorScheme
     val tint = if (destructive) scheme.error else scheme.onSurfaceVariant
     ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (destructive) scheme.error else scheme.onSurface
-            )
-        },
         leadingContent = {
             Symbol(glyph = glyph, contentDescription = null, size = 22.dp, tint = tint)
         },
@@ -576,7 +567,13 @@ private fun AccountRow(
         modifier = Modifier
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp)
-    )
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (destructive) scheme.error else scheme.onSurface
+        )
+    }
 }
 
 @Composable
@@ -682,15 +679,6 @@ fun AppearanceSheet(
             ThemeMode.entries.forEach { option ->
                 val isSelected = option == mode
                 ListItem(
-                    headlineContent = {
-                        Text(
-                            text = option.label,
-                            style = OrchTextStyles.RowTitle,
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
                     supportingContent = if (option == ThemeMode.System) {
                         { Text(text = "Match your device", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
                     } else {
@@ -715,7 +703,15 @@ fun AppearanceSheet(
                     modifier = Modifier
                         .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) }
                         .padding(horizontal = 8.dp)
-                )
+                ) {
+                    Text(
+                        text = option.label,
+                        style = OrchTextStyles.RowTitle,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -783,15 +779,6 @@ fun WorkspacePickerSheet(
             }
             item(key = "new") {
                 ListItem(
-                    headlineContent = {
-                        Text(
-                            text = "New workspace",
-                            style = OrchTextStyles.RowTitle,
-                            color = colors.accentInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
                     leadingContent = {
                         OrchTile(color = MaterialTheme.colorScheme.primaryContainer, contentColor = colors.accentInk) {
                             Symbol(Symbols.Add, contentDescription = null, size = 22.dp)
@@ -801,7 +788,15 @@ fun WorkspacePickerSheet(
                     modifier = Modifier
                         .clickable(role = Role.Button, onClick = onNewWorkspace)
                         .padding(horizontal = 8.dp)
-                )
+                ) {
+                    Text(
+                        text = "New workspace",
+                        style = OrchTextStyles.RowTitle,
+                        color = colors.accentInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -820,15 +815,6 @@ private fun PickerRow(
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = OrchTextStyles.RowTitle,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
         supportingContent = {
             Text(
                 text = subtitle,
@@ -854,7 +840,15 @@ private fun PickerRow(
         modifier = Modifier
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp)
-    )
+    ) {
+        Text(
+            text = title,
+            style = OrchTextStyles.RowTitle,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable

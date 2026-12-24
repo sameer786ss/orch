@@ -5,8 +5,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -372,9 +370,7 @@ fun Composer(
             shape = stackShape(stackPosition(segmentIndex, segmentCount)),
             color = scheme.surfaceContainer,
             contentColor = scheme.onSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize()
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = if (expanded) {
@@ -467,7 +463,7 @@ fun Composer(
                         }
                     }
                 }
-                AnimatedVisibility(visible = expanded) {
+                if (expanded) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -650,7 +646,7 @@ private fun ModelGroup(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (showEffort && effort != null) {
+        if (showEffort) {
             Box {
                 Button(
                     onClick = { menuOpen = true },

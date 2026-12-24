@@ -176,13 +176,6 @@ fun NewWorkspaceSheet(
                 onSubmit = submit
             )
             ListItem(
-                headlineContent = {
-                    Text(
-                        text = "Start with an empty Git repo",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (canInitGit) scheme.onSurface else colors.textTertiary
-                    )
-                },
                 supportingContent = {
                     Text(
                         text = "Only when no repository is set",
@@ -206,7 +199,13 @@ fun NewWorkspaceSheet(
                         role = Role.Switch,
                         onValueChange = { initGit = it }
                     )
-            )
+            ) {
+                Text(
+                    text = "Start with an empty Git repo",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (canInitGit) scheme.onSurface else colors.textTertiary
+                )
+            }
             if (workspaceError != null) {
                 OrchNotice(text = workspaceError, isError = true)
             }

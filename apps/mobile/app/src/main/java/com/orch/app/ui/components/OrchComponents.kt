@@ -246,7 +246,6 @@ fun OrchListScaffold(
     topBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
-    imeInsets: Boolean = false,
     bottomBar: @Composable () -> Unit = {},
     content: @Composable BoxScope.(topPadding: Dp) -> Unit
 ) {
@@ -264,11 +263,7 @@ fun OrchListScaffold(
                 bottomBar()
             }
         },
-        contentWindowInsets = if (imeInsets) {
-            WindowInsets.ime.union(WindowInsets.navigationBars)
-        } else {
-            WindowInsets(0)
-        },
+        contentWindowInsets = WindowInsets(0),
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->
         Box(

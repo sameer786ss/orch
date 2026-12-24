@@ -255,7 +255,7 @@ fun OrchTabBar(
                     Symbol(
                         glyph = tab.glyph,
                         contentDescription = tab.label,
-                        size = 22.dp,
+                        size = 26.dp,
                         filled = isSelected
                     )
                 },

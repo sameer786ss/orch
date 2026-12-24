@@ -387,14 +387,13 @@ private fun StepTarget(
     val scheme = MaterialTheme.colorScheme
     val filename = display.filename
     if (display.connector == null && filename != null) {
-        val path = display.fullPath
-        val clickable = display.opensArtifact && path != null
+        val openPath = display.fullPath?.takeIf { display.opensArtifact }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = modifier
                 .clip(MaterialTheme.shapes.extraSmall)
-                .then(if (clickable && path != null) Modifier.clickable(role = Role.Button) { onOpenFile(path) } else Modifier)
+                .then(if (openPath != null) Modifier.clickable(role = Role.Button) { onOpenFile(openPath) } else Modifier)
                 .padding(vertical = 2.dp)
         ) {
             FileIcon(name = filename, size = 15.dp)

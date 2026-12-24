@@ -220,15 +220,6 @@ fun WorkspaceRow(
     val highlight = SpanStyle(color = colors.accentInk, fontWeight = FontWeight.SemiBold)
     val title = remember(entry.label, query, highlight) { highlightMatches(entry.label, query.trim(), highlight) }
     ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = OrchTextStyles.RowTitle,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
         supportingContent = {
             Text(
                 text = workspaceSummarySubtitle(entry, activity),
@@ -263,5 +254,13 @@ fun WorkspaceRow(
         modifier = modifier
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 6.dp)
-    )
+    ) {
+        Text(
+            text = title,
+            style = OrchTextStyles.RowTitle,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }

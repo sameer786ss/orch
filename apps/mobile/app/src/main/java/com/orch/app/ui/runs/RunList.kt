@@ -85,15 +85,6 @@ fun RunRow(
     val highlight = SpanStyle(color = colors.accentInk, fontWeight = FontWeight.SemiBold)
     val title = remember(session.title, query, highlight) { highlightMatches(session.displayTitle(), query.trim(), highlight) }
     ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = OrchTextStyles.RowTitle,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
         supportingContent = if (subtitle != null) {
             {
                 Text(
@@ -123,7 +114,15 @@ fun RunRow(
         modifier = modifier
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 6.dp)
-    )
+    ) {
+        Text(
+            text = title,
+            style = OrchTextStyles.RowTitle,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 fun LazyListScope.runSections(

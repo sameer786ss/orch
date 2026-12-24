@@ -84,7 +84,6 @@ fun WorkspaceScreen(
     val hasMenu = openRepo != null || !entry.isDefault
 
     OrchListScaffold(
-        imeInsets = true,
         snackbarHostState = snackbarHostState,
         topBar = {
             OrchTopBar(

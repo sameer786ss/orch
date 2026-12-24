@@ -69,7 +69,6 @@ fun SearchScreen(
     }
 
     OrchListScaffold(
-        imeInsets = true,
         topBar = {
             OrchTopBar(
                 leading = {

@@ -364,15 +364,6 @@ private fun ConnectorRow(
     val def = item.definition
     val canDisconnect = item.connected && item.accountId != null && !item.busy
     ListItem(
-        headlineContent = {
-            Text(
-                text = def.name,
-                style = OrchTextStyles.RowTitle,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
         supportingContent = if (def.description.isNotBlank()) {
             {
                 Text(
@@ -413,7 +404,15 @@ private fun ConnectorRow(
         modifier = modifier
             .then(if (canDisconnect) Modifier.clickable(role = Role.Button, onClick = onRequestDisconnect) else Modifier)
             .padding(horizontal = 6.dp)
-    )
+    ) {
+        Text(
+            text = def.name,
+            style = OrchTextStyles.RowTitle,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable

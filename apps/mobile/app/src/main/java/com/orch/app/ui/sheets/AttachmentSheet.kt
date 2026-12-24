@@ -56,9 +56,6 @@ fun AttachmentSheet(
             SourceTarget(glyph = Symbols.AlternateEmail, label = "Mention file", onClick = onMentionFile)
         }
         ListItem(
-            headlineContent = {
-                Text(text = "Connectors", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-            },
             leadingContent = {
                 Symbol(glyph = Symbols.Extension, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
             },
@@ -83,7 +80,9 @@ fun AttachmentSheet(
             modifier = Modifier
                 .clickable(role = Role.Button, onClick = onOpenConnectors)
                 .padding(horizontal = 8.dp)
-        )
+        ) {
+            Text(text = "Connectors", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+        }
     }
 }
 

@@ -309,6 +309,7 @@ fun OrchApp(
         modifier = Modifier
             .fillMaxSize()
             .background(scheme.background)
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         AnimatedContent(
             targetState = route,
@@ -497,11 +498,7 @@ private fun HomeTabs(
         derivedStateOf { imeInsets.getBottom(density) > 0 }
     }
     val motion = MaterialTheme.motionScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = tab,
             transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
