@@ -65,3 +65,7 @@ captures/
 *.apk
 *.aab
 *.ap_
+
+# Rust & Tauri
+target/
+apps/desktop/src-tauri/gen/
