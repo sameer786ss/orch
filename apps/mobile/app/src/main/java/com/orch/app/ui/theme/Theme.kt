@@ -4,7 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Shapes
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -31,7 +31,6 @@ enum class ThemeMode(val key: String, val label: String) {
 @Immutable
 data class OrchAdaptiveInfo(
     val isExpandedLayout: Boolean = false,
-    val isMediumOrWider: Boolean = false,
 )
 
 val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
@@ -53,9 +52,6 @@ object OrchDimens {
 
 object OrchShapes {
     val Sheet = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-    val Bubble = RoundedCornerShape(22.dp)
-    val Code = RoundedCornerShape(18.dp)
-    val Tile = RoundedCornerShape(14.dp)
     val Menu = RoundedCornerShape(24.dp)
     val SegmentOuter = 28.dp
     val SegmentInner = 8.dp
@@ -64,18 +60,16 @@ object OrchShapes {
 @Composable
 private fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
     val sizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
-    val isMediumWidth = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
     val isExpandedWidth = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
     val isMediumOrTallerHeight = sizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
-    return remember(isMediumWidth, isExpandedWidth, isMediumOrTallerHeight) {
+    return remember(isExpandedWidth, isMediumOrTallerHeight) {
         OrchAdaptiveInfo(
             isExpandedLayout = isExpandedWidth && isMediumOrTallerHeight,
-            isMediumOrWider = isMediumWidth,
         )
     }
 }
 
-private val OrchMaterialShapes = Shapes(
+private val OrchMaterialShapes = androidx.compose.material3.Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
@@ -183,6 +177,21 @@ fun OrchTheme(
             motionScheme = MotionScheme.expressive(),
             shapes = OrchMaterialShapes,
             typography = OrchTypography,
+            content = content
+        )
+    }
+}
+
+/**
+ * Lightweight color-scheme override for forced-dark surfaces (e.g. Terminal) without
+ * re-evaluating adaptive window info or re-wrapping [MaterialExpressiveTheme].
+ */
+@Composable
+fun OrchDarkColorsOverlay(content: @Composable () -> Unit) {
+    val colorScheme = remember { DarkOrchColors.toColorScheme(darkTheme = true) }
+    CompositionLocalProvider(LocalOrchColors provides DarkOrchColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
             content = content
         )
     }

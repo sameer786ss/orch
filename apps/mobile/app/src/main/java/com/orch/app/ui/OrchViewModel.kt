@@ -112,6 +112,7 @@ class OrchViewModel(
     val chat: StateFlow<ChatUi> get() = chatController.chat
     val attachments: StateFlow<List<PendingAttachment>> get() = chatController.attachments
     val dictationUi: StateFlow<DictationUi> get() = chatController.dictationUi
+    val dictationLevels: StateFlow<List<Float>> get() = chatController.dictationLevels
     val dictationCommands: Flow<DictationCommand> get() = chatController.dictationCommands
     val files: StateFlow<FilesUi> get() = workspaceController.files
     val connectors: StateFlow<ConnectorsUi> get() = connectorsController.connectors
@@ -168,6 +169,7 @@ class OrchViewModel(
             val savedEffortDeferred = async { preferences.thinkingEffort(uid).first() }
             val boot = runCatchingSuspend { core.api.bootstrap() }
                 .onFailure { err ->
+                    sessionsController.failBootstrapSync()
                     if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
                         authManager.signOut(err.message)
                         return@onFailure

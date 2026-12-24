@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -25,11 +24,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -56,7 +57,7 @@ import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchLoader
-import com.orch.app.ui.components.OrchMenuItem
+import com.orch.app.ui.components.orchTextFieldColors
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchShapes
@@ -233,21 +234,40 @@ private fun ApprovalContent(
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp
                 ) {
-                    OrchMenuItem(
-                        glyph = Symbols.Terminal,
-                        title = "Always allow this command",
-                        detail = interaction.command.lineSequence().firstOrNull()?.trim().orEmpty(),
-                        monoDetail = true,
+                    DropdownMenuItem(
+                        leadingIcon = { Symbol(Symbols.Terminal, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(text = "Always allow this command", style = OrchTextStyles.StatusPlain, color = scheme.onSurface)
+                                Text(
+                                    text = interaction.command.lineSequence().firstOrNull()?.trim().orEmpty(),
+                                    style = OrchTextStyles.CodeSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
                         modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
                         onClick = {
                             menuOpen = false
                             onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND)
                         }
                     )
-                    OrchMenuItem(
-                        glyph = Symbols.DeployedCode,
-                        title = "Always allow in $workspaceName",
-                        detail = "Any command in this workspace",
+                    DropdownMenuItem(
+                        leadingIcon = { Symbol(Symbols.DeployedCode, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(text = "Always allow in $workspaceName", style = OrchTextStyles.StatusPlain, color = scheme.onSurface)
+                                Text(
+                                    text = "Any command in this workspace",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
                         modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
                         onClick = {
                             menuOpen = false
@@ -276,7 +296,6 @@ private fun QuestionContent(
     var selected by rememberSaveable(interaction.id) { mutableStateOf<String?>(null) }
     var custom by rememberSaveable(interaction.id) { mutableStateOf(!hasOptions) }
     val answerState = key(interaction.id) { rememberTextFieldState() }
-    val isCustomEmpty by remember(answerState) { derivedStateOf { answerState.text.isBlank() } }
     val hasAnswer by remember(custom, selected, answerState) {
         derivedStateOf {
             if (custom) answerState.text.isNotBlank() else !selected.isNullOrBlank()
@@ -336,37 +355,25 @@ private fun QuestionContent(
         }
         if (allowCustom) {
             AnimatedVisibility(visible = custom) {
-                BasicTextField(
+                TextField(
                     state = answerState,
                     enabled = !submitting,
                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    placeholder = {
+                        Text(
+                            text = "Type your answer",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textTertiary
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Send
                     ),
                     onKeyboardAction = KeyboardActionHandler { send() },
-                    decorator = { inner ->
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(MaterialTheme.shapes.large)
-                                .background(scheme.surfaceContainerHigh)
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            if (isCustomEmpty) {
-                                Text(
-                                    text = "Type your answer",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textTertiary
-                                )
-                            }
-                            inner()
-                        }
-                    },
+                    shape = MaterialTheme.shapes.large,
+                    colors = orchTextFieldColors(scheme.surfaceContainerHigh),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
@@ -398,25 +405,32 @@ private fun OptionRow(
     glyph: String? = null,
     content: @Composable () -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(MaterialTheme.shapes.large)
             .background(if (selected) scheme.surfaceContainerHigh else Color.Transparent)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Symbol(
-            glyph = glyph ?: if (selected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
-            contentDescription = null,
-            size = 20.dp,
-            tint = if (selected) scheme.primary else colors.textTertiary
-        )
+        if (glyph != null) {
+            Symbol(
+                glyph = glyph,
+                contentDescription = null,
+                size = 20.dp,
+                tint = if (selected) scheme.primary else OrchTheme.colors.textTertiary
+            )
+        } else {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled
+            )
+        }
         Box(modifier = Modifier.weight(1f)) { content() }
     }
 }

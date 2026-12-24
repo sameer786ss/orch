@@ -1,24 +1,30 @@
 package com.orch.app.ui.workspaces
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +32,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -42,20 +49,18 @@ import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchListScaffold
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
-import com.orch.app.ui.components.OrchRow
-import com.orch.app.ui.components.OrchRowSubtitle
-import com.orch.app.ui.components.OrchRowTitle
-import com.orch.app.ui.components.OrchStatusDot
+import com.orch.app.ui.components.OrchRunStatusIndicator
 import com.orch.app.ui.components.OrchSwipeToDelete
 import com.orch.app.ui.components.OrchTile
-import com.orch.app.ui.home.BottomPill
+import com.orch.app.ui.components.highlightMatches
+import com.orch.app.ui.components.orchTextFieldColors
 import com.orch.app.ui.home.HomeTopBar
 import com.orch.app.ui.home.LargeTitle
 import com.orch.app.ui.home.UserIdentity
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.runs.highlightMatches
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 
 @Composable
@@ -81,7 +86,6 @@ fun WorkspacesScreen(
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingEntry = remember(entries, pendingDelete) { entries.findEntry(pendingDelete) }
     val urlState = rememberTextFieldState()
-    val isUrlEmpty by remember(urlState) { derivedStateOf { urlState.text.isEmpty() } }
     val submitUrl = {
         val url = urlState.text.toString().trim().takeIf { it.isNotEmpty() }
         urlState.clearText()
@@ -100,49 +104,49 @@ fun WorkspacesScreen(
             )
         },
         bottomBar = {
-            BottomPill(modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            TextField(
+                state = urlState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                textStyle = MaterialTheme.typography.bodyLarge,
+                placeholder = {
+                    Text(
+                        text = "Paste a Git URL to add one",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
                     Symbol(glyph = Symbols.Link, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
-                }
-                BasicTextField(
-                    state = urlState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Go
-                    ),
-                    onKeyboardAction = KeyboardActionHandler { submitUrl() },
-                    decorator = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (isUrlEmpty) {
-                                Text(
-                                    text = "Paste a Git URL to add one",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.textTertiary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp)
-                )
-                OrchIconButton(
-                    glyph = Symbols.Add,
-                    contentDescription = "New workspace",
-                    onClick = submitUrl,
-                    size = 40.dp,
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary
-                )
-            }
+                },
+                trailingIcon = {
+                    OrchIconButton(
+                        glyph = Symbols.Add,
+                        contentDescription = "New workspace",
+                        onClick = submitUrl,
+                        size = 40.dp,
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Go
+                ),
+                onKeyboardAction = KeyboardActionHandler { submitUrl() },
+                shape = CircleShape,
+                colors = orchTextFieldColors(scheme.surfaceContainer),
+                contentPadding = TextFieldDefaults.contentPaddingWithoutLabel(top = 12.dp, bottom = 12.dp),
+                modifier = Modifier
+                    .widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)
+            )
         }
     ) { topBarInset ->
         LazyColumn(
@@ -215,25 +219,49 @@ fun WorkspaceRow(
     val scheme = MaterialTheme.colorScheme
     val highlight = SpanStyle(color = colors.accentInk, fontWeight = FontWeight.SemiBold)
     val title = remember(entry.label, query, highlight) { highlightMatches(entry.label, query.trim(), highlight) }
-    OrchRow(
-        onClick = onClick,
-        minHeight = 70.dp,
-        modifier = modifier.background(scheme.background),
-        leading = {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = OrchTextStyles.RowTitle,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        supportingContent = {
+            Text(
+                text = workspaceSummarySubtitle(entry, activity),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingContent = {
             OrchTile {
                 WorkspaceGlyph(entry = entry)
             }
         },
-        trailing = {
-            when {
-                deleting -> OrchLoader(size = 16.dp, color = scheme.error)
-                (activity?.waiting ?: 0) > 0 -> OrchStatusDot()
-                (activity?.running ?: 0) > 0 -> OrchLoader(size = 15.dp)
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (deleting) {
+                    OrchLoader(size = 16.dp, color = scheme.error)
+                } else {
+                    OrchRunStatusIndicator(
+                        waiting = (activity?.waiting ?: 0) > 0,
+                        running = (activity?.running ?: 0) > 0
+                    )
+                }
+                Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
             }
-            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
-        }
-    ) {
-        OrchRowTitle(text = title)
-        OrchRowSubtitle(text = "${workspaceSubtitle(entry)} · ${activitySummary(activity)}")
-    }
+        },
+        colors = ListItemDefaults.colors(containerColor = scheme.background),
+        modifier = modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp)
+    )
 }

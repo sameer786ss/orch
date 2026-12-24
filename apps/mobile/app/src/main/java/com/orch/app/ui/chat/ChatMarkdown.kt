@@ -100,16 +100,15 @@ fun ChatMarkdown(
     }
     val containerColor = scheme.surfaceContainer
     val dividerColor = scheme.surfaceContainerHigh
-    val defaultColors = markdownColor(
+    val markdownColors = markdownColor(
         text = color,
         codeBackground = containerColor,
         inlineCodeBackground = Color.Transparent,
         dividerColor = dividerColor,
         tableBackground = containerColor
     )
-    val markdownColors = remember(color, containerColor, dividerColor) { defaultColors }
 
-    val defaultTypography = markdownTypography(
+    val markdownTypography = markdownTypography(
         h1 = styles.h1,
         h2 = styles.h2,
         h3 = styles.h3,
@@ -127,9 +126,8 @@ fun ChatMarkdown(
         textLink = linkStyles,
         table = styles.table
     )
-    val markdownTypography = remember(styles, linkStyles) { defaultTypography }
 
-    val defaultPadding = markdownPadding(
+    val padding = markdownPadding(
         block = if (compact) 4.dp else 6.dp,
         list = if (compact) 2.dp else 3.dp,
         listItemTop = if (compact) 1.dp else 2.dp,
@@ -139,7 +137,6 @@ fun ChatMarkdown(
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)
     )
-    val padding = remember(compact) { defaultPadding }
 
     val syntax = colors.syntax
     val components = remember(syntax) {
@@ -175,7 +172,7 @@ fun ChatMarkdown(
     }
 
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
-        val state = rememberMarkdownState(text, retainState = true, immediate = true)
+        val state = rememberMarkdownState(text, retainState = true, immediate = false)
         Markdown(
             markdownState = state,
             colors = markdownColors,

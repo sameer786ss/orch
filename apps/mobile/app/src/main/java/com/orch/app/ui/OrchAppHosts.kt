@@ -249,7 +249,7 @@ internal fun ChatPaneHost(
             vm.workspace.map { it.workspaces }.distinctUntilChanged(),
             vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
         ) { workspaces, key ->
-            workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == key }?.repoUrl
+            workspaces.findByUri(key)?.repoUrl
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null)
 
@@ -300,6 +300,7 @@ internal fun ChatPaneHost(
         thinkingEffort = modelUi.thinkingEffort,
         submittingInteractions = submittingInteractions,
         dictation = dictation,
+        dictationLevels = vm.dictationLevels,
         dictationCommands = vm.dictationCommands,
         composerRequests = composerRequests,
         snackbarHostState = snackbarHostState,
@@ -356,11 +357,26 @@ private fun rememberToolsTarget(vm: OrchViewModel, toolsWorkspaceUri: String?): 
 }
 
 @Composable
+private fun rememberMentionHandler(
+    vm: OrchViewModel,
+    active: Boolean,
+    artifactState: ArtifactState,
+    onInsertMention: (String) -> Unit
+): ((String) -> Unit)? {
+    if (!active) return null
+    val chatWorkspaceKey by remember(vm) {
+        vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = normalizeWorkspacePath(vm.chat.value.workspaceUri))
+    val artifactWorkspaceKey = (artifactState as? ArtifactState.Ready)?.workspace?.let { normalizeWorkspacePath(it) }
+    return if (artifactWorkspaceKey == chatWorkspaceKey) onInsertMention else null
+}
+
+@Composable
 internal fun DockedInspectorHost(
     vm: OrchViewModel,
     sheet: Sheet,
     selectedWorkKey: String?,
-    onMention: ((String) -> Unit)?,
+    onInsertMention: (String) -> Unit,
     onDismissSheet: () -> Unit
 ) {
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
@@ -391,9 +407,7 @@ internal fun DockedInspectorHost(
         label = "dockedPanel"
     ) {
         val activePanel = panel ?: lastPanel ?: return@AnimatedVisibility
-        val chatWorkspace by remember(vm) {
-            vm.chat.map { it.workspaceUri to it.workspaceName }.distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to vm.chat.value.workspaceName)
+        val chatTarget = rememberToolsTarget(vm, toolsWorkspaceUri = null)
 
         Box(
             modifier = Modifier
@@ -411,28 +425,28 @@ internal fun DockedInspectorHost(
                     saving = artifactUi.saving,
                     docked = true,
                     onSave = vm.workspaceController::saveArtifact,
-                    onMention = onMention,
+                    onMention = rememberMentionHandler(vm, active = true, artifactState = artifactUi.state, onInsertMention = onInsertMention),
                     onDismiss = vm.workspaceController::closeArtifact
                 )
                 DockedPanel.Files -> {
                     val files by vm.files.collectAsStateWithLifecycle()
                     FilesPanelContent(
-                        workspaceLabel = chatWorkspace.second,
-                        workspaceUri = chatWorkspace.first,
+                        workspaceLabel = chatTarget.label,
+                        workspaceUri = chatTarget.uri,
                         files = files,
                         changedPaths = rememberChangedPaths(vm),
                         docked = true,
-                        onBrowse = { path, query -> vm.workspaceController.browseFiles(chatWorkspace.first, path, query) },
+                        onBrowse = { path, query -> vm.workspaceController.browseFiles(chatTarget.uri, path, query) },
                         onNavigateUp = vm.workspaceController::browseUp,
-                        onOpen = { path -> vm.workspaceController.openFile(chatWorkspace.first, path) },
+                        onOpen = { path -> vm.workspaceController.openFile(chatTarget.uri, path) },
                         onDismiss = onDismissSheet
                     )
                 }
                 DockedPanel.Terminal -> {
                     val terminal by vm.terminalState.collectAsStateWithLifecycle()
                     TerminalPanelContent(
-                        workspaceLabel = chatWorkspace.second,
-                        workspaceUri = chatWorkspace.first,
+                        workspaceLabel = chatTarget.label,
+                        workspaceUri = chatTarget.uri,
                         terminal = terminal,
                         onConnect = vm.workspaceController::connectTerminal,
                         onResize = vm.workspaceController::resizeTerminal,
@@ -615,14 +629,15 @@ internal fun SheetsHost(
 @Composable
 internal fun ArtifactHost(
     vm: OrchViewModel,
-    onMention: ((String) -> Unit)?
+    chatOpen: Boolean,
+    onInsertMention: (String) -> Unit
 ) {
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
     ArtifactSheet(
         state = artifactUi.state,
         saving = artifactUi.saving,
         onSave = vm.workspaceController::saveArtifact,
-        onMention = onMention,
+        onMention = rememberMentionHandler(vm, active = chatOpen, artifactState = artifactUi.state, onInsertMention = onInsertMention),
         onDismiss = vm.workspaceController::closeArtifact
     )
 }

@@ -49,12 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchSentry
-import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.ui.chat.ComposerRequest
 import com.orch.app.ui.home.HomeTab
 import com.orch.app.ui.home.LaunchAction
@@ -66,8 +64,6 @@ import com.orch.app.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 
 private sealed interface Route {
@@ -188,11 +184,13 @@ fun OrchApp(
         if (chatOpen) closeChat()
         closeWorkspace()
         if (searchOpen) closeSearch()
+        sheet = Sheet.None
         tab = target
     }
 
     fun openRun(threadId: String) {
         closeChatTools()
+        sheet = Sheet.None
         routeStates.removeState(Route.Chat.key)
         vm.chatController.openThread(threadId)
         chatOpen = true
@@ -200,6 +198,7 @@ fun OrchApp(
 
     fun launch(workspaceUri: String?, action: LaunchAction) {
         closeChatTools()
+        sheet = Sheet.None
         routeStates.removeState(Route.Chat.key)
         vm.workspaceController.openNewChatInWorkspace(workspaceUri)
         chatOpen = true
@@ -230,6 +229,7 @@ fun OrchApp(
 
     fun openChatTool(tool: Sheet) {
         toolsWorkspaceUri = null
+        selectedWorkKey = null
         if (isExpanded) {
             val showingSame = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == tool
             vm.workspaceController.closeArtifact()
@@ -296,18 +296,11 @@ fun OrchApp(
         vm.chatController.addAttachments(it)
     }
 
-    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
-    val chatWorkspaceKey by remember(vm) {
-        vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = normalizeWorkspacePath(vm.chat.value.workspaceUri))
-    val artifactWorkspaceKey = (artifactUi.state as? ArtifactState.Ready)?.workspace?.let { normalizeWorkspacePath(it) }
-    val mention: ((String) -> Unit)? = if (chatOpen && artifactWorkspaceKey == chatWorkspaceKey) {
+    val onInsertMention: (String) -> Unit = remember(vm, composerChannel) {
         { path ->
             vm.workspaceController.closeArtifact()
             composerChannel.trySend(ComposerRequest.Insert("@$path "))
         }
-    } else {
-        null
     }
 
     val scheme = MaterialTheme.colorScheme
@@ -420,7 +413,7 @@ fun OrchApp(
                                     vm = vm,
                                     sheet = sheet,
                                     selectedWorkKey = selectedWorkKey,
-                                    onMention = mention,
+                                    onInsertMention = onInsertMention,
                                     onDismissSheet = {
                                         sheet = Sheet.None
                                         selectedWorkKey = null
@@ -474,7 +467,11 @@ fun OrchApp(
     )
 
     if (!(isExpanded && chatOpen)) {
-        ArtifactHost(vm = vm, onMention = mention)
+        ArtifactHost(
+            vm = vm,
+            chatOpen = chatOpen,
+            onInsertMention = onInsertMention
+        )
     }
 }
 

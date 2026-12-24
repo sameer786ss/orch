@@ -62,8 +62,10 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 private val Whitespace = Regex("\\s+")
@@ -457,7 +459,9 @@ private fun CompactionLine(block: TimelineBlock.Compaction) {
 private fun formatMessageTime(ts: Long?): String? {
     if (ts == null || ts <= 0L) return null
     val ms = if (ts < 10_000_000_000L) ts * 1000L else ts
-    return DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))
+    return DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        .withLocale(Locale.getDefault())
+        .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 }
 
 @Composable

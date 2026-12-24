@@ -1,17 +1,23 @@
 package com.orch.app.ui.runs
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.RunStatus
@@ -19,16 +25,14 @@ import com.orch.app.protocol.model.TaskStepStatus
 import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.components.OrchConfirmSheet
-import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchMeta
-import com.orch.app.ui.components.OrchRow
-import com.orch.app.ui.components.OrchRowSubtitle
-import com.orch.app.ui.components.OrchRowTitle
+import com.orch.app.ui.components.OrchRunStatusIndicator
 import com.orch.app.ui.components.OrchSectionLabel
-import com.orch.app.ui.components.OrchStatusDot
 import com.orch.app.ui.components.OrchSwipeToDelete
 import com.orch.app.ui.components.formatRelativeTime
+import com.orch.app.ui.components.highlightMatches
 import com.orch.app.ui.sessionUpdatedMillis
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 
 enum class RunGroup(val label: String) {
@@ -51,21 +55,6 @@ fun taskProgressLabel(status: ThreadStatus): String {
     val done = status.steps.count { it.status == TaskStepStatus.COMPLETED }
     val active = status.steps.firstOrNull { it.status == TaskStepStatus.IN_PROGRESS }?.title
     return listOfNotNull(active, "$done/${status.steps.size}").joinToString(" · ")
-}
-
-fun highlightMatches(text: String, query: String, style: SpanStyle): AnnotatedString {
-    if (query.isBlank()) return AnnotatedString(text)
-    return buildAnnotatedString {
-        var start = 0
-        while (start < text.length) {
-            val index = text.indexOf(query, startIndex = start, ignoreCase = true)
-            if (index < 0) break
-            append(text, start, index)
-            withStyle(style) { append(text, index, index + query.length) }
-            start = index + query.length
-        }
-        if (start < text.length) append(text, start, text.length)
-    }
 }
 
 private fun runSubtitle(session: ThreadSummary, group: RunGroup, showWorkspace: Boolean): String? {
@@ -95,26 +84,46 @@ fun RunRow(
     val subtitle = runSubtitle(session, group, showWorkspace)
     val highlight = SpanStyle(color = colors.accentInk, fontWeight = FontWeight.SemiBold)
     val title = remember(session.title, query, highlight) { highlightMatches(session.displayTitle(), query.trim(), highlight) }
-    OrchRow(
-        onClick = onClick,
-        modifier = modifier.background(scheme.background),
-        trailing = {
-            if (time != null) OrchMeta(text = time)
-            when (group) {
-                RunGroup.NeedsYou -> OrchStatusDot()
-                RunGroup.Running -> OrchLoader(size = 15.dp)
-                RunGroup.Recent -> Unit
-            }
-        }
-    ) {
-        OrchRowTitle(text = title)
-        if (subtitle != null) {
-            OrchRowSubtitle(
-                text = subtitle,
-                color = if (group == RunGroup.NeedsYou) colors.accentInk else scheme.onSurfaceVariant
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = OrchTextStyles.RowTitle,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-    }
+        },
+        supportingContent = if (subtitle != null) {
+            {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (group == RunGroup.NeedsYou) colors.accentInk else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            null
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (time != null) OrchMeta(text = time)
+                OrchRunStatusIndicator(
+                    waiting = group == RunGroup.NeedsYou,
+                    running = group == RunGroup.Running
+                )
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = scheme.background),
+        modifier = modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp)
+    )
 }
 
 fun LazyListScope.runSections(

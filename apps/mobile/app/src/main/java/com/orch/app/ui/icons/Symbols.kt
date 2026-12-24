@@ -86,7 +86,6 @@ object Symbols {
     const val Palette: String = "\uE40A"
     const val PhotoLibrary: String = "\uE413"
     const val PowerSettingsNew: String = "\uF8C7"
-    const val RadioButtonChecked: String = "\uE837"
     const val RadioButtonUnchecked: String = "\uE836"
     const val Refresh: String = "\uE5D5"
     const val Search: String = "\uEF7A"

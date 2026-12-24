@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -101,11 +102,16 @@ fun HomeTopBar(
                 contentDescription = stringResource(R.string.app_name),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .padding(start = 6.dp, end = 4.dp)
+                    .padding(start = 14.dp, end = 6.dp)
                     .size(30.dp)
             )
-            leading()
-            Spacer(Modifier.weight(1f))
+        },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                content = leading
+            )
         },
         actions = {
             actions()
@@ -113,6 +119,7 @@ fun HomeTopBar(
                 photoUrl = user.photoUrl,
                 fallbackLabel = user.label,
                 modifier = Modifier
+                    .padding(end = 8.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .clickable(onClickLabel = "Account", role = Role.Button, onClick = onAccount)
@@ -237,7 +244,7 @@ fun OrchTabBar(
         windowInsets = WindowInsets(0),
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .heightIn(min = 64.dp)
     ) {
         HomeTab.entries.forEach { tab ->
             val isSelected = tab == selected
@@ -247,23 +254,14 @@ fun OrchTabBar(
                 icon = {
                     Symbol(
                         glyph = tab.glyph,
-                        contentDescription = null,
+                        contentDescription = tab.label,
                         size = 22.dp,
                         filled = isSelected
-                    )
-                },
-                label = {
-                    Text(
-                        text = tab.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = scheme.onSurface,
                     unselectedIconColor = scheme.onSurfaceVariant,
-                    selectedTextColor = scheme.onSurface,
-                    unselectedTextColor = scheme.onSurfaceVariant,
                     indicatorColor = scheme.surfaceContainerHigh
                 )
             )

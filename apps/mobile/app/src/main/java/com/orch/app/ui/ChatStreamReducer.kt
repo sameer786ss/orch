@@ -63,7 +63,7 @@ data class ChatUi(
 }
 
 internal const val DICTATION_LEVEL_BARS = 22
-private val EmptyDictationLevels = List(DICTATION_LEVEL_BARS) { 0f }
+internal val EmptyDictationLevels = List(DICTATION_LEVEL_BARS) { 0f }
 
 @Immutable
 data class DictationUi(
@@ -71,7 +71,6 @@ data class DictationUi(
     val connecting: Boolean = false,
     val stopping: Boolean = false,
     val elapsedSeconds: Int = 0,
-    val levels: List<Float> = EmptyDictationLevels,
 ) {
     val listening: Boolean
         get() = recording || connecting || stopping

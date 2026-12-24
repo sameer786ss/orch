@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
@@ -34,9 +36,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -112,6 +118,7 @@ fun ArtifactSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtifactPanelContent(
     state: ArtifactState,
@@ -126,21 +133,21 @@ fun ArtifactPanelContent(
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val ready = state as? ArtifactState.Ready
-    var pendingSave by remember { mutableStateOf<ArtifactState.Ready?>(null) }
+    var awaitingSave by rememberSaveable(ready?.sourceKey) { mutableStateOf(false) }
     var launchError by remember(state) { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
-        val target = pendingSave
-        pendingSave = null
-        if (uri != null && target != null) onSave(target, uri)
+        val shouldSave = awaitingSave
+        awaitingSave = false
+        if (uri != null && shouldSave && ready != null) onSave(ready, uri)
     }
     val download: () -> Unit = {
         if (ready != null && !saving) {
-            pendingSave = ready
+            awaitingSave = true
             launchError = null
             runCatching {
                 launcher.launch(ready.name to ready.mime.ifBlank { DefaultMime })
             }.onFailure { err ->
-                pendingSave = null
+                awaitingSave = false
                 OrchSentry.captureError(err, area = "ui", action = "artifact_create_document")
                 launchError = "Couldn't open the file picker."
             }
@@ -168,75 +175,74 @@ fun ArtifactPanelContent(
     val mention = onMention?.takeIf { ready != null && isRemote }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(OrchDimens.BarHeight)
-                .padding(horizontal = 14.dp)
-        ) {
-            OrchIconButton(
-                glyph = if (docked) Symbols.Close else Symbols.ArrowBack,
-                contentDescription = "Close file",
-                onClick = onDismiss,
-                autoMirror = !docked
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FileIcon(name = name, size = 16.dp)
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.StartEllipsis
-                    )
-                }
-            }
-            if (ready != null) {
-                OrchIconGroup {
-                    if (textContent != null) {
-                        OrchCopyButton(
-                            text = textContent.text,
-                            clipLabel = name,
-                            contentDescription = if (textContent.truncated) "Copy preview" else "Copy file",
-                            size = 40.dp,
-                            iconSize = 20.dp,
-                            tint = scheme.onSurface,
-                            resetKey = ready.sourceKey
+        TopAppBar(
+            windowInsets = WindowInsets(0),
+            expandedHeight = OrchDimens.BarHeight,
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            navigationIcon = {
+                OrchIconButton(
+                    glyph = if (docked) Symbols.Close else Symbols.ArrowBack,
+                    contentDescription = "Close file",
+                    onClick = onDismiss,
+                    autoMirror = !docked
+                )
+            },
+            title = {
+                Column(modifier = Modifier.padding(start = 2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FileIcon(name = name, size = 16.dp)
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    OrchIconGroupItem(
-                        contentDescription = if (saving) "Downloading" else "Download",
-                        onClick = download,
-                        enabled = !saving
-                    ) {
-                        if (saving) {
-                            OrchLoader(size = 18.dp, color = scheme.onSurface)
-                        } else {
-                            Symbol(Symbols.Download, contentDescription = null, size = 20.dp)
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis
+                        )
+                    }
+                }
+            },
+            actions = {
+                if (ready != null) {
+                    OrchIconGroup {
+                        if (textContent != null) {
+                            OrchCopyButton(
+                                text = textContent.text,
+                                clipLabel = name,
+                                contentDescription = if (textContent.truncated) "Copy preview" else "Copy file",
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                tint = scheme.onSurface,
+                                resetKey = ready.sourceKey
+                            )
+                        }
+                        OrchIconGroupItem(
+                            contentDescription = if (saving) "Downloading" else "Download",
+                            onClick = download,
+                            enabled = !saving
+                        ) {
+                            if (saving) {
+                                OrchLoader(size = 18.dp, color = scheme.onSurface)
+                            } else {
+                                Symbol(Symbols.Download, contentDescription = null, size = 20.dp)
+                            }
                         }
                     }
                 }
-            }
-        }
+            },
+            modifier = Modifier.padding(horizontal = 6.dp)
+        )
         launchError?.let { message ->
             OrchNotice(
                 text = message,
@@ -278,7 +284,7 @@ fun ArtifactPanelContent(
                     isError = true
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
-                    is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey)
+                    is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey, state.sizeBytes)
                     is ArtifactContent.Pdf -> PdfViewer(
                         file = content.file,
                         sourceKey = state.sourceKey,
@@ -353,15 +359,18 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 }
 
 @Composable
-private fun ImageViewer(file: File, name: String, sourceKey: String) {
+private fun ImageViewer(file: File, name: String, sourceKey: String, sizeBytes: Long?) {
     val context = LocalContext.current
-    var loading by remember(sourceKey, file.path) { mutableStateOf(true) }
-    var failed by remember(sourceKey, file.path) { mutableStateOf(false) }
-    val request = remember(context, file, sourceKey) {
+    val versionedKey = remember(sourceKey, sizeBytes, file.path, file.lastModified()) {
+        "$sourceKey:${sizeBytes ?: -1L}:${file.lastModified()}"
+    }
+    var loading by remember(versionedKey) { mutableStateOf(true) }
+    var failed by remember(versionedKey) { mutableStateOf(false) }
+    val request = remember(context, file, versionedKey) {
         ImageRequest.Builder(context)
             .data(file)
-            .memoryCacheKey(sourceKey)
-            .diskCacheKey(sourceKey)
+            .memoryCacheKey(versionedKey)
+            .diskCacheKey(versionedKey)
             .listener(
                 onStart = {
                     loading = true
@@ -577,15 +586,22 @@ private fun MarkdownPreview(text: String, bottomInset: Boolean) {
     }
 }
 
+private data class CodeData(
+    val lineCount: Int,
+    val maxLineChars: Int,
+    val chunks: List<CodeChunk>,
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CodeView(text: String, fileName: String, artifactKey: String, bottomInset: Boolean) {
     val palette = OrchTheme.colors.syntax
-    val chunks by produceState<Pair<Int, List<CodeChunk>>?>(null, artifactKey, text, fileName, palette) {
+    val data by produceState<CodeData?>(null, artifactKey, text, fileName, palette) {
         value = null
         value = withContext(Dispatchers.Default) {
             val lines = highlightCodeLines(text, fileName, palette)
             val built = ArrayList<CodeChunk>((lines.size + CodeChunkLines - 1) / CodeChunkLines)
+            var maxChars = 0
             var offset = 0
             while (offset < lines.size) {
                 val end = minOf(offset + CodeChunkLines, lines.size)
@@ -599,24 +615,30 @@ private fun CodeView(text: String, fileName: String, artifactKey: String, bottom
                     for (i in offset until end) {
                         if (i > offset) append('\n')
                         val line = lines[i]
+                        if (line.length > maxChars) maxChars = line.length
                         if (line.isEmpty()) append(' ') else append(line)
                     }
                 }
                 built += CodeChunk(startLineNumber = offset + 1, gutter = gutter, code = code)
                 offset = end
             }
-            lines.size to built
+            CodeData(lineCount = lines.size, maxLineChars = maxChars, chunks = built)
         }
     }
-    val ready = chunks
+    val ready = data
     if (ready == null) {
         OrchCenteredLoader()
         return
     }
-    val (lineCount, chunkList) = ready
-    val fontScale = LocalDensity.current.fontScale
-    val digits = lineCount.toString().length.coerceAtLeast(2)
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
+    val digits = ready.lineCount.toString().length.coerceAtLeast(2)
     val gutterWidth = remember(digits, fontScale) { (digits * 8f * fontScale + 14f).dp }
+    val textMeasurer = rememberTextMeasurer()
+    val minCodeWidth = remember(ready.maxLineChars, density, fontScale) {
+        val charWidthPx = textMeasurer.measure("M", style = CodeTextStyle).size.width
+        with(density) { (charWidthPx * ready.maxLineChars).toDp() }
+    }
     val horizontalScroll = key(artifactKey) { rememberScrollState() }
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
@@ -628,7 +650,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String, bottom
             contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 4.dp, bottom = if (bottomInset) 96.dp else 16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(chunkList, key = { _, chunk -> chunk.startLineNumber }) { _, chunk ->
+            itemsIndexed(ready.chunks, key = { _, chunk -> chunk.startLineNumber }) { _, chunk ->
                 Row(modifier = Modifier.fillMaxWidth()) {
                     DisableSelection {
                         Text(
@@ -640,15 +662,19 @@ private fun CodeView(text: String, fileName: String, artifactKey: String, bottom
                         )
                     }
                     Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = chunk.code,
-                        style = CodeTextStyle,
-                        color = scheme.onSurface,
-                        softWrap = false,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(horizontalScroll)
-                    )
+                    ) {
+                        Text(
+                            text = chunk.code,
+                            style = CodeTextStyle,
+                            color = scheme.onSurface,
+                            softWrap = false,
+                            modifier = Modifier.widthIn(min = minCodeWidth)
+                        )
+                    }
                 }
             }
         }

@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 
 fun sessionUpdatedMillis(iso: String?): Long =
     iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
@@ -21,12 +20,11 @@ class SessionsController(
     private val core: CoreBridge,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
 ) {
-    private val deleting: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val deletedTombstones: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val mutatedDuringRefresh = ConcurrentHashMap<String, ThreadSummary>()
+    private val deleting = HashSet<String>()
+    private val deletedTombstones = HashSet<String>()
+    private val mutatedDuringRefresh = HashMap<String, ThreadSummary>()
     private var refreshJob: Job? = null
     private var listGeneration: Int = 0
-    @Volatile
     private var refreshing = false
 
     fun beginBootstrapSync() {
@@ -35,6 +33,12 @@ class SessionsController(
         mutatedDuringRefresh.clear()
         deletedTombstones.clear()
         refreshing = true
+    }
+
+    fun failBootstrapSync() {
+        refreshing = false
+        mutatedDuringRefresh.clear()
+        deletedTombstones.clear()
     }
 
     fun applyInitialThreads(list: List<ThreadSummary>) {

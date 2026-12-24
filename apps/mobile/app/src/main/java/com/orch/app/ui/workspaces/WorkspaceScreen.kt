@@ -90,7 +90,6 @@ fun WorkspaceScreen(
             OrchTopBar(
                 leading = {
                     OrchIconButton(glyph = Symbols.ArrowBack, contentDescription = "Back", onClick = onBack, autoMirror = true)
-                    Spacer(Modifier.weight(1f))
                 },
                 actions = {
                     if (deleting) {

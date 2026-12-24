@@ -7,7 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +22,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -59,18 +64,16 @@ import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.OrchAvatar
+import com.orch.app.ui.components.OrchChip
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
-import com.orch.app.ui.components.OrchRow
-import com.orch.app.ui.components.OrchRowSubtitle
-import com.orch.app.ui.components.OrchRowTitle
+import com.orch.app.ui.components.OrchRunStatusIndicator
 import com.orch.app.ui.components.OrchSearchField
 import com.orch.app.ui.components.OrchSegmentedControl
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchStatusDot
 import com.orch.app.ui.components.OrchTile
 import com.orch.app.ui.components.OrchWavyProgress
 import com.orch.app.ui.components.formatTokenCount
@@ -84,10 +87,9 @@ import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.ThemeMode
 import com.orch.app.ui.workspaces.WorkspaceGlyph
-import com.orch.app.ui.workspaces.activitySummary
 import com.orch.app.ui.workspaces.workspaceActivity
 import com.orch.app.ui.workspaces.workspaceEntries
-import com.orch.app.ui.workspaces.workspaceSubtitle
+import com.orch.app.ui.workspaces.workspaceSummarySubtitle
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -135,7 +137,7 @@ fun FilesPanelContent(
     val scheme = MaterialTheme.colorScheme
     val normalizedWorkspace = remember(workspaceUri) { normalizeWorkspacePath(workspaceUri) }
     val searchState = key(normalizedWorkspace) { rememberTextFieldState() }
-    val query by remember(searchState) { derivedStateOf { searchState.text.toString() } }
+    val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
     var debouncing by remember(normalizedWorkspace) { mutableStateOf(false) }
     val latestFiles by rememberUpdatedState(files)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
@@ -171,33 +173,36 @@ fun FilesPanelContent(
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+                .padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
         ) {
             if (segments.isNotEmpty() && query.isBlank()) {
-                Surface(
+                AssistChip(
                     onClick = onNavigateUp,
+                    label = { Symbol(Symbols.ArrowBack, contentDescription = "Up a folder", size = 16.dp, autoMirror = true) },
                     shape = RoundedCornerShape(16.dp),
-                    color = colors.sheetContainer,
-                    contentColor = scheme.onSurface
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Symbol(Symbols.ArrowBack, contentDescription = "Up a folder", size = 16.dp, autoMirror = true)
-                    }
-                }
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = colors.sheetContainer,
+                        labelColor = scheme.onSurface
+                    ),
+                    border = null
+                )
             }
-            Crumb(label = workspaceLabel, current = segments.isEmpty() && query.isBlank(), onClick = { onBrowse("", "") })
+            OrchChip(
+                label = workspaceLabel,
+                selected = segments.isEmpty() && query.isBlank(),
+                containerColor = colors.sheetContainer,
+                onClick = { onBrowse("", "") }
+            )
             segments.forEachIndexed { index, segment ->
                 Symbol(Symbols.ChevronRight, contentDescription = null, size = 16.dp, tint = colors.textTertiary, autoMirror = true)
-                Crumb(
+                OrchChip(
                     label = segment,
-                    current = index == segments.lastIndex && query.isBlank(),
+                    selected = index == segments.lastIndex && query.isBlank(),
+                    containerColor = colors.sheetContainer,
                     onClick = { onBrowse(segments.take(index + 1).joinToString("/"), "") }
                 )
             }
@@ -276,26 +281,6 @@ fun FilesPanelContent(
 }
 
 @Composable
-private fun Crumb(label: String, current: Boolean, onClick: () -> Unit) {
-    val colors = OrchTheme.colors
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = !current,
-        shape = RoundedCornerShape(16.dp),
-        color = if (current) scheme.inverseSurface else colors.sheetContainer,
-        contentColor = if (current) scheme.inverseOnSurface else scheme.onSurface
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
-    }
-}
-
-@Composable
 private fun FileRow(
     name: String,
     detail: String?,
@@ -305,17 +290,8 @@ private fun FileRow(
 ) {
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 6.dp)
-    ) {
-        FileIcon(name = name, isDir = isDir, size = 22.dp)
-        Column(modifier = Modifier.weight(1f)) {
+    ListItem(
+        headlineContent = {
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyMedium,
@@ -323,7 +299,9 @@ private fun FileRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (detail != null) {
+        },
+        supportingContent = if (detail != null) {
+            {
                 Text(
                     text = detail,
                     style = MaterialTheme.typography.labelSmall,
@@ -332,14 +310,32 @@ private fun FileRow(
                     overflow = TextOverflow.StartEllipsis
                 )
             }
-        }
-        if (changed) {
-            Text(text = "changed", style = MaterialTheme.typography.labelSmall, color = colors.accentInk)
-        }
-        if (isDir) {
-            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
-        }
-    }
+        } else {
+            null
+        },
+        leadingContent = { FileIcon(name = name, isDir = isDir, size = 22.dp) },
+        trailingContent = if (changed || isDir) {
+            {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (changed) {
+                        Text(text = "changed", style = MaterialTheme.typography.labelSmall, color = colors.accentInk)
+                    }
+                    if (isDir) {
+                        Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+                    }
+                }
+            }
+        } else {
+            null
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp)
+    )
 }
 
 @Composable
@@ -380,13 +376,11 @@ fun ModelSheet(
                             .clip(RoundedCornerShape(24.dp))
                             .selectable(selected = isSelected, role = Role.RadioButton) { onSelectModel(model.id) }
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        ListItem(
+                            headlineContent = {
                                 Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            supportingContent = {
                                 Text(
                                     text = modelDetails(model),
                                     style = MaterialTheme.typography.bodySmall,
@@ -394,11 +388,12 @@ fun ModelSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                            if (isSelected) {
-                                Symbol(Symbols.Check, contentDescription = null, size = 22.dp, tint = scheme.primary)
-                            }
-                        }
+                            },
+                            trailingContent = {
+                                RadioButton(selected = isSelected, onClick = null)
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                        )
                     }
                 }
             }
@@ -543,34 +538,45 @@ private fun AccountRow(
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     val tint = if (destructive) scheme.error else scheme.onSurfaceVariant
-    OrchRow(
-        onClick = onClick,
-        minHeight = 56.dp,
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-        leading = {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (destructive) scheme.error else scheme.onSurface
+            )
+        },
+        leadingContent = {
             Symbol(glyph = glyph, contentDescription = null, size = 22.dp, tint = tint)
         },
-        trailing = {
-            if (value != null) {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        trailingContent = if (value != null || showChevron) {
+            {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (value != null) {
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (showChevron) {
+                        Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+                    }
+                }
             }
-            if (showChevron) {
-                Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
-            }
-        }
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (destructive) scheme.error else scheme.onSurface
-        )
-    }
+        } else {
+            null
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp)
+    )
 }
 
 @Composable
@@ -669,18 +675,28 @@ fun AppearanceSheet(
     onSelect: (ThemeMode) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Appearance", onClose = onDismiss)
         Column(modifier = Modifier.selectableGroup()) {
             ThemeMode.entries.forEach { option ->
                 val isSelected = option == mode
-                OrchRow(
-                    minHeight = 58.dp,
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-                    modifier = Modifier.selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) },
-                    leading = {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = option.label,
+                            style = OrchTextStyles.RowTitle,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    supportingContent = if (option == ThemeMode.System) {
+                        { Text(text = "Match your device", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+                    } else {
+                        null
+                    },
+                    leadingContent = {
                         Symbol(
                             glyph = when (option) {
                                 ThemeMode.System -> Symbols.Contrast
@@ -692,20 +708,14 @@ fun AppearanceSheet(
                             tint = scheme.onSurfaceVariant
                         )
                     },
-                    trailing = {
-                        Symbol(
-                            glyph = if (isSelected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "Selected" else null,
-                            size = 22.dp,
-                            tint = if (isSelected) scheme.primary else colors.textTertiary
-                        )
-                    }
-                ) {
-                    OrchRowTitle(text = option.label)
-                    if (option == ThemeMode.System) {
-                        OrchRowSubtitle(text = "Match your device")
-                    }
-                }
+                    trailingContent = {
+                        RadioButton(selected = isSelected, onClick = null)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) }
+                        .padding(horizontal = 8.dp)
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -763,7 +773,7 @@ fun WorkspacePickerSheet(
                 val stats = activity[entry.key]
                 PickerRow(
                     title = entry.label,
-                    subtitle = "${workspaceSubtitle(entry)} · ${activitySummary(stats)}",
+                    subtitle = workspaceSummarySubtitle(entry, stats),
                     selected = selectedKey == entry.key || (!includeAll && selectedKey == null && entry.isDefault),
                     waiting = (stats?.waiting ?: 0) > 0,
                     running = (stats?.running ?: 0) > 0,
@@ -772,18 +782,26 @@ fun WorkspacePickerSheet(
                 )
             }
             item(key = "new") {
-                OrchRow(
-                    onClick = onNewWorkspace,
-                    minHeight = 58.dp,
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-                    leading = {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = "New workspace",
+                            style = OrchTextStyles.RowTitle,
+                            color = colors.accentInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingContent = {
                         OrchTile(color = MaterialTheme.colorScheme.primaryContainer, contentColor = colors.accentInk) {
                             Symbol(Symbols.Add, contentDescription = null, size = 22.dp)
                         }
-                    }
-                ) {
-                    OrchRowTitle(text = "New workspace", color = colors.accentInk)
-                }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .clickable(role = Role.Button, onClick = onNewWorkspace)
+                        .padding(horizontal = 8.dp)
+                )
             }
         }
     }
@@ -801,26 +819,42 @@ private fun PickerRow(
 ) {
     val colors = OrchTheme.colors
     val scheme = MaterialTheme.colorScheme
-    OrchRow(
-        onClick = onClick,
-        minHeight = 62.dp,
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-        leading = {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = OrchTextStyles.RowTitle,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingContent = {
             OrchTile(color = colors.sheetContainer) { icon() }
         },
-        trailing = {
-            when {
-                waiting -> OrchStatusDot()
-                running -> OrchLoader(size = 16.dp)
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OrchRunStatusIndicator(waiting = waiting, running = running)
+                RadioButton(selected = selected, onClick = null)
             }
-            if (selected) {
-                Symbol(Symbols.Check, contentDescription = "Selected", size = 22.dp, tint = scheme.primary)
-            }
-        }
-    ) {
-        OrchRowTitle(text = title)
-        OrchRowSubtitle(text = subtitle)
-    }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp)
+    )
 }
 
 @Composable

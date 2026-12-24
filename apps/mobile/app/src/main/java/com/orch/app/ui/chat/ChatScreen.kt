@@ -98,6 +98,7 @@ import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.workspaces.isGitHubRepo
 import com.orch.app.ui.workspaces.repoShortName
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalTime
@@ -131,6 +132,7 @@ fun ChatScreen(
     thinkingEffort: ThinkingLevel,
     submittingInteractions: Set<String>,
     dictation: DictationUi,
+    dictationLevels: StateFlow<List<Float>>,
     dictationCommands: Flow<DictationCommand>,
     composerRequests: Flow<ComposerRequest>,
     snackbarHostState: SnackbarHostState?,
@@ -150,7 +152,7 @@ fun ChatScreen(
         if (contextWindow > 0L) (chat.promptTokens.toFloat() / contextWindow.toFloat()).coerceIn(0f, 1f) else 0f
     }
     var showUsage by remember(chat.threadId) { mutableStateOf(false) }
-    val isNewRun = chat.threadId == null && !chat.loading && !chat.loadFailed
+    val isNewRun = chat.threadId == null && !chat.loading && !chat.loadFailed && !chat.sending
     val toolsEnabled = chat.workspaceUri.isNotBlank() && !chat.loading && !chat.loadFailed
     val isDefaultWorkspace = isScratchWorkspace(chat.workspaceUri)
 
@@ -193,11 +195,7 @@ fun ChatScreen(
                         )
                     },
                     title = {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 2.dp)
-                        ) {
+                        Column(modifier = Modifier.padding(start = 2.dp)) {
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleMedium,
@@ -346,6 +344,7 @@ fun ChatScreen(
                     effort = thinkingEffort.takeIf { model?.thinkingLevels?.isNotEmpty() == true },
                     effortOptions = model?.thinkingLevels.orEmpty(),
                     dictation = dictation,
+                    dictationLevels = dictationLevels,
                     dictationCommands = dictationCommands,
                     requests = composerRequests,
                     actions = actions.composer,

@@ -106,9 +106,7 @@ class WorkspaceController(
             return
         }
         val preferredUri = if (isThreadStarted()) currentWorkspaceUri() else savedUri
-        val matched = preferredUri?.let { uri ->
-            remote.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
-        }
+        val matched = remote.findByUri(preferredUri)
         val activeUri = matched?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
         val activeLabel = matched?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
         workspaceState.update {
@@ -229,7 +227,7 @@ class WorkspaceController(
     private fun activateWorkspace(workspaceUri: String?, forceNewChat: Boolean) {
         selectionEpoch += 1
         val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
-            workspaceState.value.workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
+            workspaceState.value.workspaces.findByUri(uri)
         }
         val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
         val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
@@ -513,4 +511,10 @@ fun filesRequestKey(workspace: String, dir: String, query: String): String =
 fun isScratchWorkspace(workspacePath: String?): Boolean {
     val norm = normalizeWorkspacePath(workspacePath)
     return norm.isEmpty() || norm == OrchConstants.CLOUD_DEFAULT_WORKSPACE
+}
+
+fun List<WorkspaceRef>.findByUri(uri: String?): WorkspaceRef? {
+    val key = normalizeWorkspacePath(uri)
+    if (key.isEmpty()) return null
+    return firstOrNull { normalizeWorkspacePath(it.workspaceUri) == key }
 }

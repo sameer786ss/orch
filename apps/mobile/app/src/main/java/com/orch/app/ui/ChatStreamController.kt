@@ -59,6 +59,7 @@ class ChatStreamController(
     val attachments: StateFlow<List<PendingAttachment>> field = MutableStateFlow(emptyList())
     val submittingInteractions: StateFlow<Set<String>> field = MutableStateFlow(emptySet())
     val dictationUi: StateFlow<DictationUi> field = MutableStateFlow(DictationUi())
+    val dictationLevels: StateFlow<List<Float>> field = MutableStateFlow(EmptyDictationLevels)
     val dictationCommands: SharedFlow<DictationCommand> field = MutableSharedFlow(extraBufferCapacity = 32)
 
     private var limits: ClientLimits? = null
@@ -112,10 +113,14 @@ class ChatStreamController(
         modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
     }
 
+    private fun findModel(modelId: String?): ModelOption? {
+        if (modelId.isNullOrBlank()) return null
+        return modelUi.value.models.firstOrNull { it.id == modelId }
+            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }
+    }
+
     private fun resolveContextWindow(modelId: String?): Long =
-        modelUi.value.models.firstOrNull { it.id == modelId }?.contextWindow
-            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }?.contextWindow
-            ?: 0L
+        findModel(modelId)?.contextWindow ?: 0L
 
     private fun persistModelConfig(
         threadId: String?,
@@ -206,9 +211,10 @@ class ChatStreamController(
         val cleanId = id.trim()
         if (cleanId.isEmpty()) return
         val previous = chat.value
-        if (!force && previous.threadId == cleanId && !previous.loading && !previous.loadFailed) return
+        val sameThread = previous.threadId == cleanId
+        if (!force && sameThread && !previous.loading && !previous.loadFailed) return
         loadJob?.cancel()
-        if (previous.threadId != cleanId) {
+        if (!sameThread) {
             attachments.value = emptyList()
             cancelDictation()
         }
@@ -217,14 +223,16 @@ class ChatStreamController(
         val fallbackLabel = cached?.workspaceLabel ?: workspaceState.value.activeWorkspaceLabel
         loadingThreadId = cleanId
         pendingLoadEvents.clear()
-        chat.value = ChatUi(
-            conversationKey = if (previous.threadId == cleanId) previous.conversationKey else UUID.randomUUID().toString(),
-            threadId = cleanId,
-            thread = cached,
-            workspaceUri = fallbackUri,
-            workspaceLabel = fallbackLabel,
-            loading = true,
-        )
+        if (!sameThread || previous.loading || previous.loadFailed) {
+            chat.value = ChatUi(
+                conversationKey = if (sameThread) previous.conversationKey else UUID.randomUUID().toString(),
+                threadId = cleanId,
+                thread = cached,
+                workspaceUri = fallbackUri,
+                workspaceLabel = fallbackLabel,
+                loading = true,
+            )
+        }
 
         loadJob = scope.launch {
             runCatchingSuspend { core.api.getThread(cleanId) }
@@ -482,11 +490,7 @@ class ChatStreamController(
                     if (uri in existing) null else uploader.describe(uri, activeLimits)
                 }
             }
-            val modelSupportsVision = modelUi.value.models
-                .firstOrNull { it.id == modelUi.value.selectedModelId }?.vision
-                ?: OrchConstants.MODEL_CATALOG
-                    .firstOrNull { it.id == modelUi.value.selectedModelId }?.vision
-                ?: false
+            val modelSupportsVision = findModel(modelUi.value.selectedModelId)?.vision ?: false
             var runningBytes = attachments.value.sumOf { it.size }
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
@@ -761,7 +765,7 @@ class ChatStreamController(
                     val level = pcmLevel(bytes)
                     scope.launch(Dispatchers.Main.immediate) {
                         if (dictationToken == token && dictationUi.value.recording) {
-                            dictationUi.update { it.copy(levels = it.levels.drop(1) + level) }
+                            dictationLevels.update { it.drop(1) + level }
                         }
                     }
                 },
@@ -839,6 +843,7 @@ class ChatStreamController(
         recorder.stop()
         if (notifyCancel && wasActive) core.dictationCancel()
         dictationUi.value = DictationUi()
+        dictationLevels.value = EmptyDictationLevels
         dictationCommands.tryEmit(DictationCommand.ClearPartial(removeText))
     }
 

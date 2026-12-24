@@ -127,6 +127,9 @@ fun activitySummary(activity: WorkspaceActivity?): String {
     return if (runs == 1) "1 run" else "$runs runs"
 }
 
+fun workspaceSummarySubtitle(entry: WorkspaceEntry, activity: WorkspaceActivity?): String =
+    "${workspaceSubtitle(entry)} · ${activitySummary(activity)}"
+
 @Composable
 fun WorkspaceGlyph(
     entry: WorkspaceEntry?,

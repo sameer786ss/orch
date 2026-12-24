@@ -168,6 +168,5 @@ object OrchTextStyles {
     val LabelSmallTabular = OrchTypography.labelSmall.copy(fontFeatureSettings = "tnum")
     val CodeTabular = CodeTextStyle.copy(fontFeatureSettings = "tnum")
     val CodeSmall = CodeTextStyle.copy(fontSize = 12.sp, lineHeight = 18.sp)
-    val CodeDense = CodeTextStyle.copy(fontSize = 12.sp, lineHeight = 18.sp)
     val KeyLabel = CodeTextStyle.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
 }

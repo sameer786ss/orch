@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -94,6 +95,19 @@ suspend fun preloadSymbolIcons(context: Context) {
     SymbolIconRegistry.get(context)
 }
 
+private data class OfficeGlyph(val glyph: String, val tint: Color)
+
+private val OfficeExtensions = mapOf(
+    "doc" to OfficeGlyph(Symbols.Description, OfficeWord),
+    "docx" to OfficeGlyph(Symbols.Description, OfficeWord),
+    "xls" to OfficeGlyph(Symbols.Table, OfficeExcel),
+    "xlsx" to OfficeGlyph(Symbols.Table, OfficeExcel),
+    "xlsm" to OfficeGlyph(Symbols.Table, OfficeExcel),
+    "ods" to OfficeGlyph(Symbols.Table, OfficeExcel),
+    "ppt" to OfficeGlyph(Symbols.Slideshow, OfficePowerPoint),
+    "pptx" to OfficeGlyph(Symbols.Slideshow, OfficePowerPoint),
+)
+
 private fun extractBaseName(rawName: String): String =
     rawName
         .trim()
@@ -111,37 +125,16 @@ fun FileIcon(
     contentDescription: String? = null
 ) {
     if (!isDir) {
-        when (extractFileExtension(name.trim().trimEnd('/', '\\'))) {
-            "doc", "docx" -> {
-                Symbol(
-                    glyph = Symbols.Description,
-                    contentDescription = contentDescription,
-                    tint = OfficeWord,
-                    size = size,
-                    modifier = modifier
-                )
-                return
-            }
-            "xls", "xlsx", "xlsm", "ods" -> {
-                Symbol(
-                    glyph = Symbols.Table,
-                    contentDescription = contentDescription,
-                    tint = OfficeExcel,
-                    size = size,
-                    modifier = modifier
-                )
-                return
-            }
-            "ppt", "pptx" -> {
-                Symbol(
-                    glyph = Symbols.Slideshow,
-                    contentDescription = contentDescription,
-                    tint = OfficePowerPoint,
-                    size = size,
-                    modifier = modifier
-                )
-                return
-            }
+        val office = OfficeExtensions[extractFileExtension(extractBaseName(name))]
+        if (office != null) {
+            Symbol(
+                glyph = office.glyph,
+                contentDescription = contentDescription,
+                tint = office.tint,
+                size = size,
+                modifier = modifier
+            )
+            return
         }
     }
 

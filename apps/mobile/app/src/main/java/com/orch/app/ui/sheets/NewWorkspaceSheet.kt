@@ -1,14 +1,7 @@
 package com.orch.app.ui.sheets
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -24,10 +16,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -39,16 +33,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,6 +50,7 @@ import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchNotice
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.components.orchTextFieldColors
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTheme
@@ -184,9 +175,29 @@ fun NewWorkspaceSheet(
                 ),
                 onSubmit = submit
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ListItem(
+                headlineContent = {
+                    Text(
+                        text = "Start with an empty Git repo",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (canInitGit) scheme.onSurface else colors.textTertiary
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        text = "Only when no repository is set",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = canInitGit && initGit,
+                        onCheckedChange = null,
+                        enabled = canInitGit && !workspaceBusy
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier
                     .fillMaxWidth()
                     .toggleable(
@@ -195,37 +206,7 @@ fun NewWorkspaceSheet(
                         role = Role.Switch,
                         onValueChange = { initGit = it }
                     )
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Start with an empty Git repo",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (canInitGit) scheme.onSurface else colors.textTertiary
-                    )
-                    Text(
-                        text = "Only when no repository is set",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textTertiary
-                    )
-                }
-                Switch(
-                    checked = canInitGit && initGit,
-                    onCheckedChange = null,
-                    enabled = canInitGit && !workspaceBusy,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = scheme.onPrimary,
-                        checkedTrackColor = scheme.primary,
-                        checkedBorderColor = Color.Transparent,
-                        uncheckedThumbColor = colors.textTertiary,
-                        uncheckedTrackColor = scheme.surfaceContainerHighest,
-                        uncheckedBorderColor = Color.Transparent,
-                        disabledUncheckedThumbColor = colors.textTertiary.copy(alpha = 0.5f),
-                        disabledUncheckedTrackColor = scheme.surfaceContainerHigh,
-                        disabledUncheckedBorderColor = Color.Transparent
-                    )
-                )
-            }
+            )
             if (workspaceError != null) {
                 OrchNotice(text = workspaceError, isError = true)
             }
@@ -256,77 +237,32 @@ private fun FilledField(
     onSubmit: (() -> Unit)? = null
 ) {
     val colors = OrchTheme.colors
-    val scheme = MaterialTheme.colorScheme
-    val fieldShape = MaterialTheme.shapes.large
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
-    val isEmpty by remember(state) { derivedStateOf { state.text.isEmpty() } }
-    val isError = errorText != null
-    val ring by animateColorAsState(
-        targetValue = when {
-            isError -> scheme.error
-            focused -> scheme.primary
-            else -> Color.Transparent
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "fieldRing"
-    )
-    val labelColor = when {
-        isError -> scheme.error
-        focused -> colors.accentInk
-        else -> scheme.onSurfaceVariant
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BasicTextField(
-            state = state,
-            enabled = enabled,
-            lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-            cursorBrush = SolidColor(scheme.primary),
-            keyboardOptions = keyboardOptions,
-            onKeyboardAction = if (onSubmit != null) KeyboardActionHandler { onSubmit() } else null,
-            interactionSource = interactionSource,
-            decorator = { inner ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.sheetContainer, fieldShape)
-                        .border(2.dp, ring, fieldShape)
-                        .padding(start = 16.dp, end = 16.dp, top = 9.dp, bottom = 11.dp)
-                ) {
-                    Text(text = label, style = MaterialTheme.typography.labelSmall, color = labelColor)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 2.dp)
-                    ) {
-                        leading?.invoke()
-                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
-                            if (isEmpty) {
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.textTertiary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            inner()
-                        }
-                    }
-                }
-            },
-            modifier = modifier
-                .fillMaxWidth()
-                .semantics { if (errorText != null) error(errorText) }
-        )
-        if (errorText != null) {
+    TextField(
+        state = state,
+        enabled = enabled,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = MaterialTheme.typography.bodyLarge,
+        label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = {
             Text(
-                text = errorText,
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.error,
-                modifier = Modifier.padding(start = 16.dp)
+                text = placeholder,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-    }
+        },
+        leadingIcon = leading,
+        isError = errorText != null,
+        supportingText = if (errorText != null) {
+            { Text(text = errorText) }
+        } else {
+            null
+        },
+        keyboardOptions = keyboardOptions,
+        onKeyboardAction = if (onSubmit != null) KeyboardActionHandler { onSubmit() } else null,
+        shape = MaterialTheme.shapes.large,
+        colors = orchTextFieldColors(colors.sheetContainer),
+        modifier = modifier.fillMaxWidth()
+    )
 }
