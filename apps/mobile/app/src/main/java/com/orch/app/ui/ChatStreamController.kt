@@ -113,14 +113,10 @@ class ChatStreamController(
         modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
     }
 
-    private fun findModel(modelId: String?): ModelOption? {
-        if (modelId.isNullOrBlank()) return null
-        return modelUi.value.models.firstOrNull { it.id == modelId }
-            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }
-    }
-
     private fun resolveContextWindow(modelId: String?): Long =
-        findModel(modelId)?.contextWindow ?: 0L
+        modelUi.value.models.firstOrNull { it.id == modelId }?.contextWindow
+            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }?.contextWindow
+            ?: 0L
 
     private fun persistModelConfig(
         threadId: String?,
@@ -490,7 +486,10 @@ class ChatStreamController(
                     if (uri in existing) null else uploader.describe(uri, activeLimits)
                 }
             }
-            val modelSupportsVision = findModel(modelUi.value.selectedModelId)?.vision ?: false
+            val selectedId = modelUi.value.selectedModelId
+            val modelSupportsVision = modelUi.value.models.firstOrNull { it.id == selectedId }?.vision
+                ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == selectedId }?.vision
+                ?: false
             var runningBytes = attachments.value.sumOf { it.size }
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
