@@ -110,7 +110,10 @@ button.pill[data-tone="update"]:hover{filter:brightness(1.08);color:var(--ember-
 .titlebar[data-side] .titlebar-side{width:var(--side-w);padding-right:8px}
 .titlebar-main{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;padding:0 8px 0 10px}
 .win-controls{display:flex;align-items:stretch;flex:none;height:100%}
-.win-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:100%;color:var(--fg-2);transition:background .12s,color .12s}
+.win-btn{--i:14px;display:inline-flex;align-items:center;justify-content:center;width:46px;height:100%;color:var(--fg-2);transition:background .12s,color .12s}
+.win-btn .win-ic-restore{display:none}
+html[data-maximized="true"] .win-btn .win-ic-max{display:none}
+html[data-maximized="true"] .win-btn .win-ic-restore{display:block}
 .win-btn:hover{background:var(--hover);color:var(--fg)}
 .win-btn-close:hover{background:#c42b1c;color:#fff}
 .traffic{flex:none;align-self:stretch;width:var(--traffic-w)}html[data-fullscreen="true"] .traffic{width:0}

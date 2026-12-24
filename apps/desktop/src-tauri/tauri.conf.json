@@ -20,6 +20,7 @@
         "height": 800,
         "minWidth": 880,
         "minHeight": 480,
+        "visible": false,
         "backgroundColor": "#0a0909",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,

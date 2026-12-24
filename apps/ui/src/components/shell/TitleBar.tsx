@@ -85,9 +85,7 @@ function WindowControls() {
         aria-label="Minimize"
         onClick={() => void controls.minimize()}
       >
-        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-          <path d="M1 5h8" stroke="currentColor" strokeWidth="1.1" />
-        </svg>
+        <Icon name="minus" />
       </button>
       <button
         type="button"
@@ -95,9 +93,8 @@ function WindowControls() {
         aria-label="Maximize"
         onClick={() => void controls.toggleMaximize()}
       >
-        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" />
-        </svg>
+        <Icon name="win-max" className="win-ic-max" />
+        <Icon name="win-restore" className="win-ic-restore" />
       </button>
       <button
         type="button"
@@ -105,9 +102,7 @@ function WindowControls() {
         aria-label="Close"
         onClick={() => void controls.close()}
       >
-        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-          <path d="M1.5 1.5l7 7m0-7l-7 7" stroke="currentColor" strokeWidth="1.1" />
-        </svg>
+        <Icon name="x" />
       </button>
     </div>
   );

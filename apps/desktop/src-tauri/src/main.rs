@@ -488,6 +488,8 @@ fn main() {
                 #[cfg(target_os = "windows")]
                 let _ = win.set_decorations(false);
                 emit_window_state(&win);
+                let _ = win.show();
+                let _ = win.set_focus();
             }
 
             app.manage(DesktopAppState {
