@@ -43,7 +43,6 @@ sealed class WorkedItem {
         val display: ToolDisplay,
         val status: WorkedToolCallStatus,
         val result: JsonElement? = null,
-        val isError: Boolean? = null,
     ) : WorkedItem()
 }
 
@@ -345,6 +344,7 @@ sealed class UserEvent {
         override val seq: Long,
         val workspaceUri: String,
         val paths: List<String> = emptyList(),
+        val fullRescan: Boolean = false,
     ) : UserEvent()
 
     @Serializable

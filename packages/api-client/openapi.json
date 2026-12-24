@@ -30,6 +30,24 @@
         }
       }
     },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "openapi",
+        "responses": {
+          "200": {
+            "description": "This OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/abandon": {
       "post": {
         "tags": [
@@ -1205,6 +1223,81 @@
         }
       }
     },
+    "/v1/terminal/ws": {
+      "get": {
+        "tags": [
+          "Terminal"
+        ],
+        "operationId": "openTerminal",
+        "parameters": [
+          {
+            "name": "workspaceUri",
+            "in": "query",
+            "description": "Workspace URI (defaults to the default workspace)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cols",
+            "in": "query",
+            "description": "Initial terminal columns",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "rows",
+            "in": "query",
+            "description": "Initial terminal rows",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "description": "Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade. Binary frames carry PTY bytes; text frames carry TerminalClientFrame / TerminalServerFrame JSON"
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/threads": {
       "get": {
         "tags": [
@@ -1810,7 +1903,6 @@
           "code": {
             "type": "string"
           },
-          "details": {},
           "error": {
             "type": "string"
           }
@@ -2026,6 +2118,7 @@
         "required": [
           "maxAttachmentTotalBytes",
           "maxAttachmentFileBytes",
+          "maxAttachmentCount",
           "imageExtensions"
         ],
         "properties": {
@@ -2034,6 +2127,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "maxAttachmentCount": {
+            "type": "integer",
+            "format": "int64"
           },
           "maxAttachmentFileBytes": {
             "type": "integer",
@@ -2134,11 +2231,20 @@
       },
       "ComposioMetaToolsResponse": {
         "type": "object",
+        "description": "Composio Tool Router session. `session_id` is an opaque, user-bound signed handle.",
         "required": [
           "sessionId",
-          "tools"
+          "tools",
+          "connectedToolkits"
         ],
         "properties": {
+          "connectedToolkits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Display names of the toolkits the user has connected."
+          },
           "sessionId": {
             "type": "string"
           },
@@ -2164,10 +2270,7 @@
         ],
         "properties": {
           "categories": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -2224,20 +2327,14 @@
           "thinkingLevel": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ThinkingLevel"
               },
               {
-                "$ref": "#/components/schemas/ThinkingLevel"
+                "type": "null"
               }
             ]
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceLabel": {
             "type": [
               "string",
               "null"
@@ -2387,6 +2484,7 @@
       },
       "GatewayChatCompletionsRequest": {
         "type": "object",
+        "description": "OpenAI-compatible chat completion request accepted by the gateway. Unlisted fields pass through.",
         "required": [
           "model",
           "messages"
@@ -2412,18 +2510,8 @@
           "model": {
             "type": "string"
           },
-          "n": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
           "stream": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           }
         },
         "additionalProperties": {}
@@ -2432,13 +2520,9 @@
         "type": "object",
         "required": [
           "status",
-          "version",
-          "node"
+          "version"
         ],
         "properties": {
-          "node": {
-            "type": "string"
-          },
           "status": {
             "$ref": "#/components/schemas/HealthStatus"
           },
@@ -2455,7 +2539,10 @@
         ]
       },
       "Interaction": {
-        "oneOf": [
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/InteractionKind"
+          },
           {
             "type": "object",
             "required": [
@@ -2463,41 +2550,15 @@
               "runId",
               "threadId",
               "toolCallId",
-              "toolName",
-              "command",
-              "cwd",
               "status",
-              "createdAt",
-              "kind"
+              "createdAt"
             ],
             "properties": {
-              "command": {
-                "type": "string"
-              },
               "createdAt": {
                 "type": "string"
               },
-              "cwd": {
-                "type": "string"
-              },
-              "decision": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ApprovalDecision"
-                  }
-                ]
-              },
               "id": {
                 "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "approval"
-                ]
               },
               "resolvedAt": {
                 "type": [
@@ -2516,6 +2577,43 @@
               },
               "toolCallId": {
                 "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "InteractionKind": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "toolName",
+              "command",
+              "cwd",
+              "kind"
+            ],
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "decision": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApprovalDecision"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "approval"
+                ]
               },
               "toolName": {
                 "type": "string"
@@ -2525,15 +2623,9 @@
           {
             "type": "object",
             "required": [
-              "id",
-              "runId",
-              "threadId",
-              "toolCallId",
               "question",
               "options",
               "allowFreeText",
-              "status",
-              "createdAt",
               "kind"
             ],
             "properties": {
@@ -2545,12 +2637,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "createdAt": {
-                "type": "string"
-              },
-              "id": {
-                "type": "string"
               },
               "kind": {
                 "type": "string",
@@ -2565,24 +2651,6 @@
                 }
               },
               "question": {
-                "type": "string"
-              },
-              "resolvedAt": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "runId": {
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/components/schemas/InteractionStatus"
-              },
-              "threadId": {
-                "type": "string"
-              },
-              "toolCallId": {
                 "type": "string"
               }
             }
@@ -2683,10 +2751,10 @@
           "webSubscription": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WebPushSubscription"
               },
               {
-                "$ref": "#/components/schemas/WebPushSubscription"
+                "type": "null"
               }
             ]
           }
@@ -2714,10 +2782,7 @@
         ],
         "properties": {
           "initGit": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "label": {
             "type": "string"
@@ -2754,10 +2819,10 @@
           "decision": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ApprovalDecision"
               },
               {
-                "$ref": "#/components/schemas/ApprovalDecision"
+                "type": "null"
               }
             ]
           }
@@ -2829,10 +2894,10 @@
           "thinkingLevel": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ThinkingLevel"
               },
               {
-                "$ref": "#/components/schemas/ThinkingLevel"
+                "type": "null"
               }
             ]
           }
@@ -2989,10 +3054,10 @@
           "activeRun": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/RunInfo"
               },
               {
-                "$ref": "#/components/schemas/RunInfo"
+                "type": "null"
               }
             ]
           },
@@ -3010,7 +3075,8 @@
           },
           "snapshotSeq": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "minimum": 0
           },
           "thread": {
             "$ref": "#/components/schemas/ThreadSummary"
@@ -3060,10 +3126,10 @@
           "activeRunStatus": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/RunStatus"
               },
               {
-                "$ref": "#/components/schemas/RunStatus"
+                "type": "null"
               }
             ]
           },
@@ -3083,10 +3149,10 @@
           "taskStatus": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ThreadStatus"
               },
               {
-                "$ref": "#/components/schemas/ThreadStatus"
+                "type": "null"
               }
             ]
           },
@@ -3108,7 +3174,10 @@
         }
       },
       "TimelineBlock": {
-        "oneOf": [
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TimelineBlockBody"
+          },
           {
             "type": "object",
             "required": [
@@ -3116,8 +3185,50 @@
               "threadId",
               "runId",
               "seq",
+              "startedAt"
+            ],
+            "properties": {
+              "durationMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "finishedAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "id": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "startedAt": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "TimelineBlockBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
               "text",
-              "startedAt",
               "kind"
             ],
             "properties": {
@@ -3127,44 +3238,13 @@
                   "$ref": "#/components/schemas/AttachmentInput"
                 }
               },
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "finishedAt": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "id": {
-                "type": "string"
-              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "user"
                 ]
               },
-              "runId": {
-                "type": "string"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "startedAt": {
-                "type": "integer",
-                "format": "int64"
-              },
               "text": {
-                "type": "string"
-              },
-              "threadId": {
                 "type": "string"
               }
             }
@@ -3172,53 +3252,17 @@
           {
             "type": "object",
             "required": [
-              "id",
-              "threadId",
-              "runId",
-              "seq",
               "text",
-              "startedAt",
               "kind"
             ],
             "properties": {
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "finishedAt": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "id": {
-                "type": "string"
-              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "response"
                 ]
               },
-              "runId": {
-                "type": "string"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "startedAt": {
-                "type": "integer",
-                "format": "int64"
-              },
               "text": {
-                "type": "string"
-              },
-              "threadId": {
                 "type": "string"
               }
             }
@@ -3226,32 +3270,10 @@
           {
             "type": "object",
             "required": [
-              "id",
-              "threadId",
-              "runId",
-              "seq",
               "items",
-              "startedAt",
               "kind"
             ],
             "properties": {
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "finishedAt": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "id": {
-                "type": "string"
-              },
               "items": {
                 "type": "array",
                 "items": {
@@ -3263,35 +3285,16 @@
                 "enum": [
                   "worked"
                 ]
-              },
-              "runId": {
-                "type": "string"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "startedAt": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "threadId": {
-                "type": "string"
               }
             }
           },
           {
             "type": "object",
             "required": [
-              "id",
-              "threadId",
-              "runId",
-              "seq",
               "status",
               "tokensBefore",
               "contextWindow",
               "thresholdPct",
-              "startedAt",
               "kind"
             ],
             "properties": {
@@ -3299,39 +3302,11 @@
                 "type": "integer",
                 "format": "int64"
               },
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "finishedAt": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
-              "id": {
-                "type": "string"
-              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "compaction"
                 ]
-              },
-              "runId": {
-                "type": "string"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "startedAt": {
-                "type": "integer",
-                "format": "int64"
               },
               "status": {
                 "$ref": "#/components/schemas/CompactionStatus"
@@ -3341,9 +3316,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "threadId": {
-                "type": "string"
               },
               "thresholdPct": {
                 "type": "integer",
@@ -3427,25 +3399,20 @@
           "globe",
           "book",
           "cpu",
-          "zapOff",
           "tasks"
         ]
       },
       "ToolPolicy": {
         "type": "object",
+        "description": "Saved `run_command` approval for a workspace: an exact command, or `*` for every command.",
         "required": [
           "id",
-          "scope",
-          "toolName",
+          "workspaceUri",
           "pattern",
-          "decision",
           "createdAt"
         ],
         "properties": {
           "createdAt": {
-            "type": "string"
-          },
-          "decision": {
             "type": "string"
           },
           "id": {
@@ -3454,35 +3421,24 @@
           "pattern": {
             "type": "string"
           },
-          "scope": {
-            "$ref": "#/components/schemas/ToolPolicyScope"
-          },
-          "toolName": {
-            "type": "string"
-          },
           "workspaceUri": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         }
-      },
-      "ToolPolicyScope": {
-        "type": "string",
-        "enum": [
-          "global",
-          "workspace"
-        ]
       },
       "TranscribeTokenResponse": {
         "type": "object",
         "required": [
           "token",
-          "expiresInSecs"
+          "expiresInSecs",
+          "maxSessionSecs"
         ],
         "properties": {
           "expiresInSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxSessionSecs": {
             "type": "integer",
             "format": "int64"
           },
@@ -3503,10 +3459,10 @@
           "thinkingLevel": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ThinkingLevel"
               },
               {
-                "$ref": "#/components/schemas/ThinkingLevel"
+                "type": "null"
               }
             ]
           },
@@ -3519,20 +3475,34 @@
         }
       },
       "UserEvent": {
-        "oneOf": [
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserEventPayload"
+          },
           {
             "type": "object",
             "required": [
-              "seq",
-              "thread",
-              "type"
+              "seq"
             ],
             "properties": {
               "seq": {
                 "type": "integer",
                 "format": "int64",
                 "minimum": 0
-              },
+              }
+            }
+          }
+        ]
+      },
+      "UserEventPayload": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "thread",
+              "type"
+            ],
+            "properties": {
               "thread": {
                 "$ref": "#/components/schemas/ThreadSummary"
               },
@@ -3547,16 +3517,10 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "thread",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "thread": {
                 "$ref": "#/components/schemas/ThreadSummary"
               },
@@ -3571,16 +3535,10 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "threadId": {
                 "type": "string"
               },
@@ -3595,7 +3553,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "run",
               "type"
@@ -3603,11 +3560,6 @@
             "properties": {
               "run": {
                 "$ref": "#/components/schemas/RunInfo"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3623,7 +3575,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "run",
               "type"
@@ -3631,11 +3582,6 @@
             "properties": {
               "run": {
                 "$ref": "#/components/schemas/RunInfo"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3651,7 +3597,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "block",
               "type"
@@ -3659,11 +3604,6 @@
             "properties": {
               "block": {
                 "$ref": "#/components/schemas/TimelineBlock"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3679,7 +3619,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "runId",
               "blockId",
@@ -3696,11 +3635,6 @@
               "runId": {
                 "type": "string"
               },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "threadId": {
                 "type": "string"
               },
@@ -3715,7 +3649,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "block",
               "type"
@@ -3723,11 +3656,6 @@
             "properties": {
               "block": {
                 "$ref": "#/components/schemas/TimelineBlock"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3743,7 +3671,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "runId",
               "blockId",
@@ -3760,11 +3687,6 @@
               "runId": {
                 "type": "string"
               },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "threadId": {
                 "type": "string"
               },
@@ -3779,7 +3701,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "runId",
               "blockId",
@@ -3800,11 +3721,6 @@
               "runId": {
                 "type": "string"
               },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "threadId": {
                 "type": "string"
               },
@@ -3819,7 +3735,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "runId",
               "blockId",
@@ -3836,11 +3751,6 @@
               "runId": {
                 "type": "string"
               },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "threadId": {
                 "type": "string"
               },
@@ -3855,7 +3765,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "interaction",
               "type"
@@ -3863,11 +3772,6 @@
             "properties": {
               "interaction": {
                 "$ref": "#/components/schemas/Interaction"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3883,7 +3787,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "interaction",
               "type"
@@ -3891,11 +3794,6 @@
             "properties": {
               "interaction": {
                 "$ref": "#/components/schemas/Interaction"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3911,7 +3809,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "promptTokens",
               "contextWindow",
@@ -3925,11 +3822,6 @@
               "promptTokens": {
                 "type": "integer",
                 "format": "int64"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3945,7 +3837,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "block",
               "type"
@@ -3953,11 +3844,6 @@
             "properties": {
               "block": {
                 "$ref": "#/components/schemas/TimelineBlock"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -3973,7 +3859,6 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "block",
               "type"
@@ -3981,11 +3866,6 @@
             "properties": {
               "block": {
                 "$ref": "#/components/schemas/TimelineBlock"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "threadId": {
                 "type": "string"
@@ -4001,23 +3881,17 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "threadId",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "status": {
                 "oneOf": [
                   {
-                    "type": "null"
+                    "$ref": "#/components/schemas/ThreadStatus"
                   },
                   {
-                    "$ref": "#/components/schemas/ThreadStatus"
+                    "type": "null"
                   }
                 ]
               },
@@ -4035,18 +3909,12 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "budget",
               "type"
             ],
             "properties": {
               "budget": {
                 "$ref": "#/components/schemas/BudgetStatus"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "type": {
                 "type": "string",
@@ -4059,22 +3927,20 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "workspaceUri",
               "paths",
               "type"
             ],
             "properties": {
+              "fullRescan": {
+                "type": "boolean",
+                "description": "Too many changes to enumerate; clients should reload the whole tree."
+              },
               "paths": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
               },
               "type": {
                 "type": "string",
@@ -4090,16 +3956,10 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "workspaceUri",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -4114,15 +3974,9 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -4134,15 +3988,9 @@
           {
             "type": "object",
             "required": [
-              "seq",
               "type"
             ],
             "properties": {
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -4198,19 +4046,13 @@
         ],
         "properties": {
           "excludeDomains": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
           },
           "includeDomains": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -4219,14 +4061,7 @@
             "type": "string"
           },
           "topic": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WebSearchTopic"
-              }
-            ]
+            "$ref": "#/components/schemas/WebSearchTopic"
           }
         }
       },
@@ -4383,10 +4218,7 @@
         ],
         "properties": {
           "args": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "additionalProperties": {},
             "propertyNames": {
               "type": "string"
@@ -4397,12 +4229,6 @@
           },
           "id": {
             "type": "string"
-          },
-          "isError": {
-            "type": [
-              "boolean",
-              "null"
-            ]
           },
           "result": {},
           "status": {

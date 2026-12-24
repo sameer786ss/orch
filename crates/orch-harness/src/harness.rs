@@ -1489,7 +1489,7 @@ where
 
         self.close_response().await?;
         self.close_worked().await?;
-        let started = now_millis();
+        let _started = now_millis();
         let idx = self
             .open_block(TimelineBlockBody::Compaction {
                 status: CompactionStatus::Running,

@@ -20,6 +20,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["openapi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/abandon": {
         parameters: {
             query?: never;
@@ -420,6 +436,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/terminal/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["openTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/threads": {
         parameters: {
             query?: never;
@@ -522,7 +554,6 @@ export interface components {
     schemas: {
         ApiError: {
             code: string;
-            details?: unknown;
             error: string;
         };
         /** @enum {string} */
@@ -579,6 +610,8 @@ export interface components {
         ClientLimits: {
             imageExtensions: string[];
             /** Format: int64 */
+            maxAttachmentCount: number;
+            /** Format: int64 */
             maxAttachmentFileBytes: number;
             /** Format: int64 */
             maxAttachmentTotalBytes: number;
@@ -606,14 +639,17 @@ export interface components {
             sessionId: string;
             toolName: string;
         };
+        /** @description Composio Tool Router session. `session_id` is an opaque, user-bound signed handle. */
         ComposioMetaToolsResponse: {
+            /** @description Display names of the toolkits the user has connected. */
+            connectedToolkits: string[];
             sessionId: string;
             tools: {
                 [key: string]: unknown;
             }[];
         };
         ComposioToolkit: {
-            categories?: string[] | null;
+            categories?: string[];
             connected: boolean;
             connectionId?: string | null;
             description: string;
@@ -628,7 +664,6 @@ export interface components {
             modelId?: string | null;
             thinkingLevel?: components["schemas"]["ThinkingLevel"] | null;
             title?: string | null;
-            workspaceLabel?: string | null;
             workspaceUri?: string | null;
         };
         DirEntry: {
@@ -664,6 +699,7 @@ export interface components {
             matches: components["schemas"]["FileSearchMatch"][];
             truncated: boolean;
         };
+        /** @description OpenAI-compatible chat completion request accepted by the gateway. Unlisted fields pass through. */
         GatewayChatCompletionsRequest: {
             /** Format: int64 */
             max_tokens?: number | null;
@@ -671,47 +707,39 @@ export interface components {
                 [key: string]: unknown;
             }[];
             model: string;
-            /** Format: int64 */
-            n?: number | null;
-            stream?: boolean | null;
+            stream?: boolean;
         } & {
             [key: string]: unknown;
         };
         HealthResponse: {
-            node: string;
             status: components["schemas"]["HealthStatus"];
             version: string;
         };
         /** @enum {string} */
         HealthStatus: "ok" | "draining";
-        Interaction: {
-            command: string;
+        Interaction: components["schemas"]["InteractionKind"] & {
             createdAt: string;
-            cwd: string;
-            decision?: components["schemas"]["ApprovalDecision"] | null;
             id: string;
-            /** @enum {string} */
-            kind: "approval";
             resolvedAt?: string | null;
             runId: string;
             status: components["schemas"]["InteractionStatus"];
             threadId: string;
             toolCallId: string;
+        };
+        InteractionKind: {
+            command: string;
+            cwd: string;
+            decision?: components["schemas"]["ApprovalDecision"] | null;
+            /** @enum {string} */
+            kind: "approval";
             toolName: string;
         } | {
             allowFreeText: boolean;
             answer?: string | null;
-            createdAt: string;
-            id: string;
             /** @enum {string} */
             kind: "question";
             options: string[];
             question: string;
-            resolvedAt?: string | null;
-            runId: string;
-            status: components["schemas"]["InteractionStatus"];
-            threadId: string;
-            toolCallId: string;
         };
         /** @enum {string} */
         InteractionStatus: "pending" | "resolved" | "expired";
@@ -743,7 +771,7 @@ export interface components {
             p256dh: string;
         };
         RegisterWorkspaceRequest: {
-            initGit?: boolean | null;
+            initGit?: boolean;
             label: string;
             repoUrl?: string | null;
             workspaceUri?: string | null;
@@ -831,70 +859,39 @@ export interface components {
             workspaceLabel: string;
             workspaceUri: string;
         };
-        TimelineBlock: {
-            attachments?: components["schemas"]["AttachmentInput"][];
+        TimelineBlock: components["schemas"]["TimelineBlockBody"] & {
             /** Format: int64 */
             durationMs?: number | null;
             /** Format: int64 */
             finishedAt?: number | null;
             id: string;
+            runId: string;
+            /** Format: int64 */
+            seq: number;
+            /** Format: int64 */
+            startedAt: number;
+            threadId: string;
+        };
+        TimelineBlockBody: {
+            attachments?: components["schemas"]["AttachmentInput"][];
             /** @enum {string} */
             kind: "user";
-            runId: string;
-            /** Format: int64 */
-            seq: number;
-            /** Format: int64 */
-            startedAt: number;
             text: string;
-            threadId: string;
         } | {
-            /** Format: int64 */
-            durationMs?: number | null;
-            /** Format: int64 */
-            finishedAt?: number | null;
-            id: string;
             /** @enum {string} */
             kind: "response";
-            runId: string;
-            /** Format: int64 */
-            seq: number;
-            /** Format: int64 */
-            startedAt: number;
             text: string;
-            threadId: string;
         } | {
-            /** Format: int64 */
-            durationMs?: number | null;
-            /** Format: int64 */
-            finishedAt?: number | null;
-            id: string;
             items: components["schemas"]["WorkedItem"][];
             /** @enum {string} */
             kind: "worked";
-            runId: string;
-            /** Format: int64 */
-            seq: number;
-            /** Format: int64 */
-            startedAt: number;
-            threadId: string;
         } | {
             /** Format: int64 */
             contextWindow: number;
-            /** Format: int64 */
-            durationMs?: number | null;
-            /** Format: int64 */
-            finishedAt?: number | null;
-            id: string;
             /** @enum {string} */
             kind: "compaction";
-            runId: string;
-            /** Format: int64 */
-            seq: number;
-            /** Format: int64 */
-            startedAt: number;
             status: components["schemas"]["CompactionStatus"];
             summary?: string | null;
-            threadId: string;
             /** Format: int64 */
             thresholdPct: number;
             /** Format: int64 */
@@ -914,21 +911,19 @@ export interface components {
             targetText?: string | null;
         };
         /** @enum {string} */
-        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff" | "tasks";
+        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "tasks";
+        /** @description Saved `run_command` approval for a workspace: an exact command, or `*` for every command. */
         ToolPolicy: {
             createdAt: string;
-            decision: string;
             id: string;
             pattern: string;
-            scope: components["schemas"]["ToolPolicyScope"];
-            toolName: string;
-            workspaceUri?: string | null;
+            workspaceUri: string;
         };
-        /** @enum {string} */
-        ToolPolicyScope: "global" | "workspace";
         TranscribeTokenResponse: {
             /** Format: int64 */
             expiresInSecs: number;
+            /** Format: int64 */
+            maxSessionSecs: number;
             token: string;
         };
         UpdateThreadRequest: {
@@ -936,42 +931,34 @@ export interface components {
             thinkingLevel?: components["schemas"]["ThinkingLevel"] | null;
             title?: string | null;
         };
-        UserEvent: {
+        UserEvent: components["schemas"]["UserEventPayload"] & {
             /** Format: int64 */
             seq: number;
+        };
+        UserEventPayload: {
             thread: components["schemas"]["ThreadSummary"];
             /** @enum {string} */
             type: "thread_created";
         } | {
-            /** Format: int64 */
-            seq: number;
             thread: components["schemas"]["ThreadSummary"];
             /** @enum {string} */
             type: "thread_updated";
         } | {
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "thread_deleted";
         } | {
             run: components["schemas"]["RunInfo"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "run_started";
         } | {
             run: components["schemas"]["RunInfo"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "run_finished";
         } | {
             block: components["schemas"]["TimelineBlock"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "block_started";
@@ -979,15 +966,11 @@ export interface components {
             blockId: string;
             delta: string;
             runId: string;
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "block_delta";
         } | {
             block: components["schemas"]["TimelineBlock"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "block_finished";
@@ -995,8 +978,6 @@ export interface components {
             blockId: string;
             item: components["schemas"]["WorkedItem"];
             runId: string;
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "worked_item_started";
@@ -1005,8 +986,6 @@ export interface components {
             delta: string;
             itemId: string;
             runId: string;
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "worked_item_delta";
@@ -1014,22 +993,16 @@ export interface components {
             blockId: string;
             item: components["schemas"]["WorkedItem"];
             runId: string;
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "worked_item_finished";
         } | {
             interaction: components["schemas"]["Interaction"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "interaction_required";
         } | {
             interaction: components["schemas"]["Interaction"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "interaction_resolved";
@@ -1038,59 +1011,43 @@ export interface components {
             contextWindow: number;
             /** Format: int64 */
             promptTokens: number;
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "usage_updated";
         } | {
             block: components["schemas"]["TimelineBlock"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "compaction_started";
         } | {
             block: components["schemas"]["TimelineBlock"];
-            /** Format: int64 */
-            seq: number;
             threadId: string;
             /** @enum {string} */
             type: "compaction_finished";
         } | {
-            /** Format: int64 */
-            seq: number;
             status?: components["schemas"]["ThreadStatus"] | null;
             threadId: string;
             /** @enum {string} */
             type: "status_updated";
         } | {
             budget: components["schemas"]["BudgetStatus"];
-            /** Format: int64 */
-            seq: number;
             /** @enum {string} */
             type: "budget_updated";
         } | {
+            /** @description Too many changes to enumerate; clients should reload the whole tree. */
+            fullRescan?: boolean;
             paths: string[];
-            /** Format: int64 */
-            seq: number;
             /** @enum {string} */
             type: "workspace_files_changed";
             workspaceUri: string;
         } | {
-            /** Format: int64 */
-            seq: number;
             /** @enum {string} */
             type: "workspace_deleted";
             workspaceUri: string;
         } | {
-            /** Format: int64 */
-            seq: number;
             /** @enum {string} */
             type: "resync_required";
         } | {
-            /** Format: int64 */
-            seq: number;
             /** @enum {string} */
             type: "heartbeat";
         };
@@ -1104,10 +1061,10 @@ export interface components {
             keys: components["schemas"]["PushSubscriptionKeys"];
         };
         WebSearchArgs: {
-            excludeDomains?: string[] | null;
-            includeDomains?: string[] | null;
+            excludeDomains?: string[];
+            includeDomains?: string[];
             query: string;
-            topic?: components["schemas"]["WebSearchTopic"] | null;
+            topic?: components["schemas"]["WebSearchTopic"];
         };
         WebSearchResponse: {
             answer?: string | null;
@@ -1144,10 +1101,9 @@ export interface components {
         WorkedToolCallItem: {
             args?: {
                 [key: string]: unknown;
-            } | null;
+            };
             display: components["schemas"]["ToolDisplay"];
             id: string;
-            isError?: boolean | null;
             result?: unknown;
             status: components["schemas"]["WorkedToolCallStatus"];
             toolCallId: string;
@@ -1186,6 +1142,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    openapi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This OpenAPI document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -2168,6 +2144,51 @@ export interface operations {
             };
             /** @description API error */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    openTerminal: {
+        parameters: {
+            query?: {
+                /** @description Workspace URI (defaults to the default workspace) */
+                workspaceUri?: string;
+                /** @description Initial terminal columns */
+                cols?: number;
+                /** @description Initial terminal rows */
+                rows?: number;
+                /** @description Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header */
+                token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket upgrade. Binary frames carry PTY bytes; text frames carry TerminalClientFrame / TerminalServerFrame JSON */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

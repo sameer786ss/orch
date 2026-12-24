@@ -2,7 +2,6 @@
 import type { components } from "./schema.d.ts";
 
 export const ORCH_VERSION = "2.0.0";
-export const COMPACTION_THRESHOLD_RATIO = 0.8;
 export const COMPACTION_THRESHOLD_PCT = 80;
 export const MAX_ATTACHMENT_SOURCE_BYTES = 10485760;
 export const MAX_ATTACHMENT_TOTAL_BYTES = 15728640;
@@ -22,7 +21,7 @@ export const DEFAULT_APP_URL = "https://code.orch.live";
 export const DEFAULT_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 export const DEFAULT_THINKING_LEVEL = "medium" as const;
 
-export const RASTER_EXTENSIONS = ["png","jpg","jpeg","webp","gif","bmp","ico","tiff"] as const;
+export const IMAGE_ATTACHMENT_EXTENSIONS = ["png","jpg","jpeg","webp","gif"] as const;
 export const IMAGE_VIEWER_EXTENSIONS = ["png","jpg","jpeg","webp","gif","bmp","ico","tiff","heic","heif","avif","svg"] as const;
 export const VIDEO_EXTENSIONS = ["mp4","webm","mov","avi","mkv","m4v"] as const;
 export const AUDIO_EXTENSIONS = ["mp3","wav","flac","aac","m4a","opus"] as const;
@@ -33,10 +32,12 @@ export const TEXT_EXTENSIONS = ["ts","tsx","mts","cts","js","jsx","mjs","cjs","h
 
 export const ERROR_CODES = {
   UNAUTHENTICATED: "UNAUTHENTICATED",
+  FORBIDDEN: "FORBIDDEN",
   GOOGLE_ACCOUNT_REQUIRED: "GOOGLE_ACCOUNT_REQUIRED",
   PHONE_VERIFICATION_REQUIRED: "PHONE_VERIFICATION_REQUIRED",
   PHONE_ALREADY_USED: "PHONE_ALREADY_USED",
   BUDGET_EXCEEDED: "BUDGET_EXCEEDED",
+  RATE_LIMITED: "RATE_LIMITED",
   BAD_REQUEST: "BAD_REQUEST",
   NOT_FOUND: "NOT_FOUND",
   CONFLICT: "CONFLICT",

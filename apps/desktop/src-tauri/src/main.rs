@@ -397,10 +397,11 @@ fn main() {
     let _sentry = option_env!("SENTRY_DSN").filter(|dsn| !dsn.trim().is_empty()).map(|dsn| {
         sentry::init((
             dsn,
-            sentry::ClientOptions {
-                release: Some(format!("orch-desktop@{ORCH_VERSION}").into()),
-                environment: Some(if cfg!(debug_assertions) { "development" } else { "production" }.into()),
-                ..Default::default()
+            {
+                let mut opts = sentry::ClientOptions::default();
+                opts.release = Some(format!("orch-desktop@{ORCH_VERSION}").into());
+                opts.environment = Some(if cfg!(debug_assertions) { "development" } else { "production" }.into());
+                opts
             },
         ))
     });

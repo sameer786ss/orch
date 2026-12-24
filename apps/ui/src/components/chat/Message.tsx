@@ -31,7 +31,6 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, IconName> = {
   globe: "globe",
   book: "book",
   cpu: "cpu",
-  zapOff: "bolt",
   tasks: "plan",
 };
 

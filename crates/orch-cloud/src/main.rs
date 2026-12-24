@@ -513,10 +513,11 @@ fn main() -> ExitCode {
     // Initialized before the runtime so panics on any worker thread are captured.
     let _sentry = sentry::init((
         config.sentry_dsn.as_str(),
-        sentry::ClientOptions {
-            release: Some(format!("orch-cloud@{ORCH_VERSION}").into()),
-            environment: Some(SENTRY_ENVIRONMENT.into()),
-            ..Default::default()
+        {
+            let mut opts = sentry::ClientOptions::default();
+            opts.release = Some(format!("orch-cloud@{ORCH_VERSION}").into());
+            opts.environment = Some(SENTRY_ENVIRONMENT.into());
+            opts
         },
     ));
     init_tracing();

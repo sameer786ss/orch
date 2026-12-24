@@ -26,10 +26,12 @@ data class StaticModelDefinition(
 
 object OrchErrorCodes {
     const val UNAUTHENTICATED = "UNAUTHENTICATED"
+    const val FORBIDDEN = "FORBIDDEN"
     const val GOOGLE_ACCOUNT_REQUIRED = "GOOGLE_ACCOUNT_REQUIRED"
     const val PHONE_VERIFICATION_REQUIRED = "PHONE_VERIFICATION_REQUIRED"
     const val PHONE_ALREADY_USED = "PHONE_ALREADY_USED"
     const val BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
+    const val RATE_LIMITED = "RATE_LIMITED"
     const val BAD_REQUEST = "BAD_REQUEST"
     const val NOT_FOUND = "NOT_FOUND"
     const val CONFLICT = "CONFLICT"
@@ -46,7 +48,6 @@ object OrchConstants {
     const val CLOUD_DEFAULT_WORKSPACE = "cloud://default"
     const val LOCAL_DEFAULT_WORKSPACE = "local://default"
     const val DEFAULT_WORKSPACE_LABEL = "Default"
-    const val COMPACTION_THRESHOLD_RATIO = 0.8
     const val COMPACTION_THRESHOLD_PCT = 80
     const val MAX_ATTACHMENT_SOURCE_BYTES = 10485760L
     const val MAX_TEXT_FILE_BYTES = 2097152L
@@ -61,7 +62,7 @@ object OrchConstants {
     val MODEL_CATALOG: List<StaticModelDefinition> = listOf(
         StaticModelDefinition(id = "nvidia/nemotron-3.5-super-vl-120b-a12b", provider = "nvidia", name = "Nemotron 3.5 Super VL 120B", reasoning = true, vision = true, contextWindow = 262144L, maxTokens = 32768L, thinkingLevels = listOf(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH))
     )
-    val RASTER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff")
+    val IMAGE_ATTACHMENT_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif")
     val IMAGE_VIEWER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg")
     val VIDEO_EXTENSIONS: Set<String> = setOf("mp4", "webm", "mov", "avi", "mkv", "m4v")
     val AUDIO_EXTENSIONS: Set<String> = setOf("mp3", "wav", "flac", "aac", "m4a", "opus")
