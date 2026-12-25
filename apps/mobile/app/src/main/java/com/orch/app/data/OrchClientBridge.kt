@@ -174,7 +174,8 @@ suspend inline fun <T> runCoreCatching(block: () -> T): Result<T> = try {
 
 fun normalizeWorkspaceUri(raw: String?): String {
     val trimmed = raw?.trim().orEmpty().trimEnd('/')
-    if (trimmed.isEmpty() || trimmed == clientConstants.localDefaultWorkspace) {
+    if (trimmed.isEmpty()) return ""
+    if (trimmed == clientConstants.localDefaultWorkspace) {
         return clientConstants.cloudDefaultWorkspace
     }
     return trimmed
@@ -277,8 +278,11 @@ class OrchClientBridge(val authManager: AuthManager) {
 
     fun currentUserId(): String? = authManager.user.value?.id
 
+    private fun workspaceKey(workspace: String): String =
+        normalizeWorkspaceUri(workspace).ifEmpty { clientConstants.cloudDefaultWorkspace }
+
     fun invalidateFileCache(workspace: String) {
-        val key = normalizeWorkspaceUri(workspace)
+        val key = workspaceKey(workspace)
         synchronized(fileCacheLock) {
             fileCacheEpochs[key] = (fileCacheEpochs[key] ?: 0L) + 1L
             fileIndexCache.remove(key)
@@ -294,7 +298,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     }
 
     private suspend fun getWorkspaceFileIndex(workspace: String): CachedWorkspaceIndex {
-        val key = normalizeWorkspaceUri(workspace)
+        val key = workspaceKey(workspace)
         val now = System.currentTimeMillis()
         val epoch = synchronized(fileCacheLock) {
             val cached = fileIndexCache[key]
@@ -315,7 +319,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     }
 
     suspend fun searchFileNames(workspace: String, query: String, limit: Int): List<FileSearchMatchDto> {
-        val key = normalizeWorkspaceUri(workspace)
+        val key = workspaceKey(workspace)
         val trimmed = query.trim()
         val cached = getWorkspaceFileIndex(key)
         val matched = cached.index.searchNames(trimmed, limit.coerceAtLeast(0).toUInt())
@@ -339,7 +343,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     }
 
     suspend fun files(workspace: String, query: String, limit: Int): List<FileSearchMatchDto> {
-        val key = normalizeWorkspaceUri(workspace)
+        val key = workspaceKey(workspace)
         val trimmed = query.trim()
         val cached = getWorkspaceFileIndex(key)
         val nameHits = cached.index.searchNames(trimmed, limit.coerceAtLeast(0).toUInt())
@@ -352,7 +356,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     }
 
     suspend fun fileTree(workspace: String, dir: String?): Pair<List<DirEntryDto>, Boolean> {
-        val key = normalizeWorkspaceUri(workspace)
+        val key = workspaceKey(workspace)
         val epoch = if (dir.isNullOrBlank()) synchronized(fileCacheLock) { fileCacheEpochs[key] ?: 0L } else 0L
         val res = api.listFiles(key, dir)
         if (dir.isNullOrBlank()) {
@@ -370,7 +374,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {
         val out = File(destPath)
         out.parentFile?.mkdirs()
-        val bytes = api.downloadFile(normalizeWorkspaceUri(workspace), path)
+        val bytes = api.downloadFile(workspaceKey(workspace), path)
         out.writeBytes(bytes)
     }
 
