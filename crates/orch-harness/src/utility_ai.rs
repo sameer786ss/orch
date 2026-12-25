@@ -1,7 +1,10 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use orch_protocol::{DEFAULT_THREAD_TITLE, OrchError, OrchResult, UTILITY_MODEL_ID, estimate_tokens};
+use orch_protocol::{
+    DEFAULT_THREAD_TITLE, OrchError, OrchResult, UTILITY_MODEL_ID, UTILITY_MODEL_PROVIDER,
+    estimate_tokens,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -63,7 +66,11 @@ async fn utility_json<T: DeserializeOwned>(
                 { "role": "system", "content": system },
                 { "role": "user", "content": user }
             ],
-            "response_format": { "type": "json_object" }
+            "response_format": { "type": "json_object" },
+            "provider": {
+                "only": [UTILITY_MODEL_PROVIDER],
+                "allow_fallbacks": false
+            }
         }))
         .send()
         .await

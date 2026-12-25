@@ -46,15 +46,6 @@ fn positive(name: &str, default: usize) -> OrchResult<usize> {
 }
 
 pub fn load_cloud_config() -> OrchResult<CloudConfig> {
-    let gemini_api_keys: Vec<String> = required("GEMINI_API_KEYS")?
-        .split(',')
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
-    if gemini_api_keys.is_empty() {
-        return Err(OrchError::internal("GEMINI_API_KEYS must contain at least one API key"));
-    }
     let server_secret = required("SERVER_SECRET")?;
     if server_secret.len() < MIN_SERVER_SECRET_LEN {
         return Err(OrchError::internal(format!(
@@ -73,8 +64,7 @@ pub fn load_cloud_config() -> OrchResult<CloudConfig> {
             service_account: GoogleServiceAccount::from_json(&required("FIREBASE_SERVICE_ACCOUNT_JSON")?)?,
         },
         providers: GatewayProviderConfig {
-            nvidia_api_key: required("NVIDIA_API_KEY")?,
-            gemini_api_keys,
+            openrouter_api_key: required("OPENROUTER_API_KEY")?,
             tavily_api_key: required("TAVILY_API_KEY")?,
             composio_api_key: required("COMPOSIO_API_KEY")?,
             assembly_ai_api_key: required("ASSEMBLYAI_API_KEY")?,

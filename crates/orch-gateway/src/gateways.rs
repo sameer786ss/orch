@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -15,11 +14,11 @@ use futures_util::stream::{BoxStream, StreamExt};
 use orch_harness::{HarnessGatewayClient, UserEventHub};
 use orch_protocol::{
     ComposioConnectResponseDto, ComposioExecuteResponseDto, ComposioMetaToolsResponseDto,
-    ComposioToolkitDto, DEFAULT_APP_URL, DEFAULT_WEB_APP_URL, GEMINI_OPENAI_BASE_URL,
-    GatewayChatCompletionsRequestDto, MAX_WEB_SEARCH_RESULTS, NVIDIA_BASE_URL, OrchError,
-    OrchResult, TranscribeTokenResponseDto, UTILITY_MODEL_ID, UTILITY_MODEL_MAX_TOKENS,
-    UserEventPayload, WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto,
-    error_codes, estimate_tokens, find_model_definition,
+    ComposioToolkitDto, DEFAULT_APP_URL, DEFAULT_WEB_APP_URL, GatewayChatCompletionsRequestDto,
+    MAX_WEB_SEARCH_RESULTS, OPENROUTER_BASE_URL, OrchError, OrchResult,
+    TranscribeTokenResponseDto, UTILITY_MODEL_ID, UTILITY_MODEL_MAX_TOKENS, UTILITY_MODEL_PROVIDER,
+    UserEventPayload, WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto, error_codes,
+    estimate_tokens, find_model_definition,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
@@ -39,8 +38,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 pub struct GatewayProviderConfig {
-    pub nvidia_api_key: String,
-    pub gemini_api_keys: Vec<String>,
+    pub openrouter_api_key: String,
     pub tavily_api_key: String,
     pub composio_api_key: String,
     pub assembly_ai_api_key: String,
@@ -72,7 +70,6 @@ struct GatewaysInner {
     http: reqwest::Client,
     budget: BudgetService,
     events: Arc<UserEventHub>,
-    gemini_cursor: AtomicUsize,
     catalog: RwLock<Option<CatalogCache>>,
     catalog_lock: AsyncMutex<()>,
     sessions: DashMap<String, ComposioSession>,
@@ -244,9 +241,6 @@ impl CloudGateways {
         budget: BudgetService,
         events: Arc<UserEventHub>,
     ) -> OrchResult<Self> {
-        if config.gemini_api_keys.is_empty() {
-            return Err(OrchError::internal("At least one Gemini API key is required"));
-        }
         let http = reqwest::Client::builder()
             .pool_max_idle_per_host(32)
             .connect_timeout(Duration::from_secs(15))
@@ -259,7 +253,6 @@ impl CloudGateways {
                 http,
                 budget,
                 events,
-                gemini_cursor: AtomicUsize::new(0),
                 catalog: RwLock::new(None),
                 catalog_lock: AsyncMutex::new(()),
                 sessions: DashMap::new(),
@@ -268,17 +261,9 @@ impl CloudGateways {
         })
     }
 
-    /// Round-robins across the configured Gemini keys.
     #[must_use]
-    pub fn next_gemini_key(&self) -> String {
-        let keys = &self.inner.config.gemini_api_keys;
-        let idx = self.inner.gemini_cursor.fetch_add(1, Ordering::Relaxed) % keys.len();
-        keys[idx].clone()
-    }
-
-    #[must_use]
-    pub fn nvidia_api_key(&self) -> &str {
-        &self.inner.config.nvidia_api_key
+    pub fn openrouter_api_key(&self) -> &str {
+        &self.inner.config.openrouter_api_key
     }
 
     /// Bills a model call and pushes the new budget to the user's clients.
@@ -722,7 +707,7 @@ impl CloudGateways {
         })
     }
 
-    /// OpenAI-compatible proxy for the catalog models (NVIDIA) and the utility model (Gemini).
+    /// OpenAI-compatible proxy through OpenRouter for catalog models and the utility model.
     pub async fn proxy_chat_completions(
         &self,
         user_id: &str,
@@ -730,12 +715,12 @@ impl CloudGateways {
     ) -> OrchResult<Response> {
         let model_id = request.model.trim().to_string();
         let is_utility = model_id == UTILITY_MODEL_ID;
-        let max_tokens_cap = if is_utility {
-            UTILITY_MODEL_MAX_TOKENS
+        let (max_tokens_cap, provider) = if is_utility {
+            (UTILITY_MODEL_MAX_TOKENS, UTILITY_MODEL_PROVIDER)
         } else {
-            find_model_definition(&model_id)
-                .ok_or_else(|| OrchError::bad_request(format!("Unsupported model: {model_id}")))?
-                .max_tokens
+            let model = find_model_definition(&model_id)
+                .ok_or_else(|| OrchError::bad_request(format!("Unsupported model: {model_id}")))?;
+            (model.max_tokens, model.provider)
         };
         if request.extra.get("n").is_some_and(|n| n.as_i64() != Some(1)) {
             return Err(OrchError::bad_request("Only n = 1 is supported"));
@@ -752,6 +737,10 @@ impl CloudGateways {
         self.inner.budget.assert_available(user_id).await?;
 
         request.model.clone_from(&model_id);
+        request.extra.insert(
+            "provider".to_string(),
+            json!({ "only": [provider], "allow_fallbacks": false }),
+        );
         if request.stream {
             request
                 .extra
@@ -767,34 +756,15 @@ impl CloudGateways {
         let payload = serde_json::to_value(&request)
             .map_err(|e| OrchError::internal(format!("Failed to encode completion request: {e}")))?;
 
-        let (base, attempts) = if is_utility {
-            (GEMINI_OPENAI_BASE_URL, self.inner.config.gemini_api_keys.len())
-        } else {
-            (NVIDIA_BASE_URL, 1)
-        };
-        let mut upstream = None;
-        for attempt in 1..=attempts {
-            let key = if is_utility {
-                self.next_gemini_key()
-            } else {
-                self.inner.config.nvidia_api_key.clone()
-            };
-            let resp = self
-                .inner
-                .http
-                .post(format!("{base}/chat/completions"))
-                .bearer_auth(&key)
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|e| OrchError::upstream(format!("Upstream completion failed: {e}")))?;
-            let retryable = resp.status() == StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error();
-            if !retryable || attempt == attempts {
-                upstream = Some(resp);
-                break;
-            }
-        }
-        let upstream = upstream.ok_or_else(|| OrchError::internal("No upstream attempt was made"))?;
+        let upstream = self
+            .inner
+            .http
+            .post(format!("{OPENROUTER_BASE_URL}/chat/completions"))
+            .bearer_auth(&self.inner.config.openrouter_api_key)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| OrchError::upstream(format!("Upstream completion failed: {e}")))?;
         let status = upstream.status();
         let content_type = upstream
             .headers()

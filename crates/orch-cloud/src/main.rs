@@ -28,10 +28,10 @@ use orch_harness::{HarnessRuntimeHooks, LlmEndpointConfig, OrchHarness, TurnUsag
 use orch_http::{OrchHttpHost, create_orch_http_router, init_tracing};
 use orch_protocol::{
     ALLOWED_CORS_ORIGINS, AuthUserDto, BudgetStatusDto, CLOUD_DEFAULT_WORKSPACE, CLOUD_WORKSPACE_PREFIX,
-    CLOUD_WORKSPACE_ROOT, GEMINI_OPENAI_BASE_URL, InteractionDto, NVIDIA_BASE_URL, ORCH_VERSION,
-    OrchError, OrchResult, RegisterWorkspaceRequestDto, RunInfoDto, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS,
-    TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, ThreadStatusDto,
-    UserEventPayload, WorkspaceRefDto, error_codes, new_id,
+    CLOUD_WORKSPACE_ROOT, InteractionDto, OPENROUTER_BASE_URL, ORCH_VERSION, OrchError, OrchResult,
+    RegisterWorkspaceRequestDto, RunInfoDto, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
+    TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, ThreadStatusDto, UserEventPayload,
+    WorkspaceRefDto, error_codes, new_id,
 };
 use orch_storage::{Storage, StoredThreadRecord, UpsertWorkspaceInput};
 use serde::Deserialize;
@@ -85,15 +85,15 @@ impl HarnessRuntimeHooks for CloudHooks {
 
     async fn resolve_main_llm_endpoint(&self) -> OrchResult<LlmEndpointConfig> {
         Ok(LlmEndpointConfig {
-            base_url: NVIDIA_BASE_URL.to_string(),
-            api_key: self.services.gateways.nvidia_api_key().to_string(),
+            base_url: OPENROUTER_BASE_URL.to_string(),
+            api_key: self.services.gateways.openrouter_api_key().to_string(),
         })
     }
 
     async fn resolve_utility_llm_endpoint(&self) -> OrchResult<LlmEndpointConfig> {
         Ok(LlmEndpointConfig {
-            base_url: GEMINI_OPENAI_BASE_URL.to_string(),
-            api_key: self.services.gateways.next_gemini_key(),
+            base_url: OPENROUTER_BASE_URL.to_string(),
+            api_key: self.services.gateways.openrouter_api_key().to_string(),
         })
     }
 

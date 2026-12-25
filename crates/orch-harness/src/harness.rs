@@ -1583,7 +1583,11 @@ where
             "tools": self.tools,
             "max_tokens": self.model.max_tokens,
             "stream": true,
-            "stream_options": { "include_usage": true }
+            "stream_options": { "include_usage": true },
+            "provider": {
+                "only": [self.model.provider],
+                "allow_fallbacks": false
+            }
         });
         if self.model.reasoning
             && let Some(obj) = body.as_object_mut()

@@ -45,10 +45,10 @@ pub const DESKTOP_WEBVIEW_ORIGINS: &[&str] = &[
     "https://tauri.localhost",
 ];
 
-pub const NVIDIA_BASE_URL: &str = "https://integrate.api.nvidia.com/v1";
-pub const GEMINI_OPENAI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
-pub const UTILITY_MODEL_ID: &str = "gemini-3.5-flash-lite";
+pub const UTILITY_MODEL_ID: &str = "google/gemini-3.5-flash-lite";
+pub const UTILITY_MODEL_PROVIDER: &str = "google-ai-studio";
 pub const UTILITY_MODEL_MAX_TOKENS: i64 = 8_192;
 pub const UTILITY_COST_INPUT_MICRO_PER_M: i64 = 100_000;
 pub const UTILITY_COST_OUTPUT_MICRO_PER_M: i64 = 400_000;
@@ -321,18 +321,32 @@ pub struct StaticModelDefinition {
     pub cost_output_micro_per_m: i64,
 }
 
-pub const MODEL_CATALOG: &[StaticModelDefinition] = &[StaticModelDefinition {
-    id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    provider: "nvidia",
-    name: "Nemotron 3.5 Super VL 120B",
-    reasoning: true,
-    vision: true,
-    context_window: 262_144,
-    max_tokens: 32_768,
-    thinking_levels: THINKING_LEVELS,
-    cost_input_micro_per_m: 2_000_000,
-    cost_output_micro_per_m: 8_000_000,
-}];
+pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
+    StaticModelDefinition {
+        id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        provider: "nvidia",
+        name: "Nemotron 3.5 Super VL 120B",
+        reasoning: true,
+        vision: true,
+        context_window: 262_144,
+        max_tokens: 32_768,
+        thinking_levels: THINKING_LEVELS,
+        cost_input_micro_per_m: 1_000_000,
+        cost_output_micro_per_m: 8_000_000,
+    },
+    StaticModelDefinition {
+        id: "meta/muse-ember-1.1",
+        provider: "google-vertex",
+        name: "Muse Ember 1.1",
+        reasoning: true,
+        vision: true,
+        context_window: 1_048_576,
+        max_tokens: 32_768,
+        thinking_levels: THINKING_LEVELS,
+        cost_input_micro_per_m: 2_000_000,
+        cost_output_micro_per_m: 8_000_000,
+    },
+];
 
 pub const DEFAULT_MODEL_ID: &str = MODEL_CATALOG[0].id;
 
