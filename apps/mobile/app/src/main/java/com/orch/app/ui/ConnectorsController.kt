@@ -1,13 +1,11 @@
 package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
-import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchClientBridge
+import com.orch.app.data.clientConstants
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.toUiMessage
 import io.sentry.Sentry
-import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.model.ComposioConnectRequest
-import com.orch.app.protocol.model.ComposioToolkit
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,11 +14,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.orch_protocol.ComposioToolkitDto
 import java.util.Locale
 
 @Immutable
 data class ConnectorItemUi(
-    val definition: ComposioToolkit,
+    val definition: ComposioToolkitDto,
     val accountId: String? = definition.connectionId,
     val connected: Boolean = definition.connected,
     val busy: Boolean = false
@@ -35,7 +34,7 @@ data class ConnectorsUi(
 
 class ConnectorsController(
     private val scope: CoroutineScope,
-    private val core: CoreBridge,
+    private val core: OrchClientBridge,
     private val reportError: (Throwable) -> Unit
 ) {
     val connectors: StateFlow<ConnectorsUi> field = MutableStateFlow(ConnectorsUi())
@@ -54,9 +53,9 @@ class ConnectorsController(
         loadingActive = true
         connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
-            runCatchingSuspend {
+            runCoreCatching {
                 withContext(Dispatchers.Default) {
-                    core.api.composioToolkits().toolkits.sortedBy { it.name.lowercase(Locale.ROOT) }
+                    core.api.listComposioToolkits().sortedBy { it.name.lowercase(Locale.ROOT) }
                 }
             }
                 .onSuccess { toolkits ->
@@ -88,10 +87,10 @@ class ConnectorsController(
                     loadingActive = false
                     disconnectedDuringLoad.clear()
                     Sentry.captureException(error) { scope ->
-                        scope.setTag("orch.area", "connectors")
+                        scope.setTag("orch.area", "integrations")
                         scope.setTag("orch.action", "load")
                     }
-                    connectors.update { it.copy(loading = false, error = error.toApiError().message) }
+                    connectors.update { it.copy(loading = false, error = error.toUiMessage()) }
                 }
         }
     }
@@ -101,12 +100,10 @@ class ConnectorsController(
         if (current.busy) return
         setConnectorBusy(slug, true)
         scope.launch {
-            runCatchingSuspend {
-                core.api.composioConnect(
-                    ComposioConnectRequest(
-                        toolkit = slug,
-                        callbackUrl = "${OrchNetwork.webAppBaseUrl}/oauth/composio"
-                    )
+            runCoreCatching {
+                core.api.connectComposio(
+                    toolkit = slug,
+                    callbackUrl = "${clientConstants.defaultWebAppUrl.trimEnd('/')}/oauth/composio"
                 ).redirectUrl
             }
                 .onSuccess { url ->
@@ -129,7 +126,7 @@ class ConnectorsController(
         if (current.busy) return
         setConnectorBusy(slug, true)
         scope.launch {
-            runCatchingSuspend { core.api.composioDisconnect(accountId) }
+            runCoreCatching { core.api.disconnectComposio(accountId) }
                 .onSuccess {
                     if (loadingActive) {
                         disconnectedDuringLoad.add(slug)

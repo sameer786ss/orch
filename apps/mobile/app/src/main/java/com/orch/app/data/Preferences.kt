@@ -7,11 +7,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import uniffi.orch_protocol.ThinkingLevel
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("orch_preferences")
@@ -25,10 +25,7 @@ class OrchPreferences(context: Context) {
 
     fun thinkingEffort(userId: String): Flow<ThinkingLevel?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { prefs ->
-            val raw = prefs[userThinkingEffortKey(userId)]
-            ThinkingLevel.entries.firstOrNull { it.value == raw }
-        }
+        .map { prefs -> clientThinkingFromWire(prefs[userThinkingEffortKey(userId)]) }
 
     fun activeWorkspaceUri(userId: String): Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -47,7 +44,7 @@ class OrchPreferences(context: Context) {
     }
 
     suspend fun setThinkingEffort(userId: String, effort: ThinkingLevel) {
-        store.edit { it[userThinkingEffortKey(userId)] = effort.value }
+        store.edit { it[userThinkingEffortKey(userId)] = effort.wireValue() }
     }
 
     suspend fun setActiveWorkspaceUri(userId: String, workspaceUri: String?) {

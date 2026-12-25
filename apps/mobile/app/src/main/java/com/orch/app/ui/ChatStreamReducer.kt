@@ -2,49 +2,49 @@ package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
 import com.orch.app.chat.TimelineSnapshot
-import com.orch.app.protocol.Interaction
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.RunInfo
-import com.orch.app.protocol.model.RunStatus
-import com.orch.app.protocol.model.ThinkingLevel
-import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.data.clientConstants
+import uniffi.orch_protocol.InteractionDto
+import uniffi.orch_protocol.ModelOptionDto
+import uniffi.orch_protocol.RunInfoDto
+import uniffi.orch_protocol.RunStatus
+import uniffi.orch_protocol.ThinkingLevel
+import uniffi.orch_protocol.ThreadStatusDto
+import uniffi.orch_protocol.ThreadSummaryDto
 import java.util.UUID
 
-val ModelOption.defaultThinkingEffort: ThinkingLevel
-    get() = thinkingLevels.firstOrNull { it == OrchConstants.DEFAULT_THINKING_LEVEL }
+val ModelOptionDto.defaultThinkingEffort: ThinkingLevel
+    get() = thinkingLevels.firstOrNull { it == clientConstants.defaultThinkingLevel }
         ?: thinkingLevels.firstOrNull()
-        ?: OrchConstants.DEFAULT_THINKING_LEVEL
+        ?: clientConstants.defaultThinkingLevel
 
-fun resolveThinkingEffort(model: ModelOption, preferred: ThinkingLevel?): ThinkingLevel {
-    if (model.thinkingLevels.isEmpty()) return OrchConstants.DEFAULT_THINKING_LEVEL
+fun resolveThinkingEffort(model: ModelOptionDto, preferred: ThinkingLevel?): ThinkingLevel {
+    if (model.thinkingLevels.isEmpty()) return clientConstants.defaultThinkingLevel
     if (preferred != null && preferred in model.thinkingLevels) return preferred
     return model.defaultThinkingEffort
 }
 
 @Immutable
 data class ModelUi(
-    val models: List<ModelOption> = emptyList(),
+    val models: List<ModelOptionDto> = emptyList(),
     val selectedModelId: String = "",
-    val thinkingEffort: ThinkingLevel = OrchConstants.DEFAULT_THINKING_LEVEL
+    val thinkingEffort: ThinkingLevel = clientConstants.defaultThinkingLevel
 )
 
 @Immutable
 data class ChatUi(
     val conversationKey: String = UUID.randomUUID().toString(),
     val threadId: String? = null,
-    val thread: ThreadSummary? = null,
-    val activeRun: RunInfo? = null,
-    val taskStatus: ThreadStatus? = null,
+    val thread: ThreadSummaryDto? = null,
+    val activeRun: RunInfoDto? = null,
+    val taskStatus: ThreadStatusDto? = null,
     val timeline: TimelineSnapshot = TimelineSnapshot.Empty,
-    val pendingInteractions: List<Interaction> = emptyList(),
+    val pendingInteractions: List<InteractionDto> = emptyList(),
     val appliedSeq: Long = 0L,
     val promptTokens: Long = 0L,
     val contextWindow: Long = 0L,
     val compacting: Boolean = false,
-    val workspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
-    val workspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
+    val workspaceUri: String = clientConstants.cloudDefaultWorkspace,
+    val workspaceLabel: String = clientConstants.defaultWorkspaceLabel,
     val loading: Boolean = false,
     val loadError: String? = null,
     val sending: Boolean = false,
@@ -64,7 +64,7 @@ data class ChatUi(
         get() = !loading && !loadFailed && !sending
 
     val workspaceName: String
-        get() = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+        get() = workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel }
 }
 
 @Immutable
@@ -78,8 +78,8 @@ data class ChatControls(
     val sending: Boolean,
     val canSend: Boolean,
     val streaming: Boolean,
-    val taskStatus: ThreadStatus?,
-    val pendingInteractions: List<Interaction>,
+    val taskStatus: ThreadStatusDto?,
+    val pendingInteractions: List<InteractionDto>,
     val promptTokens: Long,
     val contextWindow: Long,
     val compacting: Boolean,

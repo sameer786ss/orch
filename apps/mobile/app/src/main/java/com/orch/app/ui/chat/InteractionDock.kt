@@ -44,8 +44,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.Interaction
-import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchExpandable
@@ -54,10 +52,14 @@ import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
+import uniffi.orch_protocol.ApprovalDecision
+import uniffi.orch_protocol.InteractionDto
+import uniffi.orch_protocol.InteractionKind
+import uniffi.orch_client.approvalOptionsForCommand
 
 @Composable
 fun InteractionSegment(
-    interaction: Interaction,
+    interaction: InteractionDto,
     submitting: Boolean,
     workspaceName: String,
     shape: Shape,
@@ -72,9 +74,9 @@ fun InteractionSegment(
         contentColor = scheme.onSurface,
         modifier = modifier.fillMaxWidth()
     ) {
-        when (interaction) {
-            is Interaction.Approval -> ApprovalContent(interaction, submitting, workspaceName, onApprove)
-            is Interaction.Question -> QuestionContent(interaction, submitting, onRespond)
+        when (val kind = interaction.kind) {
+            is InteractionKind.Approval -> ApprovalContent(interaction.id, kind, submitting, workspaceName, onApprove)
+            is InteractionKind.Question -> QuestionContent(interaction.id, kind, submitting, onRespond)
         }
     }
 }
@@ -109,18 +111,23 @@ private fun SegmentHeader(glyph: String, label: String, trailing: String? = null
 
 @Composable
 private fun ApprovalContent(
-    interaction: Interaction.Approval,
+    interactionId: String,
+    interaction: InteractionKind.Approval,
     submitting: Boolean,
     workspaceName: String,
     onApprove: (String, ApprovalDecision) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var menuOpen by remember(interaction.id) { mutableStateOf(false) }
+    var menuOpen by remember(interactionId) { mutableStateOf(false) }
     val chevron by animateFloatAsState(
         targetValue = if (menuOpen) 180f else 0f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "approvalMenu"
     )
+    val options = remember(workspaceName) { approvalOptionsForCommand(workspaceName) }
+    val commandPreview = remember(interaction.command) {
+        interaction.command.lineSequence().firstOrNull()?.trim().orEmpty()
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,7 +171,7 @@ private fun ApprovalContent(
         ) {
             OrchButton(
                 text = "Deny",
-                onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
+                onClick = { onApprove(interactionId, ApprovalDecision.DENY) },
                 style = OrchButtonStyle.Tonal,
                 enabled = !submitting,
                 modifier = Modifier.weight(1f)
@@ -173,7 +180,7 @@ private fun ApprovalContent(
                 SplitButtonLayout(
                     leadingButton = {
                         SplitButtonDefaults.LeadingButton(
-                            onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
+                            onClick = { onApprove(interactionId, ApprovalDecision.ALLOW_ONCE) },
                             enabled = !submitting,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -204,46 +211,31 @@ private fun ApprovalContent(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
-                    DropdownMenuItem(
-                        leadingIcon = { Symbol(Symbols.Terminal, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(text = "Always allow this command", style = OrchTextStyles.StatusPlain, color = scheme.onSurface)
-                                Text(
-                                    text = interaction.command.lineSequence().firstOrNull()?.trim().orEmpty(),
-                                    style = OrchTextStyles.CodeSmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                    options.forEach { option ->
+                        val isCommandRule = option.decision == ApprovalDecision.ALWAYS_ALLOW_COMMAND
+                        val glyph = if (isCommandRule) Symbols.Terminal else Symbols.DeployedCode
+                        val subtitle = if (isCommandRule) commandPreview else "Any command in this workspace"
+                        DropdownMenuItem(
+                            leadingIcon = { Symbol(glyph, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(text = option.label, style = OrchTextStyles.StatusPlain, color = scheme.onSurface)
+                                    Text(
+                                        text = subtitle,
+                                        style = if (isCommandRule) OrchTextStyles.CodeSmall else MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
+                            onClick = {
+                                menuOpen = false
+                                onApprove(interactionId, option.decision)
                             }
-                        },
-                        modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
-                        onClick = {
-                            menuOpen = false
-                            onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND)
-                        }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Symbol(Symbols.DeployedCode, contentDescription = null, size = 20.dp, tint = scheme.onSurfaceVariant) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(text = "Always allow in $workspaceName", style = OrchTextStyles.StatusPlain, color = scheme.onSurface)
-                                Text(
-                                    text = "Any command in this workspace",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
-                        onClick = {
-                            menuOpen = false
-                            onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_WORKSPACE)
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -252,7 +244,8 @@ private fun ApprovalContent(
 
 @Composable
 private fun QuestionContent(
-    interaction: Interaction.Question,
+    interactionId: String,
+    interaction: InteractionKind.Question,
     submitting: Boolean,
     onRespond: (String, String) -> Unit
 ) {
@@ -260,9 +253,9 @@ private fun QuestionContent(
     val keyboard = LocalSoftwareKeyboardController.current
     val hasOptions = interaction.options.isNotEmpty()
     val allowCustom = interaction.allowFreeText || !hasOptions
-    var selected by rememberSaveable(interaction.id) { mutableStateOf<String?>(null) }
-    var custom by rememberSaveable(interaction.id) { mutableStateOf(!hasOptions) }
-    val answerState = key(interaction.id) { rememberTextFieldState() }
+    var selected by rememberSaveable(interactionId) { mutableStateOf<String?>(null) }
+    var custom by rememberSaveable(interactionId) { mutableStateOf(!hasOptions) }
+    val answerState = key(interactionId) { rememberTextFieldState() }
     val hasAnswer by remember(custom, selected, answerState) {
         derivedStateOf {
             if (custom) answerState.text.isNotBlank() else !selected.isNullOrBlank()
@@ -275,7 +268,7 @@ private fun QuestionContent(
         val answer = if (custom) answerState.text.toString().trim() else selected.orEmpty()
         if (answer.isEmpty()) return
         keyboard?.hide()
-        onRespond(interaction.id, answer)
+        onRespond(interactionId, answer)
     }
 
     Column(

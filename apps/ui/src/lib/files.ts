@@ -1,12 +1,11 @@
 import {
-  basenameOfPath,
-  fileExt,
   readRawFileBlob,
   type AttachmentInputDto,
   type DirEntryDto,
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
+import { basenameOfPath, fileExt, searchFileNames } from "@orch/api-client/core";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
@@ -37,11 +36,16 @@ export async function listWorkspaceFiles(
   const workspaceUri = getActiveWorkspacePath();
   const { entries, truncated } = await fetchWorkspaceFileIndex(workspaceUri);
 
+  const byPath = new Map<string, DirEntryDto>();
+  for (const entry of entries) {
+    if (!entry.isDir) {
+      byPath.set(entry.path, entry);
+    }
+  }
   const rawQuery = query.trim();
-  const q = rawQuery.toLowerCase();
-  const localHits = entries
-    .filter((e) => !e.isDir && (!q || e.path.toLowerCase().includes(q)))
-    .slice(0, limit);
+  const localHits = searchFileNames(Array.from(byPath.keys()), rawQuery, limit)
+    .map((path) => byPath.get(path))
+    .filter((entry): entry is DirEntryDto => Boolean(entry));
 
   if (!rawQuery || !truncated || localHits.length >= limit) {
     return localHits;

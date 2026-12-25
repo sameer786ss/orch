@@ -1,7 +1,7 @@
 [versions]
 agp = "9.1.1"
 kotlin = "2.4.21"
-composeBom = "2026.11.01"
+composeBom = "2026.12.00"
 coreKtx = "1.18.0"
 activityCompose = "1.13.0"
 fragment = "1.9.1"
@@ -21,7 +21,7 @@ windowCore = "1.5.0"
 firebaseBom = "35.3.0"
 sentryBom = "8.69.1"
 sentryGradle = "6.30.0"
-openapiGenerator = "7.12.0"
+jna = "5.17.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -53,10 +53,10 @@ firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging
 sentry-bom = { group = "io.sentry", name = "sentry-bom", version.ref = "sentryBom" }
 sentry-android = { group = "io.sentry", name = "sentry-android" }
 sentry-okhttp = { group = "io.sentry", name = "sentry-okhttp" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-openapi-generator = { id = "org.openapi.generator", version.ref = "openapiGenerator" }
 sentry-gradle = { id = "io.sentry.android.gradle", version.ref = "sentryGradle" }

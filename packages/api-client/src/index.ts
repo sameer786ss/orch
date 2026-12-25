@@ -1,10 +1,69 @@
-import type { UserEventDto } from "./protocol.ts";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import createClient, { type Middleware } from "openapi-fetch";
-import type { paths } from "./schema.d.ts";
+import type { components, paths } from "./schema.d.ts";
 
-export * from "./protocol.ts";
 export type * from "./schema.d.ts";
+
+export type ApiErrorDto = components["schemas"]["ApiError"];
+export type ApprovalDecision = components["schemas"]["ApprovalDecision"];
+export type AttachmentInputDto = components["schemas"]["AttachmentInput"];
+export type AuthUserDto = components["schemas"]["AuthUser"];
+export type BootstrapResponseDto = components["schemas"]["BootstrapResponse"];
+export type BudgetStatusDto = components["schemas"]["BudgetStatus"];
+export type ClientLimitsDto = components["schemas"]["ClientLimits"];
+export type ComposioToolkitDto = components["schemas"]["ComposioToolkit"];
+export type DirEntryDto = components["schemas"]["DirEntry"];
+export type FileContentResponseDto = components["schemas"]["FileContentResponse"];
+export type FileListResponseDto = components["schemas"]["FileListResponse"];
+export type FileSearchMatchDto = components["schemas"]["FileSearchMatch"];
+export type FileSearchResponseDto = components["schemas"]["FileSearchResponse"];
+export type InteractionDto = components["schemas"]["Interaction"];
+export type ModelOptionDto = components["schemas"]["ModelOption"];
+export type RunInfoDto = components["schemas"]["RunInfo"];
+export type RunStatus = components["schemas"]["RunStatus"];
+export type TaskStepDto = components["schemas"]["TaskStep"];
+export type TaskStepStatus = components["schemas"]["TaskStepStatus"];
+export type TerminalClientFrameDto = components["schemas"]["TerminalClientFrame"];
+export type TerminalServerFrameDto = components["schemas"]["TerminalServerFrame"];
+export type ThinkingLevel = components["schemas"]["ThinkingLevel"];
+export type ThreadSnapshotResponseDto = components["schemas"]["ThreadSnapshotResponse"];
+export type ThreadStatusDto = components["schemas"]["ThreadStatus"];
+export type ThreadSummaryDto = components["schemas"]["ThreadSummary"];
+export type TimelineBlockDto = components["schemas"]["TimelineBlock"];
+export type ToolDisplayDto = components["schemas"]["ToolDisplay"];
+export type ToolIcon = components["schemas"]["ToolIcon"];
+export type ToolPolicyDto = components["schemas"]["ToolPolicy"];
+export type UserEventDto = components["schemas"]["UserEvent"];
+export type ViewerKind = components["schemas"]["ViewerKind"];
+export type WorkedItemDto = components["schemas"]["WorkedItem"];
+export type WorkedThoughtItemDto = components["schemas"]["WorkedThoughtItem"];
+export type WorkedToolCallItemDto = components["schemas"]["WorkedToolCallItem"];
+export type WorkspaceRefDto = components["schemas"]["WorkspaceRef"];
+
+export interface DesktopAuthTokens {
+  idToken: string;
+  expiresAt: number;
+  user: AuthUserDto;
+}
+
+export const DEFAULT_CLOUD_API_URL = "https://api.orch.live";
+
+export const ERROR_CODES = {
+  UNAUTHENTICATED: "UNAUTHENTICATED",
+  FORBIDDEN: "FORBIDDEN",
+  GOOGLE_ACCOUNT_REQUIRED: "GOOGLE_ACCOUNT_REQUIRED",
+  PHONE_VERIFICATION_REQUIRED: "PHONE_VERIFICATION_REQUIRED",
+  PHONE_ALREADY_USED: "PHONE_ALREADY_USED",
+  BUDGET_EXCEEDED: "BUDGET_EXCEEDED",
+  RATE_LIMITED: "RATE_LIMITED",
+  BAD_REQUEST: "BAD_REQUEST",
+  NOT_FOUND: "NOT_FOUND",
+  CONFLICT: "CONFLICT",
+  PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
+  UNAVAILABLE: "UNAVAILABLE",
+  UPSTREAM_ERROR: "UPSTREAM_ERROR",
+  INTERNAL_ERROR: "INTERNAL_ERROR",
+} as const;
 
 export interface OrchClientOptions {
   baseUrl: string;
@@ -73,7 +132,7 @@ export function createOrchClient(options: OrchClientOptions) {
 }
 
 export async function* streamSseJson<T>(
-  stream: ReadableStream<Uint8Array>,
+  stream: ReadableStream<Uint8Array<ArrayBuffer>>,
   signal?: AbortSignal,
 ): AsyncGenerator<T, void, unknown> {
   const reader = stream

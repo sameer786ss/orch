@@ -1,22 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  createOrchClient,
-  LOCAL_DEFAULT_WORKSPACE,
-  type DesktopAuthTokens,
-  type TerminalClientFrameDto,
-  type TerminalServerFrameDto,
-} from "@orch/api-client";
-import type {
-  TauriUpdaterPayload,
-  TauriWindowStatePayload,
-} from "../../vite-env";
+import { createOrchClient, type DesktopAuthTokens } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import * as Sentry from "@sentry/react";
+import type { TauriUpdaterPayload, TauriWindowStatePayload } from "../../vite-env";
 import { errorMessage } from "../utils";
+import { createWebSocketTerminalTransport } from "./terminal";
 import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
-
-const UTF8_ENCODER = new TextEncoder();
 
 interface LocalApiInfo {
   baseUrl: string;
@@ -60,7 +51,7 @@ export function createDesktopRuntime(): AppRuntime {
   const initialPlatform = isMac ? "darwin" : isWin ? "win32" : "linux";
 
   let localApiPromise: Promise<LocalApiInfo> | null = null;
-  const activeTerminals = new Map<string, WebSocket>();
+  const terminal = createWebSocketTerminalTransport();
 
   let unsubAuth: (() => void) | null = null;
   let unsubAuthError: (() => void) | null = null;
@@ -95,7 +86,6 @@ export function createDesktopRuntime(): AppRuntime {
     return localApiPromise;
   }
 
-  /** Sends placeholder-origin requests to the local server with its per-launch token. */
   const localLoopbackFetch: typeof globalThis.fetch = async (input, init) => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!rawUrl.startsWith(LOOPBACK_ORIGIN_PLACEHOLDER)) {
@@ -142,7 +132,9 @@ export function createDesktopRuntime(): AppRuntime {
     supportsUpdater: true,
     showTrafficSpacer: isMac,
     showWindowBrand: !isMac,
-    defaultScratchPath: LOCAL_DEFAULT_WORKSPACE,
+    get defaultScratchPath() {
+      return getClientConstants().localDefaultWorkspace;
+    },
     signInSubtitle:
       "Your AI software engineer on the desktop. Sign in to plan, build and ship.",
 
@@ -206,99 +198,19 @@ export function createDesktopRuntime(): AppRuntime {
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
       const { baseUrl, token } = await getLocalApi();
-      const wsBase = baseUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-      const url = new URL(`${wsBase}/v1/terminal/ws`);
-      // Browsers cannot set headers on WebSocket handshakes, so the token goes in the query.
-      url.searchParams.set("token", token);
-      url.searchParams.set("workspaceUri", workspaceUri);
-      url.searchParams.set("cols", String(cols));
-      url.searchParams.set("rows", String(rows));
-
-      const ws = new WebSocket(url.toString());
-      ws.binaryType = "arraybuffer";
-      activeTerminals.set(termId, ws);
-
-      const decoder = new TextDecoder("utf-8", { fatal: false });
-      let opened = false;
-      let exited = false;
-
-      await new Promise<void>((resolve, reject) => {
-        const settleReject = (message: string) => {
-          if (activeTerminals.get(termId) === ws) {
-            activeTerminals.delete(termId);
-          }
-          reject(new Error(message));
-        };
-
-        ws.onopen = () => {
-          opened = true;
-          resolve();
-        };
-        ws.onerror = () => {
-          if (!opened) {
-            settleReject("Terminal WebSocket connection failed");
-          } else {
-            onEvent({ type: "error", message: "Terminal WebSocket error" });
-          }
-        };
-        ws.onmessage = (ev) => {
-          if (ev.data instanceof ArrayBuffer) {
-            const text = decoder.decode(ev.data, { stream: true });
-            if (text) onEvent({ type: "data", data: text });
-          } else if (typeof ev.data === "string") {
-            try {
-              const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
-              if (frame.type === "exit") {
-                exited = true;
-                const trailing = decoder.decode();
-                if (trailing) onEvent({ type: "data", data: trailing });
-                onEvent({ type: "exit", code: frame.code });
-              } else if (frame.type === "error") {
-                onEvent({ type: "error", message: frame.message });
-              }
-            } catch {
-              onEvent({ type: "data", data: ev.data });
-            }
-          }
-        };
-        ws.onclose = () => {
-          if (activeTerminals.get(termId) === ws) {
-            activeTerminals.delete(termId);
-          }
-          if (!opened) {
-            settleReject("Terminal WebSocket closed before connecting");
-            return;
-          }
-          const trailing = decoder.decode();
-          if (trailing) onEvent({ type: "data", data: trailing });
-          if (!exited) {
-            exited = true;
-            onEvent({ type: "exit", code: null });
-          }
-        };
-      });
+      await terminal.open(termId, { baseUrl, workspaceUri, cols, rows, token }, onEvent);
     },
 
     async terminalWrite(termId, data) {
-      const ws = activeTerminals.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(UTF8_ENCODER.encode(data));
-      }
+      terminal.write(termId, data);
     },
 
     async terminalResize(termId, cols, rows) {
-      const ws = activeTerminals.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
-        ws.send(JSON.stringify(frame));
-      }
+      terminal.resize(termId, cols, rows);
     },
 
     async terminalClose(termId) {
-      const ws = activeTerminals.get(termId);
-      if (!ws) return;
-      activeTerminals.delete(termId);
-      ws.close();
+      terminal.close(termId);
     },
 
     navigation: {

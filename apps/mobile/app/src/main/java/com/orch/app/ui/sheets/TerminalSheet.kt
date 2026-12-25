@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.orch.app.R
-import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.terminal.TerminalModifierController
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
@@ -145,7 +145,7 @@ private fun TerminalContent(
     val cols = (viewport.width / metrics.first).toInt()
     val rows = (viewport.height / metrics.second).toInt()
     val measured = cols > 0 && rows > 0
-    val sameWorkspace = normalizeWorkspacePath(terminal.workspace) == normalizeWorkspacePath(workspaceUri)
+    val sameWorkspace = normalizeWorkspaceUri(terminal.workspace) == normalizeWorkspaceUri(workspaceUri)
     val activeTerminal = if (sameWorkspace) terminal else remember(terminal.modifiers) {
         TerminalUi(modifiers = terminal.modifiers)
     }

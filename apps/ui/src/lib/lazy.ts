@@ -27,7 +27,6 @@ function shouldReloadForChunkError(): boolean {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyWithReload<T extends ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {

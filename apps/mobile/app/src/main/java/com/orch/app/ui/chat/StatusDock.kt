@@ -30,8 +30,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.model.TaskStepStatus
-import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.ui.components.OrchExpandable
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchProgressRing
@@ -39,10 +37,12 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
+import uniffi.orch_protocol.TaskStepStatus
+import uniffi.orch_protocol.ThreadStatusDto
 
 @Composable
 fun TaskSegment(
-    status: ThreadStatus,
+    status: ThreadStatusDto,
     shape: Shape,
     modifier: Modifier = Modifier,
     resetKey: Any? = null,

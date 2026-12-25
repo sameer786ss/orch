@@ -34,15 +34,6 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, IconName> = {
   tasks: "plan",
 };
 
-function stringifyToolResult(result: unknown): string {
-  if (result == null) return "";
-  if (typeof result === "string") return result;
-  try {
-    return JSON.stringify(result, null, 2);
-  } catch {
-    return String(result);
-  }
-}
 
 function serverElapsed(startedAt: number, finishedAt?: number | null, durationMs?: number | null): {
   live: boolean;
@@ -117,7 +108,7 @@ function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
   const [open, setOpen] = useState(false);
   const { display, status } = item;
   const live = status === "running" || status === "waiting_approval";
-  const output = stringifyToolResult(item.result).trim();
+  const output = (item.result ?? "").trim();
   const hasOutput = Boolean(output);
   const outputScroll = usePinnedScroll<HTMLPreElement>({
     active: live && open && hasOutput,

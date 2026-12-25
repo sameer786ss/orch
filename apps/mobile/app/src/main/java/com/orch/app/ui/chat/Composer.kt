@@ -91,12 +91,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
-import com.orch.app.protocol.Interaction
-import com.orch.app.protocol.model.ApprovalDecision
-import com.orch.app.protocol.model.FileSearchMatch
-import com.orch.app.protocol.model.ThinkingLevel
-import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.wireValue
 import com.orch.app.ui.DictationCommand
 import com.orch.app.ui.DictationUi
 import com.orch.app.ui.PendingAttachment
@@ -115,6 +111,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.ApprovalDecision
+import uniffi.orch_protocol.FileSearchMatchDto
+import uniffi.orch_protocol.InteractionDto
+import uniffi.orch_protocol.ThinkingLevel
+import uniffi.orch_protocol.ThreadStatusDto
 import java.util.Locale
 
 sealed interface ComposerRequest {
@@ -136,7 +137,7 @@ data class ComposerActions(
     val onBeginDictation: () -> Unit,
     val onFinishDictation: () -> Unit,
     val onCancelDictation: () -> Unit,
-    val onSearchFiles: suspend (String, String) -> List<FileSearchMatch>,
+    val onSearchFiles: suspend (String, String) -> List<FileSearchMatchDto>,
     val onNotify: (String) -> Unit,
 )
 
@@ -166,7 +167,7 @@ private fun extractActiveMention(text: CharSequence, selectionEnd: Int): Mention
     return null
 }
 
-fun ThinkingLevel.label(): String = value.replaceFirstChar { it.titlecase(Locale.ROOT) }
+fun ThinkingLevel.label(): String = wireValue().replaceFirstChar { it.titlecase(Locale.ROOT) }
 
 @Composable
 fun Composer(
@@ -177,8 +178,8 @@ fun Composer(
     sending: Boolean,
     canSend: Boolean,
     attachments: List<PendingAttachment>,
-    taskStatus: ThreadStatus?,
-    pendingInteractions: List<Interaction>,
+    taskStatus: ThreadStatusDto?,
+    pendingInteractions: List<InteractionDto>,
     submittingInteractions: Set<String>,
     workspaceName: String,
     modelLabel: String,
@@ -210,13 +211,13 @@ fun Composer(
     val activeMention by remember(state) { derivedStateOf { extractActiveMention(state.text, state.selection.end) } }
     val token = activeMention
     var mentionSuggestions by remember(conversationKey, workspaceUri, token, canSend) {
-        mutableStateOf<List<FileSearchMatch>>(emptyList())
+        mutableStateOf<List<FileSearchMatchDto>>(emptyList())
     }
     LaunchedEffect(conversationKey, workspaceUri, token, canSend) {
         if (!canSend || token == null) return@LaunchedEffect
         delay(150)
-        runCatchingSuspend { actions.onSearchFiles(workspaceUri, token.query) }
-            .onSuccess { mentionSuggestions = it.distinctBy(FileSearchMatch::path).take(6) }
+        runCoreCatching { actions.onSearchFiles(workspaceUri, token.query) }
+            .onSuccess { mentionSuggestions = it.distinctBy(FileSearchMatchDto::path).take(6) }
             .onFailure { actions.onNotify("Couldn't search workspace files.") }
     }
 
@@ -653,9 +654,9 @@ private fun ToggleButtonShapes.asButtonShapes() = ButtonShapes(shape = shape, pr
 
 @Composable
 private fun MentionSegment(
-    suggestions: List<FileSearchMatch>,
+    suggestions: List<FileSearchMatchDto>,
     shape: Shape,
-    onPick: (FileSearchMatch) -> Unit
+    onPick: (FileSearchMatchDto) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(

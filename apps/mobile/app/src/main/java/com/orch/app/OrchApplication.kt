@@ -19,14 +19,16 @@ import coil3.size.Dimension
 import coil3.svg.SvgDecoder
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
-import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchNetwork
+import com.orch.app.data.errorCode
+import com.orch.app.data.httpStatus
+import com.orch.app.data.sharedOkHttp
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runInterruptible
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
+import uniffi.orch_client.ClientException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -52,6 +54,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                     val throwable = event.throwable
                     if (throwable != null && generateSequence(throwable) { it.cause }.any {
                             it is CancellationException ||
+                                it is ClientException.Cancelled ||
                                 it is UnknownHostException ||
                                 it is SocketTimeoutException ||
                                 it is ConnectException
@@ -59,16 +62,14 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                     ) {
                         return@BeforeSendCallback null
                     }
-                    val apiErr = throwable?.let { t ->
-                        generateSequence(t) { it.cause }.filterIsInstance<OrchApiException>().firstOrNull()
-                    }
-                    if (apiErr != null) {
-                        if (apiErr.statusCode in 400..499) {
+                    val status = throwable?.httpStatus()
+                    if (status != null) {
+                        if (status in 400..499) {
                             return@BeforeSendCallback null
                         }
-                        event.setTag("orch.error_code", apiErr.code)
-                        if (apiErr.statusCode > 0) {
-                            event.setTag("http.status_code", apiErr.statusCode.toString())
+                        throwable.errorCode()?.let { event.setTag("orch.error_code", it) }
+                        if (status > 0) {
+                            event.setTag("http.status_code", status.toString())
                         }
                     }
                     event
@@ -131,7 +132,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { OrchNetwork.okHttp }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { sharedOkHttp }))
                 add(NativeAnimatedImageDecoder.Factory())
                 add(SvgDecoder.Factory())
             }

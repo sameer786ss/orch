@@ -10,5 +10,4 @@ workspace = true
 
 [dependencies]
 orch-protocol = { path = "../orch-protocol" }
-serde.workspace = true
 serde_json.workspace = true

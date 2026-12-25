@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": ">=22",
+    "node": ">=24",
     "pnpm": ">=10"
   },
   "scripts": {
@@ -11,11 +11,12 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
+    "gen:wasm": "cargo build -p orch-client --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir packages/api-client/wasm target/wasm32-unknown-unknown/release/orch_client.wasm",
     "gen:api": "cargo run -p orch-codegen && pnpm --filter @orch/api-client gen",
     "gen:check": "cargo run -p orch-codegen -- --check"
   },
   "devDependencies": {
-    "turbo": "^2.5.4",
-    "typescript": "~5.8.3"
+    "turbo": "^2.11.17",
+    "typescript": "~7.1.2"
   }
 }

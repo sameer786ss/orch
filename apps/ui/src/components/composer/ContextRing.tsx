@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { COMPACTION_THRESHOLD_PCT } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { formatBudgetResetDate, formatTokens, formatUsd } from "../../lib/utils";
 import { useBudgetQuery } from "../../lib/workspaces";
@@ -17,11 +17,12 @@ export function ContextRing({
   promptTokens: number;
   compacting: boolean;
 }) {
+  const compactionThresholdPct = getClientConstants().compactionThresholdPct;
   const [popOpen, setPopOpen] = useState(false);
   const { data: budget } = useBudgetQuery();
   const showSettings = useSettings((s) => s.show);
   const pct = Math.min(100, Math.max(0, Math.round((promptTokens / contextWindow) * 100)));
-  const level = meterLevel(pct, 65, COMPACTION_THRESHOLD_PCT);
+  const level = meterLevel(pct, 65, compactionThresholdPct);
   const spentPct = budget && budget.limitUsd > 0 ? (budget.spentUsd / budget.limitUsd) * 100 : 0;
 
   return (
@@ -42,8 +43,8 @@ export function ContextRing({
                 {formatTokens(promptTokens)} / {formatTokens(contextWindow)} · {pct}%
               </span>
             </div>
-            <Meter value={pct} mark={COMPACTION_THRESHOLD_PCT} level={level} />
-            <p>{compacting ? "Compacting older context…" : `Older context compacts automatically at ${COMPACTION_THRESHOLD_PCT}%.`}</p>
+            <Meter value={pct} mark={compactionThresholdPct} level={level} />
+            <p>{compacting ? "Compacting older context…" : `Older context compacts automatically at ${compactionThresholdPct}%.`}</p>
           </div>
           {budget && (
             <div className="usage-pop-sec">

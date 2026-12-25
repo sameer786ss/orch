@@ -3,33 +3,33 @@ package com.orch.app.chat
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
 import com.orch.app.data.normalizeFilePath
-import com.orch.app.protocol.TimelineBlock
-import com.orch.app.protocol.WorkedItem
-import com.orch.app.protocol.model.AttachmentInput
-import com.orch.app.protocol.model.RunStatus
-import com.orch.app.protocol.model.WorkedToolCallStatus
-
-private val WriteToolNames = setOf("write_file", "replace_file_content", "multi_replace_file_content")
+import uniffi.orch_client.isWriteToolName
+import uniffi.orch_client.pathBasename
+import uniffi.orch_protocol.AttachmentInputDto
+import uniffi.orch_protocol.RunStatus
+import uniffi.orch_protocol.TimelineBlockBody
+import uniffi.orch_protocol.TimelineBlockDto
+import uniffi.orch_protocol.WorkedItemDto
+import uniffi.orch_protocol.WorkedToolCallStatus
 
 @Immutable
 data class ChangedFile(val path: String, val name: String)
 
-fun changedFiles(items: List<WorkedItem>): List<ChangedFile> =
+fun changedFiles(items: List<WorkedItemDto>): List<ChangedFile> =
     items.asSequence()
-        .filterIsInstance<WorkedItem.ToolCall>()
+        .filterIsInstance<WorkedItemDto.ToolCall>()
+        .map { it.v1 }
         .filter { call ->
-            call.toolName in WriteToolNames &&
+            isWriteToolName(call.toolName) &&
                 call.status != WorkedToolCallStatus.ERROR &&
                 call.status != WorkedToolCallStatus.DENIED
         }
         .mapNotNull { call ->
             val path = call.display.fullPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ChangedFile(path = path, name = call.display.filename ?: path.substringAfterLast('/'))
+            ChangedFile(path = path, name = call.display.filename ?: pathBasename(path).ifEmpty { path })
         }
         .distinctBy { it.path }
         .toList()
-
-fun isWriteTool(toolName: String): Boolean = toolName in WriteToolNames
 
 @Immutable
 sealed interface ChatRow {
@@ -40,14 +40,14 @@ sealed interface ChatRow {
 data class UserRow(
     override val key: String,
     val text: String,
-    val attachments: List<AttachmentInput>,
+    val attachments: List<AttachmentInputDto>,
     val ts: Long? = null
 ) : ChatRow
 
 @Immutable
 data class WorkRow(
     override val key: String,
-    val items: List<WorkedItem>,
+    val items: List<WorkedItemDto>,
     val files: List<ChangedFile>,
     val stopped: Boolean,
     val live: Boolean,
@@ -65,7 +65,11 @@ data class TextRow(
 @Immutable
 data class CompactionRow(
     override val key: String,
-    val block: TimelineBlock.Compaction,
+    val id: String,
+    val startedAt: Long,
+    val finishedAt: Long?,
+    val durationMs: Long?,
+    val body: TimelineBlockBody.Compaction,
 ) : ChatRow
 
 @Immutable
@@ -93,19 +97,20 @@ private sealed interface TimelineTurn {
 
     data class User(
         override val key: String,
-        val block: TimelineBlock.User,
+        val block: TimelineBlockDto,
+        val body: TimelineBlockBody.User,
     ) : TimelineTurn
 
     data class Bot(
         override val key: String,
-        val blocks: MutableList<TimelineBlock> = mutableListOf(),
+        val blocks: MutableList<TimelineBlockDto> = mutableListOf(),
         var pending: Boolean = false,
     ) : TimelineTurn
 }
 
 private fun rowsOfTimeline(
     files: Map<String, List<ChangedFile>>,
-    blocks: List<TimelineBlock>,
+    blocks: List<TimelineBlockDto>,
     runStatus: RunStatus?,
     errorMessage: String?,
 ): List<ChatRow> {
@@ -114,16 +119,15 @@ private fun rowsOfTimeline(
     val lastBlock = blocks.lastOrNull()
     val showPending = running && (
         lastBlock == null ||
-            lastBlock is TimelineBlock.User ||
-            (lastBlock is TimelineBlock.Response && lastBlock.finishedAt != null) ||
-            (lastBlock is TimelineBlock.Worked && lastBlock.finishedAt != null) ||
-            (lastBlock is TimelineBlock.Compaction && lastBlock.finishedAt != null)
+            lastBlock.body is TimelineBlockBody.User ||
+            lastBlock.finishedAt != null
         )
 
     val turns = ArrayList<TimelineTurn>(blocks.size)
     for (block in blocks) {
-        if (block is TimelineBlock.User) {
-            turns += TimelineTurn.User(key = block.id, block = block)
+        val body = block.body
+        if (body is TimelineBlockBody.User) {
+            turns += TimelineTurn.User(key = block.id, block = block, body = body)
             continue
         }
         val prev = turns.lastOrNull()
@@ -148,8 +152,8 @@ private fun rowsOfTimeline(
             is TimelineTurn.User -> {
                 rows += UserRow(
                     key = turn.block.id,
-                    text = turn.block.text,
-                    attachments = turn.block.attachments,
+                    text = turn.body.text,
+                    attachments = turn.body.attachments,
                     ts = turn.block.startedAt,
                 )
             }
@@ -157,27 +161,27 @@ private fun rowsOfTimeline(
                 val isLastTurn = turnIdx == turns.lastIndex
                 val turnRunning = isLastTurn && running
                 val lastVisibleBlock = turn.blocks.lastOrNull { b ->
-                    when (b) {
-                        is TimelineBlock.Worked -> b.items.isNotEmpty() || (turnRunning && b.finishedAt == null)
-                        is TimelineBlock.Response -> b.text.isNotBlank() || (turnRunning && b.finishedAt == null)
+                    when (val body = b.body) {
+                        is TimelineBlockBody.Worked -> body.items.isNotEmpty() || (turnRunning && b.finishedAt == null)
+                        is TimelineBlockBody.Response -> body.text.isNotBlank() || (turnRunning && b.finishedAt == null)
                         else -> true
                     }
                 }
                 var hasVisibleNonCompaction = false
 
                 for (block in turn.blocks) {
-                    when (block) {
-                        is TimelineBlock.Worked -> {
+                    when (val body = block.body) {
+                        is TimelineBlockBody.Worked -> {
                             val live = turnRunning && block.finishedAt == null
                             val stopped = isLastTurn && block.id == lastVisibleBlock?.id && !running && cancelled
-                            if (block.items.isNotEmpty() || live || stopped) {
+                            if (body.items.isNotEmpty() || live || stopped) {
                                 hasVisibleNonCompaction = true
                                 val elapsed = block.finishedAt?.let {
                                     block.durationMs ?: (it - block.startedAt).coerceAtLeast(0L)
                                 }
                                 rows += WorkRow(
                                     key = block.id,
-                                    items = block.items,
+                                    items = body.items,
                                     files = files[block.id].orEmpty(),
                                     stopped = stopped,
                                     live = live,
@@ -187,23 +191,27 @@ private fun rowsOfTimeline(
                                 )
                             }
                         }
-                        is TimelineBlock.Response -> {
+                        is TimelineBlockBody.Response -> {
                             val live = turnRunning && block.finishedAt == null
-                            if (block.text.isNotBlank() || live) {
+                            if (body.text.isNotBlank() || live) {
                                 hasVisibleNonCompaction = true
                                 rows += TextRow(
                                     key = block.id,
-                                    text = block.text
+                                    text = body.text
                                 )
                             }
                         }
-                        is TimelineBlock.Compaction -> {
+                        is TimelineBlockBody.Compaction -> {
                             rows += CompactionRow(
                                 key = block.id,
-                                block = block,
+                                id = block.id,
+                                startedAt = block.startedAt,
+                                finishedAt = block.finishedAt,
+                                durationMs = block.durationMs,
+                                body = body,
                             )
                         }
-                        is TimelineBlock.User -> error("Unexpected User block in Bot turn")
+                        is TimelineBlockBody.User -> error("Unexpected User block in Bot turn")
                     }
                 }
 
@@ -212,7 +220,7 @@ private fun rowsOfTimeline(
                 }
 
                 val turnCopyText = if (turnRunning || turn.pending) "" else turn.blocks
-                    .filterIsInstance<TimelineBlock.Response>()
+                    .mapNotNull { it.body as? TimelineBlockBody.Response }
                     .map { it.text.trim() }
                     .filter { it.isNotEmpty() }
                     .joinToString("\n\n")
@@ -238,7 +246,7 @@ private fun rowsOfTimeline(
 
 @Immutable
 class TimelineSnapshot(
-    val blocks: List<TimelineBlock>,
+    val blocks: List<TimelineBlockDto>,
     val files: Map<String, List<ChangedFile>>,
     val revision: Long,
     val historyVersion: Long,
@@ -246,101 +254,32 @@ class TimelineSnapshot(
 ) {
     companion object {
         val Empty = TimelineSnapshot(emptyList(), emptyMap(), 0, 0, 0)
-    }
-}
 
-internal class TimelineBuffer {
-    private val blocks = mutableStateListOf<TimelineBlock>()
-    private val positions = HashMap<String, Int>()
-    private val itemPositions = HashMap<String, Map<String, Int>>()
-    private var files = emptyMap<String, List<ChangedFile>>()
-    private var revision = 0L
-    private var historyVersion = 0L
-    private var turnStart = 0
-
-    fun reset(initial: List<TimelineBlock> = emptyList()): TimelineSnapshot {
-        blocks.clear()
-        blocks.addAll(initial)
-        positions.clear()
-        itemPositions.clear()
-        val fileMap = HashMap<String, List<ChangedFile>>()
-        turnStart = 0
-        blocks.forEachIndexed { index, block ->
-            positions[block.id] = index
-            if (block is TimelineBlock.User) turnStart = index
-            if (block is TimelineBlock.Worked) {
-                indexItems(block)
-                val changes = changedFiles(block.items)
-                if (changes.isNotEmpty()) fileMap[block.id] = changes
+        fun fromBlocks(
+            blocks: List<TimelineBlockDto>,
+            revision: Long,
+            historyVersion: Long,
+        ): TimelineSnapshot {
+            val fileMap = HashMap<String, List<ChangedFile>>()
+            var turnStart = 0
+            blocks.forEachIndexed { idx, block ->
+                when (val body = block.body) {
+                    is TimelineBlockBody.User -> turnStart = idx
+                    is TimelineBlockBody.Worked -> {
+                        val changes = changedFiles(body.items)
+                        if (changes.isNotEmpty()) fileMap[block.id] = changes
+                    }
+                    else -> Unit
+                }
             }
+            return TimelineSnapshot(
+                blocks = blocks,
+                files = fileMap,
+                revision = revision,
+                historyVersion = historyVersion,
+                turnStart = turnStart,
+            )
         }
-        files = fileMap
-        historyVersion++
-        return snapshot()
-    }
-
-    private fun indexItems(block: TimelineBlock.Worked) {
-        itemPositions[block.id] = block.items.indices.associateBy { block.items[it].id }
-    }
-
-    private fun snapshot() = TimelineSnapshot(blocks.toList(), files, ++revision, historyVersion, turnStart)
-
-    private fun replace(index: Int, block: TimelineBlock): TimelineSnapshot {
-        if (index < turnStart) historyVersion++
-        blocks[index] = block
-        return snapshot()
-    }
-
-    fun put(block: TimelineBlock): TimelineSnapshot {
-        val index = positions[block.id]
-        if (index != null) {
-            val old = blocks[index]
-            if (old.seq != block.seq || old::class != block::class) {
-                val reordered = blocks.toMutableList()
-                reordered[index] = block
-                return reset(reordered.sortedBy { it.seq })
-            }
-        } else {
-            if (blocks.isNotEmpty() && block.seq < blocks.last().seq) {
-                return reset((blocks + block).sortedBy { it.seq })
-            }
-            if (block is TimelineBlock.User) turnStart = blocks.size
-            positions[block.id] = blocks.size
-            blocks.add(block)
-        }
-        if (block is TimelineBlock.Worked) {
-            indexItems(block)
-            val changes = changedFiles(block.items)
-            if (changes != files[block.id].orEmpty()) {
-                files = if (changes.isEmpty()) files - block.id else files + (block.id to changes)
-            }
-        }
-        return if (index == null) snapshot() else replace(index, block)
-    }
-
-    fun appendResponse(id: String, delta: String): TimelineSnapshot {
-        val index = positions[id] ?: return snapshot()
-        val block = blocks[index] as? TimelineBlock.Response ?: return snapshot()
-        return replace(index, block.copy(text = block.text + delta))
-    }
-
-    fun putItem(blockId: String, item: WorkedItem): TimelineSnapshot {
-        val index = positions[blockId] ?: return snapshot()
-        val block = blocks[index] as? TimelineBlock.Worked ?: return snapshot()
-        val items = block.items.toMutableList()
-        val position = itemPositions[blockId]?.get(item.id)
-        if (position == null) items.add(item) else items[position] = item
-        return put(block.copy(items = items))
-    }
-
-    fun appendThought(blockId: String, itemId: String, delta: String): TimelineSnapshot {
-        val index = positions[blockId] ?: return snapshot()
-        val block = blocks[index] as? TimelineBlock.Worked ?: return snapshot()
-        val position = itemPositions[blockId]?.get(itemId) ?: return snapshot()
-        val thought = block.items[position] as? WorkedItem.Thought ?: return snapshot()
-        val items = block.items.toMutableList()
-        items[position] = thought.copy(text = thought.text + delta)
-        return replace(index, block.copy(items = items))
     }
 }
 
@@ -391,7 +330,7 @@ internal class TimelineProjector {
             hasBlocks = blocks.isNotEmpty(),
             rows = rows.toList(),
             changedPaths = paths,
-            latestPrompt = (active.firstOrNull() as? TimelineBlock.User)?.id
+            latestPrompt = active.firstOrNull { it.body is TimelineBlockBody.User }?.id
         )
     }
 }

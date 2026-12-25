@@ -9,9 +9,9 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
-import com.orch.app.protocol.OrchJson
-import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.OrchNetwork.awaitResponse
+import com.orch.app.data.OrchJson
+import com.orch.app.data.awaitResponse
+import com.orch.app.data.sharedOkHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +36,7 @@ data class UpdateInfo(
 
 class AppUpdater(private val context: Context) {
     private val http: OkHttpClient
-        get() = OrchNetwork.okHttp
+        get() = sharedOkHttp
 
     private val directory = File(context.cacheDir, "update")
     private val dirMutex = Mutex()

@@ -1,6 +1,7 @@
 use crate::constants::{
-    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, IMAGE_VIEWER_EXTENSIONS, MARKDOWN_EXTENSIONS,
-    PDF_EXTENSIONS, VIDEO_EXTENSIONS, is_text_extension,
+    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, CLOUD_WORKSPACE_PREFIX, CLOUD_WORKSPACE_ROOT,
+    IMAGE_VIEWER_EXTENSIONS, MARKDOWN_EXTENSIONS, PDF_EXTENSIONS, VIDEO_EXTENSIONS, code_mime_type,
+    is_text_extension,
 };
 use crate::schemas::ViewerKind;
 
@@ -79,4 +80,84 @@ pub fn normalize_workspace_path(workspace_root: Option<&str>, raw: &str) -> Stri
         }
     }
     normalized.trim_start_matches("./").to_string()
+}
+
+fn clean_normalized_path(raw: &str) -> String {
+    let slash = raw.trim().replace('\\', "/");
+    if slash.len() > 1 {
+        slash.trim_end_matches('/').to_string()
+    } else {
+        slash
+    }
+}
+
+#[must_use]
+pub fn to_relative_workspace_path(file_path: &str, workspace_root: Option<&str>) -> String {
+    let trimmed = file_path.trim();
+    let without_scheme = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    let clean = clean_normalized_path(without_scheme);
+    let Some(root) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) else {
+        return clean;
+    };
+    let base = if root.starts_with(CLOUD_WORKSPACE_PREFIX) {
+        CLOUD_WORKSPACE_ROOT.to_string()
+    } else {
+        clean_normalized_path(root)
+    };
+    if base.is_empty() {
+        return clean;
+    }
+    if clean == base {
+        return String::new();
+    }
+    let prefix = if base.ends_with('/') {
+        base
+    } else {
+        format!("{base}/")
+    };
+    clean.strip_prefix(&prefix).unwrap_or(&clean).to_string()
+}
+
+#[must_use]
+pub fn resolve_file_mime(file_path: &str, override_mime: Option<&str>) -> String {
+    let ext = file_ext(file_path);
+    if let Some(code_mime) = code_mime_type(&ext) {
+        return code_mime.to_string();
+    }
+    if let Some(ov) = override_mime.map(str::trim).filter(|s| !s.is_empty()) {
+        return ov.to_string();
+    }
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "aac" => "audio/aac",
+        "m4a" => "audio/mp4",
+        "opus" => "audio/opus",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "zip" => "application/zip",
+        "wasm" => "application/wasm",
+        _ if MARKDOWN_EXTENSIONS.contains(&ext.as_str()) => "text/markdown",
+        _ if is_text_extension(&ext) => "text/plain",
+        _ => "application/octet-stream",
+    }
+    .to_string()
 }

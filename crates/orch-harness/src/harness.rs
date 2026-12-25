@@ -1956,7 +1956,6 @@ where
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),
             display: infer_tool_display(&call.name, &display_args, &self.workspace_root),
-            args: display_args,
             status: WorkedToolCallStatus::Running,
             result: None,
         };
@@ -1974,7 +1973,7 @@ where
             Err(err) => (WorkedToolCallStatus::Error, json!({ "error": err.to_string() })),
         };
         item.status = status;
-        item.result = Some(payload.clone());
+        item.result = orch_protocol::format_tool_result_value(Some(&payload));
         self.update_tool(&item, true).await?;
         self.append_message(
             "tool",

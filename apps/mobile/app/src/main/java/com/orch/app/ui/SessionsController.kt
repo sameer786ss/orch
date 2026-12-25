@@ -1,15 +1,15 @@
 package com.orch.app.ui
 
-import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchClientBridge
+import com.orch.app.data.runCoreCatching
 import io.sentry.Sentry
-import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.ThreadStatusDto
+import uniffi.orch_protocol.ThreadSummaryDto
 import java.time.Instant
 
 fun sessionUpdatedMillis(iso: String?): Long =
@@ -17,12 +17,12 @@ fun sessionUpdatedMillis(iso: String?): Long =
 
 class SessionsController(
     private val scope: CoroutineScope,
-    private val core: CoreBridge,
+    private val core: OrchClientBridge,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
 ) {
     private val deleting = HashSet<String>()
     private val deletedTombstones = HashSet<String>()
-    private val mutatedDuringRefresh = HashMap<String, ThreadSummary>()
+    private val mutatedDuringRefresh = HashMap<String, ThreadSummaryDto>()
     private var refreshJob: Job? = null
     private var listGeneration: Int = 0
     private var refreshing = false
@@ -42,16 +42,16 @@ class SessionsController(
         deletedTombstones.clear()
     }
 
-    fun applyInitialThreads(list: List<ThreadSummary>) {
+    fun applyInitialThreads(list: List<ThreadSummaryDto>) {
         refreshJob?.cancel()
         listGeneration += 1
         commitMerged(list)
     }
 
-    private fun updatedAt(thread: ThreadSummary): Long =
+    private fun updatedAt(thread: ThreadSummaryDto): Long =
         timestamps.getOrPut(thread.id) { sessionUpdatedMillis(thread.updatedAt) }
 
-    fun upsertThread(thread: ThreadSummary) {
+    fun upsertThread(thread: ThreadSummaryDto) {
         if (thread.id in deleting) return
         deletedTombstones.remove(thread.id)
         if (refreshing) {
@@ -72,7 +72,7 @@ class SessionsController(
         }
     }
 
-    fun applyTaskStatus(threadId: String, status: ThreadStatus?) {
+    fun applyTaskStatus(threadId: String, status: ThreadStatusDto?) {
         workspaceState.update { state ->
             val index = state.sessions.indexOfFirst { it.id == threadId }
             if (index < 0) return@update state
@@ -90,7 +90,7 @@ class SessionsController(
         refreshing = true
         workspaceState.update { it.copy(sessionSync = it.sessionSync.pending()) }
         refreshJob = scope.launch {
-            val res = runCatchingSuspend { core.api.listThreads() }
+            val res = runCoreCatching { core.api.listThreads() }
             if (generation != listGeneration) return@launch
             res.onSuccess { list ->
                 commitMerged(list)
@@ -111,9 +111,9 @@ class SessionsController(
         }
     }
 
-    private fun commitMerged(list: List<ThreadSummary>) {
+    private fun commitMerged(list: List<ThreadSummaryDto>) {
         refreshing = false
-        val merged = LinkedHashMap<String, ThreadSummary>(list.size)
+        val merged = LinkedHashMap<String, ThreadSummaryDto>(list.size)
         for (item in list) {
             if (item.id !in deleting && item.id !in deletedTombstones) {
                 merged[item.id] = item

@@ -6,21 +6,18 @@ pub mod watcher;
 
 use std::sync::Arc;
 
-use orch_protocol::{FileContentResponseDto, OrchResult};
+use orch_protocol::{CLOUD_WORKSPACE_ROOT, FileContentResponseDto, OrchResult};
 
 pub use e2b::{
-    CloudE2bConfig, CloudE2bManager, E2B_WORKSPACE_ROOT, E2bExecDriver, E2bPtySession, E2bSandboxHandle,
-    SandboxPin,
+    CloudE2bConfig, CloudE2bManager, E2bExecDriver, E2bPtySession, E2bSandboxHandle, SandboxPin,
 };
 pub use local::{LocalExecDriver, LocalExecRegistry, init_local_git_repo, local_shell_description, user_shell};
 pub use shared::{format_dir_listing, validate_git_repo_url};
 pub use types::*;
 pub use watcher::{FilesChangedEmitFn, WatcherGuard, WorkspaceWatcherHub};
 
-/// Invoked with the workspace-relative path of every file a tool writes.
 pub type FileWrittenCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Workspace tool backend: the local OS (desktop) or an E2B sandbox (cloud).
 #[derive(Debug, Clone)]
 pub enum ExecBackend {
     Local(LocalExecDriver),
@@ -37,16 +34,14 @@ macro_rules! dispatch {
 }
 
 impl ExecBackend {
-    /// Absolute workspace root as the model should see it.
     #[must_use]
     pub fn cwd(&self) -> String {
         match self {
             Self::Local(d) => d.cwd().to_string_lossy().into_owned(),
-            Self::E2b(_) => E2B_WORKSPACE_ROOT.to_string(),
+            Self::E2b(_) => CLOUD_WORKSPACE_ROOT.to_string(),
         }
     }
 
-    /// Operating system and shell that `run_command` uses, for the system prompt.
     #[must_use]
     pub fn environment_description(&self) -> String {
         match self {

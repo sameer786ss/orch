@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
-import { DEFAULT_WORKSPACE_LABEL, type WorkspaceRefDto } from "@orch/api-client";
+import type { WorkspaceRefDto } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";
@@ -105,7 +106,7 @@ function WorkspacesSection() {
         <div className="set-row">
           <Icon name="folder" />
           <span className="set-label">
-            <b>{DEFAULT_WORKSPACE_LABEL}</b>
+            <b>{getClientConstants().defaultWorkspaceLabel}</b>
             <span>Default scratch space</span>
           </span>
         </div>

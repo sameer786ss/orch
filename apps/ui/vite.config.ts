@@ -42,7 +42,7 @@ export default defineConfig(({ command, mode }) => {
   const version = uiPkg.version ?? "0.0.0";
 
   return {
-    envDir: resolve(__dirname, "../.."),
+    envDir: resolve(import.meta.dirname, "../.."),
     plugins: [
       react({
         babel: {
@@ -68,14 +68,20 @@ export default defineConfig(({ command, mode }) => {
     build: {
       target: "esnext",
       sourcemap: "hidden",
-      minify: "esbuild",
-      cssMinify: "esbuild",
       modulePreload: {
         polyfill: false,
       },
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks,
+          codeSplitting: {
+            groups: [
+              {
+                name(id) {
+                  return manualChunks(id);
+                },
+              },
+            ],
+          },
         },
       },
     },

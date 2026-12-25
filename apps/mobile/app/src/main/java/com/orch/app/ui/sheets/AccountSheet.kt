@@ -38,7 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
-import com.orch.app.protocol.OrchNetwork
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.ConfirmContent
@@ -54,9 +54,8 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.ThemeMode
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import uniffi.orch_client.formatBudgetResetDate
+import uniffi.orch_client.formatUsd
 
 @Composable
 fun AccountSheet(
@@ -68,6 +67,7 @@ fun AccountSheet(
     connectedConnectors: Int,
     onRetryBudget: () -> Unit,
     onOpenConnectors: () -> Unit,
+    onOpenToolRules: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
@@ -79,14 +79,14 @@ fun AccountSheet(
     val scroll = rememberScrollState()
     val displayName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
     val displayEmail = email?.trim()?.takeIf { it.isNotEmpty() }
-    val webBase = OrchNetwork.webAppBaseUrl
+    val webBase = clientConstants.defaultWebAppUrl.trimEnd('/')
 
     OrchSheet(onDismiss = onDismiss, dismissible = !confirmSignOut) { actions ->
         if (confirmSignOut) {
             BackHandler { confirmSignOut = false }
             ConfirmContent(
                 title = "Sign out?",
-                body = "You'll need to sign in again to see your workspaces and runs.",
+                body = "You'll need to sign in again to see your workspaces and threads.",
                 confirmLabel = stringResource(R.string.sign_out),
                 glyph = Symbols.Logout,
                 onConfirm = onSignOut,
@@ -128,8 +128,11 @@ fun AccountSheet(
                     .padding(horizontal = OrchDimens.GroupGutter)
             ) {
                 val entries = listOf(
-                    AccountAction(Symbols.Extension, "Connectors", if (connectedConnectors > 0) "$connectedConnectors on" else null) {
+                    AccountAction(Symbols.Extension, "Integrations", if (connectedConnectors > 0) "$connectedConnectors on" else null) {
                         actions.finish(onOpenConnectors)
+                    },
+                    AccountAction(Symbols.Shield, "Tool rules") {
+                        actions.finish(onOpenToolRules)
                     },
                     AccountAction(Symbols.Notifications, "Notifications", "Approvals, live progress") {
                         context.startActivity(
@@ -227,12 +230,6 @@ private fun FooterLink(label: String, onClick: () -> Unit) {
     )
 }
 
-private fun resetDateLabel(monthStart: String): String? = runCatching {
-    LocalDate.parse(monthStart.take(10))
-        .plusMonths(1)
-        .format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
-}.getOrNull()
-
 @Composable
 private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -265,13 +262,13 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
         ) {
             Text(
-                text = String.format(Locale.US, "$%.2f", spent),
+                text = formatUsd(spent),
                 style = MaterialTheme.typography.displayMedium,
                 color = if (nearLimit) scheme.error else scheme.onSurface
             )
             if (limit > 0) {
                 Text(
-                    text = String.format(Locale.US, "of $%.2f", limit),
+                    text = "of ${formatUsd(limit)}",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 6.dp)
@@ -288,17 +285,17 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
                 .padding(top = 12.dp)
         ) {
             Text(
-                text = if (limit > 0) String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)) else "No monthly limit",
+                text = if (limit > 0) "${formatUsd(budget.remainingUsd.coerceAtLeast(0.0))} left" else "No monthly limit",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (nearLimit) scheme.error else scheme.onSurfaceVariant
             )
-            resetDateLabel(budget.monthStart)?.let { reset ->
+            formatBudgetResetDate(budget.monthStart).takeIf { it.isNotEmpty() }?.let { reset ->
                 Text(text = "Resets $reset", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (budget.exceeded) {
             Spacer(Modifier.height(10.dp))
-            OrchNotice(text = "Monthly usage limit reached. New runs start next period.", isError = true)
+            OrchNotice(text = "Monthly usage limit reached. New threads start next period.", isError = true)
         }
     }
 }

@@ -3,16 +3,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Utc;
+use orch_client::auth_http::{
+    RefreshTokenError, client_error_to_orch_error, exchange_auth_code_with_server,
+    refresh_firebase_id_token, sign_in_with_firebase_custom_token,
+};
+use orch_client::pkce::{build_auth_authorize_url, create_pkce_pair};
 use orch_protocol::{
-    AuthExchangeRequest, AuthExchangeResponseDto, AuthUserDto, DEFAULT_CLOUD_API_URL, DEFAULT_WEB_APP_URL,
-    DesktopAuthTokens, OrchError, OrchResult,
+    AuthUserDto, DEFAULT_CLOUD_API_URL, DEFAULT_WEB_APP_URL, DesktopAuthTokens, OrchError,
+    OrchResult,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -22,7 +23,6 @@ use url::Url;
 const KEYRING_SERVICE: &str = "Orch";
 const KEYRING_ACCOUNT: &str = "auth_tokens";
 const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// ID tokens are refreshed this long before they expire.
 const REFRESH_MARGIN_MS: i64 = 60_000;
 
 #[derive(Debug, Clone)]
@@ -75,12 +75,6 @@ impl LoopbackHandle {
     }
 }
 
-fn random_b64(len: usize) -> OrchResult<String> {
-    let mut bytes = vec![0u8; len];
-    getrandom::fill(&mut bytes).map_err(|e| OrchError::internal(format!("System randomness unavailable: {e}")))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
 async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
     let resp = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -90,7 +84,6 @@ async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
     let _ = stream.shutdown().await;
 }
 
-/// Serves one `GET {expected_path}` on a random loopback port, then passes its query to `on_callback`.
 pub async fn start_one_shot_loopback<F>(
     expected_path: &'static str,
     html_message: &'static str,
@@ -152,12 +145,10 @@ where
     Ok(LoopbackHandle { url, cancel })
 }
 
-/// Firebase session for the desktop app, persisted in the OS keychain.
 pub struct DesktopAuthVault {
     http: reqwest::Client,
     firebase_api_key: Option<&'static str>,
     stored: Mutex<Option<StoredVaultRecord>>,
-    /// Bumped on every sign-in and sign-out so stale async completions are discarded.
     session_epoch: AtomicU64,
     refresh_lock: Mutex<()>,
     loopback: Mutex<Option<LoopbackHandle>>,
@@ -216,14 +207,14 @@ impl DesktopAuthVault {
         }
     }
 
-    /// Opens the loopback callback listener and returns the browser sign-in URL (PKCE + state).
     pub async fn start_sign_in_url(self: &Arc<Self>) -> OrchResult<String> {
         self.close_loopback().await;
         self.api_key()?;
 
-        let verifier = random_b64(32)?;
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let expected_state = random_b64(16)?;
+        let pkce = create_pkce_pair().map_err(client_error_to_orch_error)?;
+        let expected_state = pkce.state;
+        let verifier = pkce.verifier;
+        let challenge = pkce.challenge;
         let epoch = self.epoch();
 
         let vault = Arc::clone(self);
@@ -244,15 +235,16 @@ impl DesktopAuthVault {
         )
         .await?;
 
-        let mut url = Url::parse(&format!("{DEFAULT_WEB_APP_URL}/signin"))
-            .map_err(|e| OrchError::internal(format!("Invalid web app URL: {e}")))?;
-        url.query_pairs_mut()
-            .append_pair("platform", "desktop")
-            .append_pair("redirect_uri", &listener.url)
-            .append_pair("code_challenge", &challenge)
-            .append_pair("state", &expected_state);
+        let auth_url = build_auth_authorize_url(
+            DEFAULT_WEB_APP_URL,
+            &listener.url,
+            &challenge,
+            &expected_state,
+            "desktop",
+        )
+        .map_err(client_error_to_orch_error)?;
         *self.loopback.lock().await = Some(listener);
-        Ok(url.to_string())
+        Ok(auth_url)
     }
 
     async fn complete_sign_in(
@@ -270,36 +262,27 @@ impl DesktopAuthVault {
             return Err(OrchError::unauthenticated("Invalid authentication callback state"));
         };
 
-        let resp = self
-            .http
-            .post(format!("{DEFAULT_CLOUD_API_URL}/v1/auth/exchange"))
-            .json(&AuthExchangeRequest {
-                code: code.to_string(),
-                code_verifier,
-            })
-            .send()
+        let exchanged = exchange_auth_code_with_server(&self.http, DEFAULT_CLOUD_API_URL, code, &code_verifier)
             .await
-            .map_err(|e| OrchError::upstream(format!("Auth exchange failed: {e}")))?;
-        if !resp.status().is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(OrchError::unauthenticated(format!("Auth exchange rejected: {text}")));
-        }
-        let exchanged: AuthExchangeResponseDto = resp
-            .json()
+            .map_err(client_error_to_orch_error)?;
+        let fb = sign_in_with_firebase_custom_token(&self.http, self.api_key()?, &exchanged.custom_token)
             .await
-            .map_err(|e| OrchError::upstream(format!("Invalid exchange response: {e}")))?;
-        let (id_token, refresh_token, expires_at) =
-            sign_in_with_custom_token(&self.http, self.api_key()?, &exchanged.custom_token).await?;
+            .map_err(client_error_to_orch_error)?;
 
-        // A sign-out or newer sign-in happened meanwhile.
         if self.epoch() != epoch {
             return Ok(());
         }
         let record = StoredVaultRecord {
-            refresh_token,
-            id_token,
-            expires_at,
-            user: exchanged.user,
+            refresh_token: fb.refresh_token,
+            id_token: fb.id_token,
+            expires_at: fb.expires_at_ms,
+            user: AuthUserDto {
+                id: exchanged.user.id,
+                email: exchanged.user.email,
+                display_name: exchanged.user.display_name,
+                photo_url: exchanged.user.photo_url,
+                phone_number: exchanged.user.phone_number,
+            },
         };
         save_to_keyring(&record)?;
         self.session_epoch.fetch_add(1, Ordering::SeqCst);
@@ -309,7 +292,6 @@ impl DesktopAuthVault {
         Ok(())
     }
 
-    /// Refreshes the ID token when it is about to expire (or always, with `force`).
     pub async fn refresh(&self, force: bool) -> Option<DesktopAuthTokens> {
         let _guard = self.refresh_lock.lock().await;
         let current = self.stored.lock().await.clone()?;
@@ -319,15 +301,15 @@ impl DesktopAuthVault {
         let api_key = self.api_key().ok()?;
         let epoch = self.epoch();
 
-        match refresh_id_token(&self.http, api_key, &current.refresh_token).await {
-            Ok((id_token, refresh_token, expires_at)) => {
+        match refresh_firebase_id_token(&self.http, api_key, &current.refresh_token).await {
+            Ok(fb) => {
                 if self.epoch() != epoch {
                     return self.get_tokens().await;
                 }
                 let next = StoredVaultRecord {
-                    refresh_token,
-                    id_token,
-                    expires_at,
+                    refresh_token: fb.refresh_token,
+                    id_token: fb.id_token,
+                    expires_at: fb.expires_at_ms,
                     user: current.user,
                 };
                 if let Err(err) = save_to_keyring(&next) {
@@ -338,7 +320,7 @@ impl DesktopAuthVault {
                 (self.on_tokens_changed)(Some(tokens.clone()));
                 Some(tokens)
             }
-            Err(RefreshError::Revoked) => {
+            Err(RefreshTokenError::Revoked) => {
                 if self.epoch() == epoch {
                     self.session_epoch.fetch_add(1, Ordering::SeqCst);
                     delete_from_keyring();
@@ -347,7 +329,7 @@ impl DesktopAuthVault {
                 }
                 None
             }
-            Err(RefreshError::Transient(msg)) => {
+            Err(RefreshTokenError::Transient(msg)) => {
                 tracing::warn!(error = msg, "transient token refresh failure");
                 (current.expires_at > Utc::now().timestamp_millis()).then(|| current.to_tokens())
             }
@@ -404,91 +386,5 @@ fn delete_from_keyring() {
         Ok(Ok(())) | Ok(Err(keyring::Error::NoEntry)) => {}
         Ok(Err(err)) => tracing::warn!(error = %err, "failed to delete the stored session"),
         Err(err) => tracing::warn!(error = %err, "failed to delete the stored session"),
-    }
-}
-
-/// Firebase sends `expiresIn` as a string of seconds.
-fn expires_at_ms(raw: Option<&str>) -> Option<i64> {
-    let secs = raw?.parse::<i64>().ok().filter(|&n| n > 0)?;
-    Some(Utc::now().timestamp_millis() + secs * 1000)
-}
-
-fn str_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
-    body.get(key).and_then(Value::as_str)
-}
-
-async fn sign_in_with_custom_token(
-    http: &reqwest::Client,
-    api_key: &str,
-    custom_token: &str,
-) -> OrchResult<(String, String, i64)> {
-    let resp = http
-        .post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken")
-        .query(&[("key", api_key)])
-        .json(&json!({ "token": custom_token, "returnSecureToken": true }))
-        .send()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Firebase sign-in failed: {e}")))?;
-    let status = resp.status();
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| OrchError::upstream(format!("Invalid Firebase sign-in response: {e}")))?;
-    if !status.is_success() {
-        let message = body
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .map_or_else(|| format!("Firebase sign-in failed ({status})"), ToOwned::to_owned);
-        return Err(OrchError::unauthenticated(message));
-    }
-    match (
-        str_field(&body, "idToken"),
-        str_field(&body, "refreshToken"),
-        expires_at_ms(str_field(&body, "expiresIn")),
-    ) {
-        (Some(id), Some(refresh), Some(expires_at)) => Ok((id.to_string(), refresh.to_string(), expires_at)),
-        _ => Err(OrchError::upstream("Firebase sign-in response is missing tokens")),
-    }
-}
-
-enum RefreshError {
-    Revoked,
-    Transient(String),
-}
-
-async fn refresh_id_token(
-    http: &reqwest::Client,
-    api_key: &str,
-    refresh_token: &str,
-) -> Result<(String, String, i64), RefreshError> {
-    let resp = http
-        .post("https://securetoken.googleapis.com/v1/token")
-        .query(&[("key", api_key)])
-        .form(&[("grant_type", "refresh_token"), ("refresh_token", refresh_token)])
-        .send()
-        .await
-        .map_err(|e| RefreshError::Transient(e.to_string()))?;
-    let status = resp.status();
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| RefreshError::Transient(e.to_string()))?;
-    if !status.is_success() {
-        let code = body.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
-        let revoked = ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
-            .iter()
-            .any(|c| code.contains(c));
-        if status.as_u16() == 400 && revoked {
-            return Err(RefreshError::Revoked);
-        }
-        return Err(RefreshError::Transient(format!("Token refresh failed ({status}): {code}")));
-    }
-    match (
-        str_field(&body, "id_token"),
-        str_field(&body, "refresh_token"),
-        expires_at_ms(str_field(&body, "expires_in")),
-    ) {
-        (Some(id), Some(refresh), Some(expires_at)) => Ok((id.to_string(), refresh.to_string(), expires_at)),
-        _ => Err(RefreshError::Transient("Token refresh response is missing tokens".to_string())),
     }
 }

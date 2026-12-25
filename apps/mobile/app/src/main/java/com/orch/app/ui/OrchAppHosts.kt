@@ -25,7 +25,7 @@ import com.orch.app.chat.TimelineRows
 import com.orch.app.chat.TimelineSnapshot
 import com.orch.app.chat.WorkRow
 import com.orch.app.data.ArtifactState
-import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.chat.ChatScreenActions
 import com.orch.app.ui.chat.ComposerActions
@@ -48,6 +48,7 @@ import com.orch.app.ui.sheets.FilesPanelContent
 import com.orch.app.ui.sheets.ModelSheet
 import com.orch.app.ui.sheets.NewWorkspaceSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
+import com.orch.app.ui.sheets.ToolRulesSheet
 import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.ThemeMode
@@ -63,7 +64,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-internal enum class Sheet { None, Attach, NewWorkspace, Models, Account, WorkspacePicker }
+internal enum class Sheet { None, Attach, NewWorkspace, Models, Account, WorkspacePicker, ToolRules }
 
 internal enum class Tool { Files, Terminal, Work }
 
@@ -213,7 +214,7 @@ internal fun WorkspaceRouteHost(
         onRetry = vm::retryBootstrapIfNeeded,
         entry = entry,
         sessions = sessions,
-        deleting = workspace.deletingWorkspaceUri?.let { normalizeWorkspacePath(it) == entry.key } == true,
+        deleting = workspace.deletingWorkspaceUri?.let { normalizeWorkspaceUri(it) == entry.key } == true,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onOpenRun = onOpenRun,
@@ -249,13 +250,13 @@ internal fun ChatPaneHost(
             vm.workspace.map { it.sessions }.distinctUntilChanged(),
             vm.chat.map { it.threadId }.distinctUntilChanged()
         ) { sessions, threadId ->
-            threadId?.let { id -> sessions.firstOrNull { it.id == id }?.displayTitle() } ?: "New run"
+            threadId?.let { id -> sessions.firstOrNull { it.id == id }?.displayTitle() } ?: "New conversation"
         }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = "New run")
+    }.collectAsStateWithLifecycle(initialValue = "New conversation")
     val workspaceRepo by remember(vm) {
         combine(
             vm.workspace.map { it.workspaces }.distinctUntilChanged(),
-            vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
+            vm.chat.map { normalizeWorkspaceUri(it.workspaceUri) }.distinctUntilChanged()
         ) { workspaces, key ->
             workspaces.findByUri(key)?.repoUrl
         }.distinctUntilChanged()
@@ -389,9 +390,9 @@ private fun rememberMentionHandler(
 ): ((String) -> Unit)? {
     if (onInsertMention == null) return null
     val chatWorkspaceKey by remember(vm) {
-        vm.chat.map { normalizeWorkspacePath(it.workspaceUri) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = normalizeWorkspacePath(vm.chat.value.workspaceUri))
-    val artifactWorkspaceKey = (artifactState as? ArtifactState.Ready)?.workspace?.let { normalizeWorkspacePath(it) }
+        vm.chat.map { normalizeWorkspaceUri(it.workspaceUri) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = normalizeWorkspaceUri(vm.chat.value.workspaceUri))
+    val artifactWorkspaceKey = (artifactState as? ArtifactState.Ready)?.workspace?.let { normalizeWorkspaceUri(it) }
     return if (artifactWorkspaceKey == chatWorkspaceKey) onInsertMention else null
 }
 
@@ -570,7 +571,7 @@ internal fun SheetsHost(
                 selectedUri = chatWorkspace,
                 includeAll = false,
                 title = "Start in",
-                subtitle = "The workspace this run works in",
+                subtitle = "The workspace this thread works in",
                 onSelect = { uri ->
                     dismiss()
                     vm.workspaceController.selectWorkspace(uri)
@@ -604,8 +605,23 @@ internal fun SheetsHost(
                 connectedConnectors = connectedCount,
                 onRetryBudget = vm::retryBudgetOrBootstrap,
                 onOpenConnectors = onOpenConnectors,
+                onOpenToolRules = {
+                    vm.loadToolRules(force = true)
+                    onSheetChange(Sheet.ToolRules)
+                },
                 onThemeModeChange = onThemeModeChange,
                 onSignOut = onSignOut,
+                onDismiss = dismiss
+            )
+        }
+        Sheet.ToolRules -> {
+            val toolRules by vm.toolRules.collectAsStateWithLifecycle()
+            val workspace by vm.workspace.collectAsStateWithLifecycle()
+            ToolRulesSheet(
+                toolRules = toolRules,
+                workspaces = workspace.workspaces,
+                onRetry = { vm.loadToolRules(force = true) },
+                onDeletePolicy = vm::deleteToolPolicy,
                 onDismiss = dismiss
             )
         }

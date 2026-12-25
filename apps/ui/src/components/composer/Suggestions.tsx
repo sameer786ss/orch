@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import { basenameOfPath, type DirEntryDto } from "@orch/api-client";
+import type { DirEntryDto } from "@orch/api-client";
+import { basenameOfPath } from "@orch/api-client/core";
 import { getDirname, notifyOverlayChange } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 

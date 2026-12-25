@@ -12,15 +12,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.orch.app.R
-import com.orch.app.data.normalizeWorkspacePath
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.model.RunStatus
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.data.clientConstants
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.isScratchWorkspace
+import uniffi.orch_protocol.RunStatus
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 import java.util.Locale
 
 @Immutable
@@ -31,7 +31,7 @@ data class WorkspaceEntry(
     val isDefault: Boolean
 ) {
     val key: String
-        get() = normalizeWorkspacePath(uri)
+        get() = normalizeWorkspaceUri(uri)
 }
 
 @Immutable
@@ -41,13 +41,13 @@ data class WorkspaceActivity(
     val running: Int = 0
 )
 
-val DefaultWorkspaceKey: String = normalizeWorkspacePath(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
+val DefaultWorkspaceKey: String = normalizeWorkspaceUri(clientConstants.cloudDefaultWorkspace)
 
-fun workspaceEntries(workspaces: List<WorkspaceRef>): List<WorkspaceEntry> = buildList {
+fun workspaceEntries(workspaces: List<WorkspaceRefDto>): List<WorkspaceEntry> = buildList {
     add(
         WorkspaceEntry(
-            uri = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
-            label = OrchConstants.DEFAULT_WORKSPACE_LABEL,
+            uri = clientConstants.cloudDefaultWorkspace,
+            label = clientConstants.defaultWorkspaceLabel,
             repoUrl = null,
             isDefault = true
         )
@@ -67,17 +67,17 @@ fun workspaceEntries(workspaces: List<WorkspaceRef>): List<WorkspaceEntry> = bui
 }
 
 fun List<WorkspaceEntry>.findEntry(uri: String?): WorkspaceEntry? {
-    val key = normalizeWorkspacePath(uri)
+    val key = normalizeWorkspaceUri(uri)
     if (key.isEmpty()) return null
     return firstOrNull { it.key == key }
 }
 
-fun sessionWorkspaceKey(session: ThreadSummary, knownKeys: Set<String>): String {
-    val key = normalizeWorkspacePath(session.workspaceUri)
+fun sessionWorkspaceKey(session: ThreadSummaryDto, knownKeys: Set<String>): String {
+    val key = normalizeWorkspaceUri(session.workspaceUri)
     return if (key.isNotEmpty() && key in knownKeys) key else DefaultWorkspaceKey
 }
 
-fun workspaceActivity(sessions: List<ThreadSummary>, entries: List<WorkspaceEntry>): Map<String, WorkspaceActivity> {
+fun workspaceActivity(sessions: List<ThreadSummaryDto>, entries: List<WorkspaceEntry>): Map<String, WorkspaceActivity> {
     val known = entries.mapTo(HashSet()) { it.key }
     val counts = HashMap<String, WorkspaceActivity>()
     for (session in sessions) {
@@ -92,7 +92,7 @@ fun workspaceActivity(sessions: List<ThreadSummary>, entries: List<WorkspaceEntr
     return counts
 }
 
-fun sessionsInWorkspace(sessions: List<ThreadSummary>, entries: List<WorkspaceEntry>, workspaceKey: String): List<ThreadSummary> {
+fun sessionsInWorkspace(sessions: List<ThreadSummaryDto>, entries: List<WorkspaceEntry>, workspaceKey: String): List<ThreadSummaryDto> {
     val known = entries.mapTo(HashSet()) { it.key }
     return sessions.filter { sessionWorkspaceKey(it, known) == workspaceKey }
 }
@@ -124,7 +124,7 @@ fun workspaceSubtitle(entry: WorkspaceEntry): String = when {
 
 fun activitySummary(activity: WorkspaceActivity?): String {
     val runs = activity?.runs ?: 0
-    return if (runs == 1) "1 run" else "$runs runs"
+    return if (runs == 1) "1 thread" else "$runs threads"
 }
 
 fun workspaceSummarySubtitle(entry: WorkspaceEntry, activity: WorkspaceActivity?): String =
@@ -158,7 +158,7 @@ fun DeleteWorkspaceConfirmSheet(
 ) {
     OrchConfirmSheet(
         title = "Delete $label?",
-        body = "Deletes the cloud sandbox, its runs and its workspace policies. This can't be undone.",
+        body = "Deletes the cloud sandbox, its threads and its workspace policies. This can't be undone.",
         confirmLabel = "Delete workspace",
         onConfirm = onConfirm,
         onDismiss = onDismiss

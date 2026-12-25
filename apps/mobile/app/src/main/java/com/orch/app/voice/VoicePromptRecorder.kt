@@ -6,7 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import io.sentry.Sentry
 import io.sentry.SentryLevel
-import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.data.runCoreCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +39,7 @@ class VoicePromptRecorder {
         onError: (String) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val myGen = sessionGen.incrementAndGet()
-        runCatchingSuspend {
+        runCoreCatching {
             lifecycleMutex.withLock {
                 stopAndRelease()
                 if (closed) error("Microphone recorder has been closed.")
@@ -185,7 +185,6 @@ class VoicePromptRecorder {
             audioRecord = null
         }
         jobToJoin?.cancel()
-        // Stop native AudioRecord before joining so a blocking read() wakes immediately.
         recToStop?.let {
             runCatching { it.stop() }
         }

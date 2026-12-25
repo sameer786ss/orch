@@ -1,22 +1,14 @@
-import {
-  CLOUD_DEFAULT_WORKSPACE,
-  createOrchClient,
-  DEFAULT_APP_URL,
-  DEFAULT_CLOUD_API_URL,
-  DEFAULT_WEB_APP_URL,
-  type TerminalClientFrameDto,
-  type TerminalServerFrameDto,
-} from "@orch/api-client";
+import { createOrchClient, DEFAULT_CLOUD_API_URL } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import * as Sentry from "@sentry/react";
 import { errorMessage } from "../utils";
+import { createWebSocketTerminalTransport } from "./terminal";
 import type { AppRuntime, RuntimeAppView } from "./types";
-
-const UTF8_ENCODER = new TextEncoder();
 
 export function createWebRuntime(): AppRuntime {
   let pendingConnectorOAuthParams: URLSearchParams | null = null;
   let pendingInitialThreadId: string | null = null;
-  const activeCloudTerminals = new Map<string, WebSocket>();
+  const terminal = createWebSocketTerminalTransport();
 
   const webSessionCloudApi = createOrchClient({
     baseUrl: DEFAULT_CLOUD_API_URL,
@@ -37,7 +29,9 @@ export function createWebRuntime(): AppRuntime {
     supportsUpdater: false,
     showTrafficSpacer: false,
     showWindowBrand: true,
-    defaultScratchPath: CLOUD_DEFAULT_WORKSPACE,
+    get defaultScratchPath() {
+      return getClientConstants().cloudDefaultWorkspace;
+    },
     signInSubtitle:
       "Your AI software engineer in the cloud. Sign in to plan, build and ship.",
 
@@ -69,7 +63,10 @@ export function createWebRuntime(): AppRuntime {
     },
 
     async prepareConnectorCallbackUrl() {
-      const base = typeof window !== "undefined" ? window.location.origin : DEFAULT_APP_URL;
+      const base =
+        typeof window !== "undefined"
+          ? window.location.origin
+          : getClientConstants().defaultAppUrl;
       return `${base}/?oauth=connector`;
     },
 
@@ -97,97 +94,23 @@ export function createWebRuntime(): AppRuntime {
     },
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
-      const wsBase = DEFAULT_CLOUD_API_URL.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-      const url = new URL(`${wsBase}/v1/terminal/ws`);
-      url.searchParams.set("workspaceUri", workspaceUri);
-      url.searchParams.set("cols", String(cols));
-      url.searchParams.set("rows", String(rows));
-
-      const ws = new WebSocket(url.toString());
-      ws.binaryType = "arraybuffer";
-      activeCloudTerminals.set(termId, ws);
-
-      const decoder = new TextDecoder("utf-8", { fatal: false });
-      let opened = false;
-      let exited = false;
-
-      await new Promise<void>((resolve, reject) => {
-        const settleReject = (message: string) => {
-          if (activeCloudTerminals.get(termId) === ws) {
-            activeCloudTerminals.delete(termId);
-          }
-          reject(new Error(message));
-        };
-
-        ws.onopen = () => {
-          opened = true;
-          resolve();
-        };
-        ws.onerror = () => {
-          if (!opened) {
-            settleReject("Terminal WebSocket connection failed");
-          } else {
-            onEvent({ type: "error", message: "Terminal WebSocket error" });
-          }
-        };
-        ws.onmessage = (ev) => {
-          if (ev.data instanceof ArrayBuffer) {
-            const text = decoder.decode(ev.data, { stream: true });
-            if (text) onEvent({ type: "data", data: text });
-          } else if (typeof ev.data === "string") {
-            try {
-              const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
-              if (frame.type === "exit") {
-                exited = true;
-                const trailing = decoder.decode();
-                if (trailing) onEvent({ type: "data", data: trailing });
-                onEvent({ type: "exit", code: frame.code });
-              } else if (frame.type === "error") {
-                onEvent({ type: "error", message: frame.message });
-              }
-            } catch {
-              onEvent({ type: "data", data: ev.data });
-            }
-          }
-        };
-        ws.onclose = () => {
-          if (activeCloudTerminals.get(termId) === ws) {
-            activeCloudTerminals.delete(termId);
-          }
-          if (!opened) {
-            settleReject("Terminal WebSocket closed before connecting");
-            return;
-          }
-          const trailing = decoder.decode();
-          if (trailing) onEvent({ type: "data", data: trailing });
-          if (!exited) {
-            exited = true;
-            onEvent({ type: "exit", code: null });
-          }
-        };
-      });
+      await terminal.open(
+        termId,
+        { baseUrl: DEFAULT_CLOUD_API_URL, workspaceUri, cols, rows },
+        onEvent,
+      );
     },
 
     async terminalWrite(termId, data) {
-      const ws = activeCloudTerminals.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(UTF8_ENCODER.encode(data));
-      }
+      terminal.write(termId, data);
     },
 
     async terminalResize(termId, cols, rows) {
-      const ws = activeCloudTerminals.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
-        ws.send(JSON.stringify(frame));
-      }
+      terminal.resize(termId, cols, rows);
     },
 
     async terminalClose(termId) {
-      const ws = activeCloudTerminals.get(termId);
-      if (!ws) return;
-      activeCloudTerminals.delete(termId);
-      ws.close();
+      terminal.close(termId);
     },
 
     navigation: {
@@ -258,7 +181,7 @@ export function createWebRuntime(): AppRuntime {
       },
 
       async signInWithGoogle() {
-        const target = new URL("/signin", DEFAULT_WEB_APP_URL);
+        const target = new URL("/signin", getClientConstants().defaultWebAppUrl);
         target.searchParams.set("platform", "web");
         window.location.assign(target.toString());
       },

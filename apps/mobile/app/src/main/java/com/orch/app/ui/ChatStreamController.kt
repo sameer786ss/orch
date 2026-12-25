@@ -2,31 +2,18 @@ package com.orch.app.ui
 
 import android.content.ContentResolver
 import android.net.Uri
-import com.orch.app.chat.TimelineBuffer
 import com.orch.app.chat.TimelineProjector
 import com.orch.app.chat.TimelineRows
-import com.orch.app.data.CoreBridge
+import com.orch.app.chat.TimelineSnapshot
+import com.orch.app.data.OrchClientBridge
 import com.orch.app.data.OrchPreferences
-import io.sentry.Sentry
-import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.TimelineBlock
-import com.orch.app.protocol.UserEvent
-import com.orch.app.protocol.WorkedItem
-import com.orch.app.protocol.model.ApprovalDecision
-import com.orch.app.protocol.model.ClientLimits
-import com.orch.app.protocol.model.CreateThreadRequest
-import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.RespondInteractionRequest
-import com.orch.app.protocol.model.RunInfo
-import com.orch.app.protocol.model.RunStatus
-import com.orch.app.protocol.model.SendPromptRequest
-import com.orch.app.protocol.model.SteerRunRequest
-import com.orch.app.protocol.model.ThinkingLevel
-import com.orch.app.protocol.model.UpdateThreadRequest
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
+import com.orch.app.data.clientConstants
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.seqLong
+import com.orch.app.data.threadIdOrNull
+import com.orch.app.data.toUiMessage
 import com.orch.app.voice.VoicePromptRecorder
+import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,13 +25,28 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import uniffi.orch_client.ClientAttachmentCandidate
+import uniffi.orch_client.ClientTranscriptionHandle
+import uniffi.orch_client.TimelineEngine
+import uniffi.orch_client.TranscriptionListener
+import uniffi.orch_client.validateAttachments
+import uniffi.orch_protocol.ApprovalDecision
+import uniffi.orch_protocol.ClientLimitsDto
+import uniffi.orch_protocol.CompactionStatus
+import uniffi.orch_protocol.ModelOptionDto
+import uniffi.orch_protocol.RunStatus
+import uniffi.orch_protocol.ThinkingLevel
+import uniffi.orch_protocol.TimelineBlockBody
+import uniffi.orch_protocol.UserEventDto
+import uniffi.orch_protocol.UserEventPayload
 import java.util.UUID
 import kotlin.math.sqrt
 
 class ChatStreamController(
     private val scope: CoroutineScope,
-    private val core: CoreBridge,
+    private val core: OrchClientBridge,
     private val preferences: OrchPreferences,
     resolver: ContentResolver,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
@@ -64,7 +66,7 @@ class ChatStreamController(
     val dictationLevels: StateFlow<List<Float>> field = MutableStateFlow(EmptyDictationLevels)
     val dictationCommands: SharedFlow<DictationCommand> field = MutableSharedFlow(extraBufferCapacity = 32)
 
-    private var limits: ClientLimits? = null
+    private var limits: ClientLimitsDto? = null
     private var loadJob: Job? = null
     private var threadConfigJob: Job? = null
     private var loadingThreadId: String? = null
@@ -72,21 +74,24 @@ class ChatStreamController(
     private var userChangedEffort = false
     private var defaultModelId: String? = null
     private var defaultThinkingEffort: ThinkingLevel? = null
-    private val pendingLoadEvents = mutableListOf<UserEvent>()
+    private val pendingLoadEvents = mutableListOf<UserEventDto>()
 
     private var dictationToken = 0
+    private var dictationHandle: ClientTranscriptionHandle? = null
     private var dictationStartJob: Job? = null
     private var dictationDrainJob: Job? = null
     private var dictationElapsedJob: Job? = null
 
-    private fun activeLimits(): ClientLimits = limits ?: ClientLimits(
-        maxAttachmentTotalBytes = OrchConstants.MAX_ATTACHMENT_TOTAL_BYTES,
-        maxAttachmentFileBytes = OrchConstants.MAX_ATTACHMENT_SOURCE_BYTES,
-        maxAttachmentCount = OrchConstants.MAX_ATTACHMENT_COUNT.toLong(),
-        imageExtensions = OrchConstants.IMAGE_ATTACHMENT_EXTENSIONS.toList(),
+    private fun activeLimits(): ClientLimitsDto = limits ?: ClientLimitsDto(
+        maxAttachmentFileBytes = clientConstants.maxAttachmentSourceBytes,
+        maxAttachmentTotalBytes = clientConstants.maxAttachmentTotalBytes,
+        maxAttachmentCount = clientConstants.maxAttachmentCount,
+        imageExtensions = clientConstants.imageAttachmentExtensions,
     )
 
-    private val timeline = TimelineBuffer()
+    private val timelineEngine = TimelineEngine()
+    private var timelineRevision = 0L
+    private var timelineHistoryVersion = 0L
     val rows: StateFlow<TimelineRows?> field = MutableStateFlow(null)
 
     init {
@@ -117,11 +122,21 @@ class ChatStreamController(
         chat.value = transform(chat.value)
     }
 
-    fun setLimits(next: ClientLimits) {
+    private fun snapshotFromEngine(bumpHistory: Boolean = false): TimelineSnapshot {
+        if (bumpHistory) timelineHistoryVersion++
+        timelineRevision++
+        return TimelineSnapshot.fromBlocks(
+            blocks = timelineEngine.blocks().sortedBy { it.seq },
+            revision = timelineRevision,
+            historyVersion = timelineHistoryVersion,
+        )
+    }
+
+    fun setLimits(next: ClientLimitsDto) {
         limits = next
     }
 
-    fun applyModels(list: List<ModelOption>, savedModelId: String?, savedEffort: ThinkingLevel?) {
+    fun applyModels(list: List<ModelOptionDto>, savedModelId: String?, savedEffort: ThinkingLevel?) {
         if (list.isEmpty()) return
         val current = modelUi.value
         val preferredId = if (userChangedModel) current.selectedModelId else (savedModelId ?: current.selectedModelId)
@@ -135,7 +150,7 @@ class ChatStreamController(
 
     private fun resolveContextWindow(modelId: String?): Long =
         modelUi.value.models.firstOrNull { it.id == modelId }?.contextWindow
-            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }?.contextWindow
+            ?: clientConstants.modelCatalog.firstOrNull { it.id == modelId }?.contextWindow
             ?: 0L
 
     private fun persistModelConfig(
@@ -152,8 +167,8 @@ class ChatStreamController(
             preferences.setModelId(uid, modelId)
             preferences.setThinkingEffort(uid, effort)
             if (threadId != null) {
-                runCatchingSuspend {
-                    core.api.updateThread(threadId, UpdateThreadRequest(modelId = modelId, thinkingLevel = effort))
+                runCoreCatching {
+                    core.api.updateThread(threadId, title = null, modelId = modelId, thinkingLevel = effort)
                 }.onFailure { err ->
                     modelUi.update { cur ->
                         if (chat.value.threadId == threadId && cur.selectedModelId == modelId && cur.thinkingEffort == effort) {
@@ -193,8 +208,8 @@ class ChatStreamController(
         if (chat.value.threadId != null) return
         updateChat {
             it.copy(
-                workspaceUri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE },
-                workspaceLabel = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL },
+                workspaceUri = workspaceUri.ifBlank { clientConstants.cloudDefaultWorkspace },
+                workspaceLabel = workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel },
             )
         }
     }
@@ -207,10 +222,11 @@ class ChatStreamController(
         loadingThreadId = null
         pendingLoadEvents.clear()
         cancelDictation()
-        val uri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE }
-        val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+        timelineEngine.clear()
+        val uri = workspaceUri.ifBlank { clientConstants.cloudDefaultWorkspace }
+        val label = workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel }
         chat.value = ChatUi(
-            timeline = timeline.reset(),
+            timeline = snapshotFromEngine(bumpHistory = true),
             workspaceUri = uri,
             workspaceLabel = label,
         )
@@ -241,8 +257,9 @@ class ChatStreamController(
         loadingThreadId = cleanId
         pendingLoadEvents.clear()
         if (!sameThread || previous.timeline.blocks.isEmpty()) {
+            timelineEngine.clear()
             chat.value = ChatUi(
-                timeline = timeline.reset(),
+                timeline = snapshotFromEngine(bumpHistory = true),
                 conversationKey = if (sameThread) previous.conversationKey else UUID.randomUUID().toString(),
                 threadId = cleanId,
                 thread = cached,
@@ -253,44 +270,37 @@ class ChatStreamController(
         }
 
         loadJob = scope.launch {
-            runCatchingSuspend { core.api.getThread(cleanId) }
+            runCoreCatching { core.api.getThread(cleanId) }
                 .onSuccess { snap ->
                     if (chat.value.threadId != cleanId) return@onSuccess
                     sessionsController.upsertThread(snap.thread)
                     onWorkspaceResolved(snap.thread.workspaceUri, snap.thread.workspaceLabel)
                     applyRemoteModelChange(snap.thread.modelId, snap.thread.thinkingLevel)
-                    val sortedBlocks = withContext(Dispatchers.Default) { snap.blocks.sortedBy { it.seq } }
+                    timelineEngine.loadSnapshot(snap)
                     if (chat.value.threadId != cleanId) return@onSuccess
                     val buffered = pendingLoadEvents.toList()
                     loadingThreadId = null
                     pendingLoadEvents.clear()
-                    val activeRun = snap.activeRun?.let {
-                        RunInfo(
-                            id = it.id,
-                            threadId = it.threadId,
-                            status = it.status,
-                            startedAt = it.startedAt,
-                            finishedAt = it.finishedAt,
-                            errorMessage = it.errorMessage,
-                        )
-                    }
                     updateChat {
                         if (it.threadId != cleanId) return@updateChat it
                         it.copy(
                             thread = snap.thread,
-                            activeRun = activeRun,
+                            activeRun = snap.activeRun,
                             taskStatus = snap.thread.taskStatus,
-                            timeline = timeline.reset(sortedBlocks),
+                            timeline = snapshotFromEngine(bumpHistory = true),
                             pendingInteractions = snap.pendingInteractions,
-                            appliedSeq = snap.snapshotSeq,
+                            appliedSeq = snap.snapshotSeq.toLong(),
                             promptTokens = snap.thread.lastPromptTokens,
                             contextWindow = resolveContextWindow(snap.thread.modelId),
                             workspaceUri = snap.thread.workspaceUri,
                             workspaceLabel = snap.thread.workspaceLabel,
-                            compacting = snap.blocks.any { b -> b is TimelineBlock.Compaction && b.status == "running" },
+                            compacting = snap.blocks.any { b ->
+                                val body = b.body
+                                body is TimelineBlockBody.Compaction && body.status == CompactionStatus.RUNNING
+                            },
                             loading = false,
                             loadError = null,
-                            errorMessage = if (activeRun?.status == RunStatus.FAILED) activeRun.errorMessage ?: "Run failed" else null,
+                            errorMessage = if (snap.activeRun?.status == RunStatus.FAILED) snap.activeRun?.errorMessage ?: "Run failed" else null,
                         )
                     }
                     for (ev in buffered) {
@@ -310,7 +320,7 @@ class ChatStreamController(
                         if (it.threadId != cleanId) return@updateChat it
                         it.copy(
                             loading = false,
-                            loadError = err.toApiError().message,
+                            loadError = err.toUiMessage(),
                         )
                     }
                 }
@@ -336,11 +346,11 @@ class ChatStreamController(
         attachments.value = emptyList()
 
         return scope.async {
-            runCatchingSuspend {
+            runCoreCatching {
                 val attachmentsDto = uploader.encodeAll(pendingFiles, activeLimits())
                 val afterEncode = chat.value
                 if (afterEncode.conversationKey != startConversationKey || afterEncode.threadId != expectedThreadId) {
-                    return@runCatchingSuspend false
+                    return@runCoreCatching false
                 }
                 val modelId = modelUi.value.selectedModelId.takeIf { it.isNotBlank() }
                 val thinking = modelUi.value.thinkingEffort
@@ -349,15 +359,13 @@ class ChatStreamController(
                     expectedThreadId
                 } else {
                     val created = core.api.createThread(
-                        CreateThreadRequest(
-                            workspaceUri = afterEncode.workspaceUri,
-                            modelId = modelId,
-                            thinkingLevel = thinking,
-                        )
+                        workspaceUri = afterEncode.workspaceUri,
+                        modelId = modelId,
+                        thinkingLevel = thinking,
                     )
                     sessionsController.upsertThread(created)
                     if (chat.value.conversationKey != startConversationKey || chat.value.threadId != null) {
-                        return@runCatchingSuspend false
+                        return@runCoreCatching false
                     }
                     targetThreadId = created.id
                     updateChat {
@@ -373,18 +381,18 @@ class ChatStreamController(
                 if (chat.value.streaming) {
                     core.api.steerRun(
                         threadId = threadId,
-                        req = SteerRunRequest(text = trimmed.ifEmpty { "See attached files." }, attachments = attachmentsDto),
+                        text = trimmed.ifEmpty { "See attached files." },
+                        attachments = attachmentsDto,
                     )
                 } else {
                     val started = core.api.startRun(
                         threadId = threadId,
-                        req = SendPromptRequest(
-                            text = trimmed,
-                            attachments = attachmentsDto,
-                            modelId = modelId,
-                            thinkingLevel = thinking,
-                        )
+                        text = trimmed,
+                        attachments = attachmentsDto,
+                        modelId = modelId,
+                        thinkingLevel = thinking,
                     )
+                    timelineEngine.appendOptimisticRun(started.run, started.userBlock)
                     updateChat { state ->
                         if (state.threadId != threadId || state.conversationKey != startConversationKey) return@updateChat state
                         val nextRun = when {
@@ -395,7 +403,7 @@ class ChatStreamController(
                         }
                         state.copy(
                             activeRun = nextRun,
-                            timeline = timeline.put(started.userBlock),
+                            timeline = snapshotFromEngine(),
                             errorMessage = null,
                         )
                     }
@@ -420,7 +428,7 @@ class ChatStreamController(
                         (chat.value.threadId == targetThreadId || (expectedThreadId == null && chat.value.threadId == null))
                     if (stillOnSameThread) {
                         restoreAttachments(pendingFiles)
-                        updateChat { it.copy(sending = false, errorMessage = err.toApiError().message) }
+                        updateChat { it.copy(sending = false, errorMessage = err.toUiMessage()) }
                     }
                     false
                 }
@@ -441,27 +449,36 @@ class ChatStreamController(
         if (!current.streaming) return
         val runId = current.activeRun?.id ?: return
         scope.launch {
-            runCatchingSuspend { core.api.cancelRun(runId) }
+            runCoreCatching { core.api.cancelRun(runId) }
                 .onFailure { reportError(it) }
         }
     }
 
     fun respondApproval(interactionId: String, decision: ApprovalDecision) =
-        sendInteractionResponse(interactionId, RespondInteractionRequest(decision = decision))
+        sendInteractionResponse(interactionId, decision = decision, answer = null)
 
     fun respondQuestion(interactionId: String, answer: String) {
         val trimmed = answer.trim()
         if (trimmed.isEmpty()) return
-        sendInteractionResponse(interactionId, RespondInteractionRequest(answer = trimmed))
+        sendInteractionResponse(interactionId, decision = null, answer = trimmed)
     }
 
-    private fun sendInteractionResponse(interactionId: String, body: RespondInteractionRequest) {
+    private fun sendInteractionResponse(
+        interactionId: String,
+        decision: ApprovalDecision?,
+        answer: String?,
+    ) {
         val threadId = chat.value.threadId
         if (interactionId in submittingInteractions.value) return
         submittingInteractions.update { it + interactionId }
         scope.launch {
-            runCatchingSuspend {
-                core.api.respondInteraction(interactionId, body)
+            runCoreCatching {
+                core.api.respondInteraction(
+                    interactionId = interactionId,
+                    decision = decision,
+                    answer = answer,
+                    actionToken = null
+                )
             }.onSuccess {
                 updateChat { state ->
                     if (state.threadId != threadId) state else resolveInteraction(state, interactionId)
@@ -490,7 +507,7 @@ class ChatStreamController(
     fun deleteThread(threadId: String) {
         if (!sessionsController.markDeleting(threadId)) return
         scope.launch {
-            runCatchingSuspend { core.api.deleteThread(threadId) }
+            runCoreCatching { core.api.deleteThread(threadId) }
                 .onSuccess {
                     sessionsController.removeDeleted(threadId)
                     if (chat.value.threadId == threadId) {
@@ -514,37 +531,35 @@ class ChatStreamController(
                     if (uri in existing) null else uploader.describe(uri, activeLimits)
                 }
             }
-            if (conversationKey != chat.value.conversationKey) return@launch
+            if (conversationKey != chat.value.conversationKey || described.isEmpty()) return@launch
             val selectedId = modelUi.value.selectedModelId
             val modelSupportsVision = modelUi.value.models.firstOrNull { it.id == selectedId }?.vision
-                ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == selectedId }?.vision
+                ?: clientConstants.modelCatalog.firstOrNull { it.id == selectedId }?.vision
                 ?: false
-            var runningBytes = attachments.value.sumOf { it.size }
-            val added = ArrayList<PendingAttachment>()
-            for (desc in described) {
-                if (attachments.value.size + added.size >= activeLimits.maxAttachmentCount) {
-                    emitNotice("Attachment limit reached.")
-                    break
-                }
-                if (desc.size > activeLimits.maxAttachmentFileBytes) {
-                    emitNotice("${desc.name} exceeds the file size limit.")
-                    continue
-                }
-                if (runningBytes + desc.size > activeLimits.maxAttachmentTotalBytes) {
-                    emitNotice("Total attachments exceed the size limit.")
-                    break
-                }
-                if (desc.isImage && !modelSupportsVision) {
-                    emitNotice("Selected model does not support image attachments.")
-                    continue
-                }
-                runningBytes += desc.size
-                added += desc
+            val currentList = attachments.value
+            val candidates = described.map { desc ->
+                ClientAttachmentCandidate(
+                    id = desc.uri.toString(),
+                    name = desc.name,
+                    sizeBytes = desc.size,
+                    mime = desc.mime,
+                    path = desc.uri.toString(),
+                )
             }
-            if (added.isNotEmpty()) {
-                attachments.update { current ->
-                    val currentUris = current.mapTo(HashSet()) { it.uri }
-                    current + added.filterNot { it.uri in currentUris }
+            val validation = validateAttachments(
+                existingPaths = currentList.map { it.uri.toString() },
+                existingTotalBytes = currentList.sumOf { it.size },
+                candidates = candidates,
+                limits = activeLimits,
+                supportsVision = modelSupportsVision,
+            )
+            validation.errorMessage?.let(emitNotice)
+            if (validation.acceptedIds.isNotEmpty()) {
+                val acceptedSet = validation.acceptedIds.toHashSet()
+                val added = described.filter { it.uri.toString() in acceptedSet }
+                attachments.update { cur ->
+                    val currentUris = cur.mapTo(HashSet()) { it.uri }
+                    cur + added.filterNot { it.uri in currentUris }
                 }
             }
         }
@@ -554,176 +569,151 @@ class ChatStreamController(
         attachments.update { list -> list.filterNot { it.uri == uri } }
     }
 
-    fun applyUserEvent(ev: UserEvent) {
+    fun applyUserEvent(event: UserEventDto) {
         val loadingId = loadingThreadId
         if (loadingId != null) {
-            val targetId = when (ev) {
-                is UserEvent.ThreadUpdated -> ev.thread.id
-                is UserEvent.RunStarted -> ev.threadId
-                is UserEvent.RunFinished -> ev.threadId
-                is UserEvent.BlockStarted -> ev.threadId
-                is UserEvent.BlockDelta -> ev.threadId
-                is UserEvent.BlockFinished -> ev.threadId
-                is UserEvent.WorkedItemStarted -> ev.threadId
-                is UserEvent.WorkedItemDelta -> ev.threadId
-                is UserEvent.WorkedItemFinished -> ev.threadId
-                is UserEvent.InteractionRequired -> ev.threadId
-                is UserEvent.InteractionResolved -> ev.threadId
-                is UserEvent.UsageUpdated -> ev.threadId
-                is UserEvent.CompactionStarted -> ev.threadId
-                is UserEvent.CompactionFinished -> ev.threadId
-                is UserEvent.StatusUpdated -> ev.threadId
-                else -> null
-            }
-            if (targetId == loadingId) {
-                pendingLoadEvents.add(ev)
+            val targetId = event.threadIdOrNull()
+            if (targetId == loadingId && event.payload !is UserEventPayload.ThreadDeleted) {
+                pendingLoadEvents.add(event)
                 return
             }
         }
-        when (ev) {
-            is UserEvent.ThreadCreated -> {
+        val seq = event.seqLong()
+        when (val ev = event.payload) {
+            is UserEventPayload.ThreadCreated -> {
                 sessionsController.upsertThread(ev.thread)
             }
-            is UserEvent.ThreadUpdated -> {
+            is UserEventPayload.ThreadUpdated -> {
                 sessionsController.upsertThread(ev.thread)
                 val current = chat.value
-                if (current.threadId == ev.thread.id && ev.seq > current.appliedSeq) {
+                if (current.threadId == ev.thread.id && seq > current.appliedSeq) {
                     if (threadConfigJob?.isActive != true) {
                         applyRemoteModelChange(ev.thread.modelId, ev.thread.thinkingLevel)
                     }
                     updateChat { state ->
-                        if (state.threadId != ev.thread.id || ev.seq <= state.appliedSeq) return@updateChat state
+                        if (state.threadId != ev.thread.id || seq <= state.appliedSeq) return@updateChat state
                         state.copy(
                             thread = ev.thread,
                             taskStatus = ev.thread.taskStatus,
                             promptTokens = ev.thread.lastPromptTokens,
-                            appliedSeq = ev.seq
+                            appliedSeq = seq
                         )
                     }
                 }
             }
-            is UserEvent.ThreadDeleted -> {
+            is UserEventPayload.ThreadDeleted -> {
                 sessionsController.removeDeleted(ev.threadId)
                 if (chat.value.threadId == ev.threadId) {
                     newChat()
                 }
             }
-            is UserEvent.RunStarted -> {
+            is UserEventPayload.RunStarted -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     state.copy(
                         activeRun = ev.run,
                         pendingInteractions = emptyList(),
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                         errorMessage = null
                     )
                 }
             }
-            is UserEvent.RunFinished -> {
+            is UserEventPayload.RunFinished -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     state.copy(
                         activeRun = ev.run,
                         pendingInteractions = emptyList(),
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                         compacting = false,
                         errorMessage = if (ev.run.status == RunStatus.FAILED) ev.run.errorMessage ?: "Run failed" else null,
                     )
                 }
             }
-            is UserEvent.BlockStarted -> applyBlockEvent(ev.threadId, ev.seq, ev.block)
-            is UserEvent.BlockFinished -> applyBlockEvent(ev.threadId, ev.seq, ev.block)
-            is UserEvent.BlockDelta -> {
+            is UserEventPayload.BlockStarted,
+            is UserEventPayload.BlockFinished,
+            is UserEventPayload.BlockDelta,
+            is UserEventPayload.WorkedItemStarted,
+            is UserEventPayload.WorkedItemFinished,
+            is UserEventPayload.WorkedItemDelta -> {
+                val targetId = event.threadIdOrNull() ?: return
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    state.copy(timeline = timeline.appendResponse(ev.blockId, ev.delta), appliedSeq = ev.seq)
+                    if (state.threadId != targetId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
+                    state.copy(timeline = snapshotFromEngine(), appliedSeq = seq)
                 }
             }
-            is UserEvent.WorkedItemStarted -> applyWorkedItemEvent(ev.threadId, ev.seq, ev.blockId, ev.item)
-            is UserEvent.WorkedItemFinished -> applyWorkedItemEvent(ev.threadId, ev.seq, ev.blockId, ev.item)
-            is UserEvent.WorkedItemDelta -> {
+            is UserEventPayload.InteractionRequired -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    state.copy(timeline = timeline.appendThought(ev.blockId, ev.itemId, ev.delta), appliedSeq = ev.seq)
-                }
-            }
-            is UserEvent.InteractionRequired -> {
-                updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     val next = if (state.pendingInteractions.any { it.id == ev.interaction.id }) state.pendingInteractions
                     else state.pendingInteractions + ev.interaction
                     state.copy(
                         pendingInteractions = next,
                         activeRun = state.activeRun?.copy(status = RunStatus.WAITING_INTERACTION),
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                     )
                 }
             }
-            is UserEvent.InteractionResolved -> {
+            is UserEventPayload.InteractionResolved -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    resolveInteraction(state, ev.interaction.id, ev.seq)
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
+                    resolveInteraction(state, ev.interaction.id, seq)
                 }
             }
-            is UserEvent.UsageUpdated -> {
+            is UserEventPayload.UsageUpdated -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     state.copy(
                         promptTokens = ev.promptTokens,
                         contextWindow = ev.contextWindow,
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                     )
                 }
             }
-            is UserEvent.CompactionStarted -> {
+            is UserEventPayload.CompactionStarted -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     state.copy(
-                        timeline = timeline.put(ev.block),
+                        timeline = snapshotFromEngine(),
                         compacting = true,
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                     )
                 }
             }
-            is UserEvent.CompactionFinished -> {
+            is UserEventPayload.CompactionFinished -> {
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
-                    val comp = ev.block as? TimelineBlock.Compaction
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
+                    val comp = ev.block.body as? TimelineBlockBody.Compaction
                     val nextCtx = comp?.contextWindow?.takeIf { it > 0L } ?: state.contextWindow
                     state.copy(
-                        timeline = timeline.put(ev.block),
+                        timeline = snapshotFromEngine(),
                         compacting = false,
                         promptTokens = comp?.tokensAfter ?: state.promptTokens,
                         contextWindow = nextCtx,
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                     )
                 }
             }
-            is UserEvent.StatusUpdated -> {
+            is UserEventPayload.StatusUpdated -> {
                 sessionsController.applyTaskStatus(ev.threadId, ev.status)
                 updateChat { state ->
-                    if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@updateChat state
+                    if (state.threadId != ev.threadId || seq <= state.appliedSeq) return@updateChat state
+                    timelineEngine.applyEvent(event)
                     state.copy(
                         taskStatus = ev.status,
-                        appliedSeq = ev.seq,
+                        appliedSeq = seq,
                     )
                 }
             }
             else -> Unit
-        }
-    }
-
-    private fun applyBlockEvent(threadId: String, seq: Long, block: TimelineBlock) {
-        updateChat { state ->
-            if (state.threadId != threadId || seq <= state.appliedSeq) return@updateChat state
-            state.copy(timeline = timeline.put(block), appliedSeq = seq)
-        }
-    }
-
-    private fun applyWorkedItemEvent(threadId: String, seq: Long, blockId: String, item: WorkedItem) {
-        updateChat { state ->
-            if (state.threadId != threadId || seq <= state.appliedSeq) return@updateChat state
-            state.copy(timeline = timeline.putItem(blockId, item), appliedSeq = seq)
         }
     }
 
@@ -744,42 +734,70 @@ class ChatStreamController(
         dictationStartJob?.cancel()
         dictationDrainJob?.cancel()
         dictationElapsedJob?.cancel()
+        dictationHandle?.disconnect()
+        dictationHandle = null
         dictationUi.value = DictationUi(connecting = true)
         dictationCommands.tryEmit(DictationCommand.ClearPartial(removeText = false))
 
-        dictationStartJob = scope.launch {
-            val started = runCatchingSuspend {
-                core.dictationStart { event ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (dictationToken != token) return@launch
-                        when (event) {
-                            is DictationEvent.Partial -> dictationCommands.tryEmit(DictationCommand.Partial(event.text))
-                            is DictationEvent.Final -> dictationCommands.tryEmit(DictationCommand.Final(event.text))
-                            is DictationEvent.Stopped -> resetDictation(notifyCancel = false, removeText = false)
-                            is DictationEvent.Error -> {
-                                resetDictation(notifyCancel = false, removeText = false)
-                                emitNotice(event.message)
-                            }
-                        }
+        val listener = object : TranscriptionListener {
+            override fun onTranscript(text: String, endOfTurn: Boolean, formatted: Boolean) {
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (dictationToken != token) return@launch
+                    val trimmed = text.trim()
+                    if (trimmed.isNotEmpty()) {
+                        dictationCommands.tryEmit(
+                            if (endOfTurn && formatted) DictationCommand.Final(trimmed)
+                            else DictationCommand.Partial(trimmed)
+                        )
                     }
                 }
             }
-            if (dictationToken != token) {
-                if (started.isSuccess) core.dictationCancel()
+
+            override fun onError(message: String) {
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (dictationToken != token) return@launch
+                    resetDictation(notifyCancel = false, removeText = false)
+                    emitNotice(message)
+                }
+            }
+
+            override fun onClosed() {
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (dictationToken != token) return@launch
+                    resetDictation(notifyCancel = false, removeText = false)
+                }
+            }
+        }
+
+        dictationStartJob = scope.launch {
+            val started = runCoreCatching {
+                val tok = core.api.createTranscribeToken()
+                if (dictationToken != token) return@runCoreCatching null
+                core.api.openTranscription(
+                    token = tok.token,
+                    sampleRate = VoicePromptRecorder.SAMPLE_RATE.toUInt(),
+                    listener = listener,
+                )
+            }
+            val handle = started.getOrNull()
+            if (dictationToken != token || handle == null) {
+                handle?.disconnect()
+                if (dictationToken == token && started.isFailure) {
+                    resetDictation(notifyCancel = false, removeText = false)
+                    emitNotice(started.exceptionOrNull()?.toUiMessage() ?: "Dictation connection failed.")
+                }
                 return@launch
             }
-            if (started.isFailure) {
-                resetDictation(notifyCancel = false, removeText = false)
-                emitNotice(started.exceptionOrNull()?.message ?: "Dictation connection failed.")
-                return@launch
-            }
+            dictationHandle = handle
             val result = recorder.start(
                 onChunk = { bytes ->
-                    core.dictationPushPcm(bytes)
-                    val level = pcmLevel(bytes)
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (dictationToken == token && dictationUi.value.recording) {
-                            dictationLevels.update { it.drop(1) + level }
+                    if (dictationToken == token) {
+                        runBlocking { runCoreCatching { handle.sendPcm16(bytes) } }
+                        val level = pcmLevel(bytes)
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (dictationToken == token && dictationUi.value.recording) {
+                                dictationLevels.update { it.drop(1) + level }
+                            }
                         }
                     }
                 },
@@ -799,7 +817,7 @@ class ChatStreamController(
             )
             if (dictationToken != token) {
                 recorder.stop()
-                core.dictationCancel()
+                handle.disconnect()
                 return@launch
             }
             result
@@ -826,11 +844,14 @@ class ChatStreamController(
         val current = dictationUi.value
         if (!current.recording) return
         val token = dictationToken
+        val handle = dictationHandle
         dictationElapsedJob?.cancel()
         dictationElapsedJob = null
         dictationUi.update { it.copy(recording = false, stopping = true) }
         recorder.stop()
-        core.dictationStop()
+        if (handle != null) {
+            scope.launch { runCoreCatching { handle.terminate() } }
+        }
         dictationDrainJob?.cancel()
         dictationDrainJob = scope.launch {
             delay(1500)
@@ -847,6 +868,8 @@ class ChatStreamController(
 
     private fun resetDictation(notifyCancel: Boolean, removeText: Boolean) {
         val wasActive = dictationUi.value.listening
+        val handle = dictationHandle
+        dictationHandle = null
         dictationToken += 1
         dictationStartJob?.cancel()
         dictationStartJob = null
@@ -855,7 +878,9 @@ class ChatStreamController(
         dictationElapsedJob?.cancel()
         dictationElapsedJob = null
         recorder.stop()
-        if (notifyCancel && wasActive) core.dictationCancel()
+        if (notifyCancel && wasActive) {
+            handle?.disconnect()
+        }
         dictationUi.value = DictationUi()
         dictationLevels.value = EmptyDictationLevels
         dictationCommands.tryEmit(DictationCommand.ClearPartial(removeText))

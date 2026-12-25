@@ -5,21 +5,22 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
-import io.sentry.Sentry
 import com.orch.app.data.extractFileExtension
 import com.orch.app.data.resolveFileMime
-import com.orch.app.protocol.apiError
-import com.orch.app.protocol.model.AttachmentInput
-import com.orch.app.protocol.model.ClientLimits
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import uniffi.orch_client.ClientException
+import uniffi.orch_protocol.AttachmentInputDto
+import uniffi.orch_protocol.ClientLimitsDto
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 data class PendingAttachment(
     val uri: Uri,
     val name: String,
+    val mime: String,
     val size: Long,
     val isImage: Boolean
 )
@@ -27,7 +28,7 @@ data class PendingAttachment(
 class ChatAttachmentUploader(
     private val resolver: ContentResolver,
 ) {
-    fun describe(uri: Uri, activeLimits: ClientLimits): PendingAttachment? = runCatching {
+    fun describe(uri: Uri, activeLimits: ClientLimitsDto): PendingAttachment? = runCatching {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -41,9 +42,9 @@ class ChatAttachmentUploader(
         if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
         val ext = extractFileExtension(name)
-        val mime = resolveFileMime(ext, resolver.getType(uri)).lowercase(Locale.ROOT)
+        val mime = resolveFileMime(name, resolver.getType(uri)).lowercase(Locale.ROOT)
         val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
-        PendingAttachment(uri, name, size.coerceAtLeast(0L), isImage)
+        PendingAttachment(uri, name, mime, size.coerceAtLeast(0L), isImage)
     }.onFailure { err ->
         Sentry.captureException(err) { scope ->
             scope.setTag("orch.area", "attachments")
@@ -53,19 +54,19 @@ class ChatAttachmentUploader(
 
     suspend fun encodeAll(
         items: List<PendingAttachment>,
-        activeLimits: ClientLimits,
-    ): List<AttachmentInput> {
+        activeLimits: ClientLimitsDto,
+    ): List<AttachmentInputDto> {
         if (items.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
             var totalBytes = 0L
-            val out = ArrayList<AttachmentInput>(items.size)
+            val out = ArrayList<AttachmentInputDto>(items.size)
             val buffer = ByteArray(BUFFER_BYTES)
             for (item in items) {
                 if (item.size > activeLimits.maxAttachmentFileBytes) {
-                    throw apiError(413, "${item.name} exceeds the file size limit.")
+                    throw ClientException.Api(413, "PAYLOAD_TOO_LARGE", "${item.name} exceeds the file size limit.")
                 }
                 val input = resolver.openInputStream(item.uri)
-                    ?: throw apiError(-1, "Unable to read ${item.name}.")
+                    ?: throw ClientException.InvalidInput("Unable to read ${item.name}.")
                 val cappedSize = item.size.coerceIn(0L, activeLimits.maxAttachmentFileBytes)
                 val estimatedOut = if (cappedSize > 0L) {
                     ((cappedSize + 2L) / 3L * 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -82,20 +83,19 @@ class ChatAttachmentUploader(
                             if (read <= 0) break
                             fileBytes += read
                             if (fileBytes > activeLimits.maxAttachmentFileBytes) {
-                                throw apiError(413, "${item.name} exceeds the file size limit.")
+                                throw ClientException.Api(413, "PAYLOAD_TOO_LARGE", "${item.name} exceeds the file size limit.")
                             }
                             totalBytes += read
                             if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
-                                throw apiError(413, "Attachments exceed the total size limit.")
+                                throw ClientException.Api(413, "PAYLOAD_TOO_LARGE", "Attachments exceed the total size limit.")
                             }
                             b64.write(buffer, 0, read)
                         }
                     }
                 }
-                val ext = extractFileExtension(item.name)
-                val mimeType = resolveFileMime(ext, resolver.getType(item.uri))
+                val mimeType = resolveFileMime(item.name, resolver.getType(item.uri))
                 val base64 = bos.toString(Charsets.US_ASCII.name())
-                out += AttachmentInput(
+                out += AttachmentInputDto(
                     name = item.name,
                     mime = mimeType,
                     dataUrl = "data:$mimeType;base64,$base64",

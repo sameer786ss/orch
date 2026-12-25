@@ -16,11 +16,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.model.RunStatus
-import com.orch.app.protocol.model.TaskStepStatus
-import com.orch.app.protocol.model.ThreadStatus
-import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchMeta
 import com.orch.app.ui.components.OrchRunStatusIndicator
@@ -30,6 +26,10 @@ import com.orch.app.ui.components.formatRelativeTime
 import com.orch.app.ui.components.highlightMatches
 import com.orch.app.ui.sessionUpdatedMillis
 import com.orch.app.ui.theme.OrchTextStyles
+import uniffi.orch_protocol.RunStatus
+import uniffi.orch_protocol.TaskStepStatus
+import uniffi.orch_protocol.ThreadStatusDto
+import uniffi.orch_protocol.ThreadSummaryDto
 
 enum class RunGroup(val label: String) {
     NeedsYou("Needs you"),
@@ -37,24 +37,24 @@ enum class RunGroup(val label: String) {
     Recent("Recent")
 }
 
-fun ThreadSummary.runGroup(): RunGroup = when (activeRunStatus) {
+fun ThreadSummaryDto.runGroup(): RunGroup = when (activeRunStatus) {
     RunStatus.WAITING_INTERACTION -> RunGroup.NeedsYou
     RunStatus.RUNNING -> RunGroup.Running
     else -> RunGroup.Recent
 }
 
-fun groupRuns(sessions: List<ThreadSummary>): Map<RunGroup, List<ThreadSummary>> = sessions.groupBy { it.runGroup() }
+fun groupRuns(sessions: List<ThreadSummaryDto>): Map<RunGroup, List<ThreadSummaryDto>> = sessions.groupBy { it.runGroup() }
 
-fun ThreadSummary.displayTitle(): String = title.ifBlank { "New run" }
+fun ThreadSummaryDto.displayTitle(): String = title.ifBlank { clientConstants.defaultThreadTitle }
 
-fun taskProgressLabel(status: ThreadStatus): String {
+fun taskProgressLabel(status: ThreadStatusDto): String {
     val done = status.steps.count { it.status == TaskStepStatus.COMPLETED }
     val active = status.steps.firstOrNull { it.status == TaskStepStatus.IN_PROGRESS }?.title
     return listOfNotNull(active, "$done/${status.steps.size}").joinToString(" · ")
 }
 
-private fun runSubtitle(session: ThreadSummary, group: RunGroup, showWorkspace: Boolean): String? {
-    val workspace = session.workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }.takeIf { showWorkspace }
+private fun runSubtitle(session: ThreadSummaryDto, group: RunGroup, showWorkspace: Boolean): String? {
+    val workspace = session.workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel }.takeIf { showWorkspace }
     val status = session.taskStatus?.takeIf { it.steps.isNotEmpty() }
     return when (group) {
         RunGroup.NeedsYou -> listOfNotNull("Waiting for you", workspace).joinToString(" · ")
@@ -65,7 +65,7 @@ private fun runSubtitle(session: ThreadSummary, group: RunGroup, showWorkspace: 
 
 @Composable
 fun RunRow(
-    session: ThreadSummary,
+    session: ThreadSummaryDto,
     nowMillis: Long,
     showWorkspace: Boolean,
     onClick: () -> Unit,
@@ -119,11 +119,11 @@ fun RunRow(
 }
 
 fun LazyListScope.runSections(
-    groups: Map<RunGroup, List<ThreadSummary>>,
+    groups: Map<RunGroup, List<ThreadSummaryDto>>,
     nowMillis: Long,
     showWorkspace: Boolean,
     onOpen: (String) -> Unit,
-    onRequestDelete: (ThreadSummary) -> Unit
+    onRequestDelete: (ThreadSummaryDto) -> Unit
 ) {
     RunGroup.entries.forEach { group ->
         val runs = groups[group].orEmpty()
@@ -155,9 +155,9 @@ fun DeleteRunConfirmSheet(
     onDismiss: () -> Unit
 ) {
     OrchConfirmSheet(
-        title = "Delete this run?",
+        title = "Delete this thread?",
         body = "Removes the conversation and its attachments. The workspace and its files stay.",
-        confirmLabel = "Delete run",
+        confirmLabel = "Delete thread",
         onConfirm = onConfirm,
         onDismiss = onDismiss
     )

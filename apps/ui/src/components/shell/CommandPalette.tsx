@@ -1,5 +1,5 @@
 import { useDeferredValue, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
-import { basenameOfPath } from "@orch/api-client";
+import { basenameOfPath } from "@orch/api-client/core";
 import { Command } from "cmdk";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { useAuthStore } from "../../lib/auth";

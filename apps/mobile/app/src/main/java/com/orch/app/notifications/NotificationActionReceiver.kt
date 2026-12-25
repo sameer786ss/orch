@@ -12,20 +12,17 @@ import androidx.core.net.toUri
 import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
-import com.orch.app.data.OrchRemoteApi
+import com.orch.app.data.httpStatus
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.unauthedMobileClient
 import io.sentry.Sentry
-import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import uniffi.orch_protocol.ApprovalDecision
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,20 +32,20 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val threadId = intent.getStringExtra(EXTRA_THREAD_ID).orEmpty()
         val manager = context.getSystemService(NotificationManager::class.java)
 
-        val payload = when (intent.action) {
+        var decision: ApprovalDecision? = null
+        var answer: String? = null
+        when (intent.action) {
             ACTION_DECISION -> {
-                val decision = intent.getStringExtra(EXTRA_DECISION)?.takeIf { it.isNotBlank() } ?: return
-                buildJsonObject {
-                    put("decision", decision)
-                    put("actionToken", actionToken)
+                decision = when (intent.getStringExtra(EXTRA_DECISION)?.trim()?.lowercase()) {
+                    "allow_once" -> ApprovalDecision.ALLOW_ONCE
+                    "always_allow_command" -> ApprovalDecision.ALWAYS_ALLOW_COMMAND
+                    "always_allow_workspace" -> ApprovalDecision.ALWAYS_ALLOW_WORKSPACE
+                    "deny" -> ApprovalDecision.DENY
+                    else -> return
                 }
             }
             ACTION_OPTION -> {
-                val answer = intent.getStringExtra(EXTRA_ANSWER)?.trim()?.takeIf { it.isNotEmpty() } ?: return
-                buildJsonObject {
-                    put("answer", answer)
-                    put("actionToken", actionToken)
-                }
+                answer = intent.getStringExtra(EXTRA_ANSWER)?.trim()?.takeIf { it.isNotEmpty() } ?: return
             }
             ACTION_REPLY -> {
                 val reply = RemoteInput.getResultsFromIntent(intent)
@@ -60,10 +57,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     postFailure(context, manager, notificationTag, threadId, "Reply cannot be empty.")
                     return
                 }
-                buildJsonObject {
-                    put("answer", reply)
-                    put("actionToken", actionToken)
-                }
+                answer = reply
             }
             else -> return
         }
@@ -75,12 +69,18 @@ class NotificationActionReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 withTimeout(BROADCAST_TIMEOUT_MS) {
-                    runCatchingSuspend {
-                        actionApi.respondInteractionAction(interactionId, payload)
+                    runCoreCatching {
+                        unauthedMobileClient.respondInteraction(
+                            interactionId = interactionId,
+                            decision = decision,
+                            answer = answer,
+                            actionToken = actionToken
+                        )
                     }.onSuccess {
                         manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
                     }.onFailure { err ->
-                        if (err is OrchApiException && (err.statusCode == 404 || err.statusCode == 409)) {
+                        val status = err.httpStatus()
+                        if (status == 404 || status == 409) {
                             manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
                         } else {
                             Sentry.captureException(err) { scope ->
@@ -149,14 +149,5 @@ class NotificationActionReceiver : BroadcastReceiver() {
         private const val BROADCAST_TIMEOUT_MS = 8_500L
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
-        private val actionOkHttp by lazy {
-            OrchNetwork.okHttp.newBuilder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(7, TimeUnit.SECONDS)
-                .writeTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(8, TimeUnit.SECONDS)
-                .build()
-        }
-        private val actionApi by lazy { OrchRemoteApi(http = actionOkHttp) }
     }
 }

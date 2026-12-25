@@ -24,9 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.normalizeWorkspacePath
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.OrchRunStatusIndicator
 import com.orch.app.ui.components.OrchSearchField
@@ -41,11 +39,13 @@ import com.orch.app.ui.workspaces.WorkspaceGlyph
 import com.orch.app.ui.workspaces.workspaceActivity
 import com.orch.app.ui.workspaces.workspaceEntries
 import com.orch.app.ui.workspaces.workspaceSummarySubtitle
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 
 @Composable
 fun WorkspacePickerSheet(
-    workspaces: List<WorkspaceRef>,
-    sessions: List<ThreadSummary>,
+    workspaces: List<WorkspaceRefDto>,
+    sessions: List<ThreadSummaryDto>,
     selectedUri: String?,
     includeAll: Boolean,
     title: String,
@@ -63,7 +63,7 @@ fun WorkspacePickerSheet(
             it.label.contains(query, ignoreCase = true) || (it.repoUrl?.contains(query, ignoreCase = true) == true)
         }
     }
-    val selectedKey = remember(selectedUri) { selectedUri?.let { normalizeWorkspacePath(it) } }
+    val selectedKey = remember(selectedUri) { selectedUri?.let { normalizeWorkspaceUri(it) } }
     val showAll = includeAll && query.isEmpty()
     val listOffset = if (showAll) 1 else 0
     val totalCount = listOffset + filtered.size + 1
@@ -85,7 +85,7 @@ fun WorkspacePickerSheet(
                 item(key = "all") {
                     PickerRow(
                         title = "All workspaces",
-                        subtitle = if (sessions.size == 1) "1 run" else "${sessions.size} runs",
+                        subtitle = if (sessions.size == 1) "1 thread" else "${sessions.size} threads",
                         selected = selectedKey == null,
                         waiting = false,
                         running = false,

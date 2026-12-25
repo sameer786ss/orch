@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.sentry.Sentry
+import com.orch.app.data.OrchJson
 import com.orch.app.data.extractFileExtension
-import com.orch.app.protocol.OrchJson
 import com.orch.app.ui.theme.OfficeExcel
 import com.orch.app.ui.theme.OfficePowerPoint
 import com.orch.app.ui.theme.OfficeWord

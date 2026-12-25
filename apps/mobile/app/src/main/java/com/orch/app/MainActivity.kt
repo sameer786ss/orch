@@ -56,7 +56,8 @@ import com.orch.app.data.AuthManager
 import com.orch.app.data.AuthUser
 import com.orch.app.data.OrchPreferences
 import com.orch.app.notifications.OrchFirebaseMessagingService
-import com.orch.app.protocol.OrchNetwork
+import com.orch.app.data.clientConstants
+import com.orch.app.data.webAppHost
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchTheme
@@ -99,10 +100,10 @@ class MainActivity : ComponentActivity() {
         when (result.resultCode) {
             AuthTabIntent.RESULT_OK -> result.resultUri?.let { connectorCallbacks.trySend(it) }
             AuthTabIntent.RESULT_CANCELED -> {
-                connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=cancelled".toUri())
+                connectorCallbacks.trySend("${clientConstants.defaultWebAppUrl.trimEnd('/')}/oauth/composio?status=cancelled".toUri())
             }
             else -> {
-                connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
+                connectorCallbacks.trySend("${clientConstants.defaultWebAppUrl.trimEnd('/')}/oauth/composio?status=error".toUri())
             }
         }
     }
@@ -118,7 +119,7 @@ class MainActivity : ComponentActivity() {
 
     private fun launchAuthTab(uri: Uri) {
         runCatching {
-            authTabIntent().launch(authTabLauncher, uri, OrchNetwork.webAppHost, "/auth/android-callback")
+            authTabIntent().launch(authTabLauncher, uri, webAppHost, "/auth/android-callback")
         }.onFailure {
             authManager.failSignIn("No supported browser found to complete sign-in.")
         }
@@ -127,13 +128,13 @@ class MainActivity : ComponentActivity() {
     private fun launchConnectorTab(url: String) {
         val uri = url.toUri()
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
-            connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
+            connectorCallbacks.trySend("${clientConstants.defaultWebAppUrl.trimEnd('/')}/oauth/composio?status=error".toUri())
             return
         }
         runCatching {
-            authTabIntent().launch(connectorTabLauncher, uri, OrchNetwork.webAppHost, "/oauth/composio")
+            authTabIntent().launch(connectorTabLauncher, uri, webAppHost, "/oauth/composio")
         }.onFailure {
-            connectorCallbacks.trySend("${OrchNetwork.webAppBaseUrl}/oauth/composio?status=error".toUri())
+            connectorCallbacks.trySend("${clientConstants.defaultWebAppUrl.trimEnd('/')}/oauth/composio?status=error".toUri())
         }
     }
 

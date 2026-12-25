@@ -1,10 +1,10 @@
-import {
-  DEFAULT_WORKSPACE_LABEL,
-  type BootstrapResponseDto,
-  type BudgetStatusDto,
-  type ThreadSummaryDto,
-  type WorkspaceRefDto,
+import type {
+  BootstrapResponseDto,
+  BudgetStatusDto,
+  ThreadSummaryDto,
+  WorkspaceRefDto,
 } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
@@ -25,7 +25,7 @@ export function workspaceDisplayName(
 ): string {
   if (workspaceLabel?.trim()) return workspaceLabel.trim();
   if (!workspaceUri || workspaceUri === runtime.defaultScratchPath) {
-    return DEFAULT_WORKSPACE_LABEL;
+    return getClientConstants().defaultWorkspaceLabel;
   }
   const clean = workspaceUri.replace(/\/+$/, "");
   return clean.split("/").pop() || clean;

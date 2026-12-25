@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { basenameOfPath, classifyViewerKind, fileExt, type ViewerKind } from "@orch/api-client";
+import type { ViewerKind } from "@orch/api-client";
+import { basenameOfPath, classifyViewerKind, fileExt, resolveFileMime } from "@orch/api-client/core";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useFileContentQuery } from "../../lib/files";
 import { useWorkspaceImageUrl, useWorkspaceMediaUrl } from "../../lib/images";
@@ -13,16 +14,6 @@ import { Icon } from "../ui/Icon";
 import { CenterSpinner } from "../ui/Shimmer";
 import { SourceView } from "./SourceView";
 import { ToolbarAction, ViewerToolbar } from "./viewers/ViewerToolbar";
-
-const MIMES = {
-  video: { mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", avi: "video/x-msvideo", mkv: "video/x-matroska", m4v: "video/mp4" },
-  audio: { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", aac: "audio/aac", m4a: "audio/mp4", opus: "audio/opus" },
-} as const;
-
-function mimeFor(kind: "video" | "audio", path: string): string {
-  const table: Record<string, string> = MIMES[kind];
-  return table[fileExt(path)] ?? (kind === "video" ? "video/mp4" : "audio/mpeg");
-}
 
 function ImageContent({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
@@ -40,7 +31,7 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
 }
 
 function MediaPreview({ path, kind, version }: { path: string; kind: "video" | "audio"; version: number }) {
-  const mime = mimeFor(kind, path);
+  const mime = resolveFileMime(path);
   const blobSrc = useWorkspaceMediaUrl(path, version, mime);
 
   return (

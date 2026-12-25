@@ -1,5 +1,5 @@
+import { getClientConstants } from "@orch/api-client/core";
 import {
-  DEFAULT_THINKING_LEVEL,
   OrchHttpError,
   type ApprovalDecision,
   type AttachmentInputDto,
@@ -127,7 +127,7 @@ const INITIAL_STATE: ChatState = {
   promptTokens: 0,
   contextWindow: 0,
   selectedModelId: null,
-  thinkingLevel: DEFAULT_THINKING_LEVEL,
+  thinkingLevel: getClientConstants().defaultThinkingLevel as ThinkingLevel,
   loadingThread: false,
   sending: false,
   compacting: false,
@@ -268,7 +268,6 @@ export const useChatStore = create(
           const { data: created, error } = await api.POST("/v1/threads", {
             body: {
               workspaceUri: ws?.workspaceUri,
-              workspaceLabel: ws?.label,
               modelId: selectedModelId ?? undefined,
               thinkingLevel,
             },

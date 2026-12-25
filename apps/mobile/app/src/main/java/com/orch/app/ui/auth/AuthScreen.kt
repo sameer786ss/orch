@@ -44,7 +44,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.OrchNetwork
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
 import com.orch.app.ui.components.OrchNotice
@@ -56,7 +56,7 @@ import com.orch.app.ui.theme.OrchDimens
 private data class Feature(val glyph: String, val text: String)
 
 private val Features = listOf(
-    Feature(Symbols.Checklist, "Follow every step of a run as it happens"),
+    Feature(Symbols.Checklist, "Follow every step of a thread as it happens"),
     Feature(Symbols.Shield, "Approve commands and answer questions from a notification"),
     Feature(Symbols.Terminal, "Open files and a terminal in any cloud workspace")
 )
@@ -70,7 +70,7 @@ fun AuthScreen(
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
-    val webBase = OrchNetwork.webAppBaseUrl
+    val webBase = clientConstants.defaultWebAppUrl.trimEnd('/')
     val linkStyles = remember(scheme.onSurfaceVariant) {
         TextLinkStyles(style = SpanStyle(color = scheme.onSurfaceVariant, textDecoration = TextDecoration.Underline))
     }
@@ -132,7 +132,7 @@ fun AuthScreen(
                 color = scheme.onSurface
             )
             Text(
-                text = "Start a run, approve commands and read the result from your phone. Agents keep working while you're away.",
+                text = "Start a conversation, approve commands and read the result from your phone. Agents keep working while you're away.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 14.dp)

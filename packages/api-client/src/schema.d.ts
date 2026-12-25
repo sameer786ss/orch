@@ -699,7 +699,6 @@ export interface components {
             matches: components["schemas"]["FileSearchMatch"][];
             truncated: boolean;
         };
-        /** @description OpenAI-compatible chat completion request accepted by the gateway. Unlisted fields pass through. */
         GatewayChatCompletionsRequest: {
             /** Format: int64 */
             max_tokens?: number | null;
@@ -912,7 +911,6 @@ export interface components {
         };
         /** @enum {string} */
         ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "tasks";
-        /** @description Saved `run_command` approval for a workspace: an exact command, or `*` for every command. */
         ToolPolicy: {
             createdAt: string;
             id: string;
@@ -1099,12 +1097,9 @@ export interface components {
             text: string;
         };
         WorkedToolCallItem: {
-            args?: {
-                [key: string]: unknown;
-            };
             display: components["schemas"]["ToolDisplay"];
             id: string;
-            result?: unknown;
+            result?: string | null;
             status: components["schemas"]["WorkedToolCallStatus"];
             toolCallId: string;
             toolName: string;

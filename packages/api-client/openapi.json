@@ -2484,7 +2484,6 @@
       },
       "GatewayChatCompletionsRequest": {
         "type": "object",
-        "description": "OpenAI-compatible chat completion request accepted by the gateway. Unlisted fields pass through.",
         "required": [
           "model",
           "messages"
@@ -3404,7 +3403,6 @@
       },
       "ToolPolicy": {
         "type": "object",
-        "description": "Saved `run_command` approval for a workspace: an exact command, or `*` for every command.",
         "required": [
           "id",
           "workspaceUri",
@@ -4217,20 +4215,18 @@
           "status"
         ],
         "properties": {
-          "args": {
-            "type": "object",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
           "display": {
             "$ref": "#/components/schemas/ToolDisplay"
           },
           "id": {
             "type": "string"
           },
-          "result": {},
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/WorkedToolCallStatus"
           },

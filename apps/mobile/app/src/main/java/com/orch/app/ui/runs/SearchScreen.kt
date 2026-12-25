@@ -26,9 +26,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchIconButton
@@ -44,11 +42,13 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.workspaces.WorkspaceRow
 import com.orch.app.ui.workspaces.workspaceActivity
 import com.orch.app.ui.workspaces.workspaceEntries
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 
 @Composable
 fun SearchScreen(
-    workspaces: List<WorkspaceRef>,
-    sessions: List<ThreadSummary>,
+    workspaces: List<WorkspaceRefDto>,
+    sessions: List<ThreadSummaryDto>,
     loading: Boolean,
     loadFailed: Boolean,
     onRetry: () -> Unit,
@@ -68,7 +68,7 @@ fun SearchScreen(
     val runMatches = remember(sessions, query) {
         if (query.isEmpty()) emptyList() else sessions.filter { session ->
             session.displayTitle().contains(query, ignoreCase = true) ||
-                session.workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }.contains(query, ignoreCase = true)
+                session.workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel }.contains(query, ignoreCase = true)
         }
     }
     val workspaceMatches = remember(entries, query) {
@@ -100,7 +100,7 @@ fun SearchScreen(
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
                     OrchSearchField(
                         state = searchState,
-                        placeholder = "Search runs and workspaces",
+                        placeholder = "Search threads and workspaces",
                         focusRequester = focusRequester,
                         onSubmit = { focusManager.clearFocus() },
                         modifier = Modifier
@@ -115,8 +115,8 @@ fun SearchScreen(
             OrchCenteredLoader()
         } else if (query.isEmpty()) {
             OrchEmptyState(
-                title = "Search runs and workspaces",
-                body = "Matches run titles, workspace names and repositories.",
+                title = "Search threads and workspaces",
+                body = "Matches thread titles, workspace names and repositories.",
                 glyph = Symbols.Search,
                 verticalArrangement = Arrangement.Top,
                 modifier = Modifier.padding(top = 56.dp),
@@ -135,10 +135,10 @@ fun SearchScreen(
                     }
                 }
                 item(key = "runs-label") {
-                    OrchSectionLabel(text = "Runs · ${runMatches.size}")
+                    OrchSectionLabel(text = "Threads · ${runMatches.size}")
                 }
                 if (!loadFailed && runMatches.isEmpty()) {
-                    item(key = "runs-empty") { NoMatches(text = "No runs match \"$query\"") }
+                    item(key = "runs-empty") { NoMatches(text = "No threads match \"$query\"") }
                 }
                 items(runMatches, key = { "run:${it.id}" }) { session ->
                     RunRow(

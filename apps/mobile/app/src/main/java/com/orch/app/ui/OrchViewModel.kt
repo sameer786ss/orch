@@ -10,18 +10,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
-import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchClientBridge
+import com.orch.app.data.isAuthFailure
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.toUiMessage
+import com.orch.app.data.webAppHost
+import com.orch.app.terminal.TerminalUi
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
-import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.UserEvent
-import com.orch.app.protocol.model.BudgetStatus
-import com.orch.app.protocol.model.PushPlatform
-import com.orch.app.protocol.model.PushRegisterRequest
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
-import com.orch.app.terminal.TerminalUi
 import io.sentry.SentryLevel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -34,19 +30,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.BudgetStatusDto
+import uniffi.orch_protocol.ToolPolicyDto
+import uniffi.orch_protocol.UserEventDto
+import uniffi.orch_protocol.UserEventPayload
 
 @Immutable
 data class BudgetUi(
-    val budget: BudgetStatus? = null,
+    val budget: BudgetStatusDto? = null,
     val loading: Boolean = true,
     val error: String? = null
+)
+
+@Immutable
+data class ToolRulesUi(
+    val policies: List<ToolPolicyDto> = emptyList(),
+    val loading: Boolean = false,
+    val deletingIds: Set<String> = emptySet(),
+    val error: String? = null,
 )
 
 class OrchViewModel(
     application: Application,
     val authManager: AuthManager
 ) : AndroidViewModel(application) {
-    private val core = CoreBridge(authManager)
+    private val core = OrchClientBridge(authManager)
     private val preferences = authManager.preferences
     private val resolver = application.contentResolver
     private val artifactLoader = ArtifactLoader(core, application.cacheDir, resolver)
@@ -55,6 +63,7 @@ class OrchViewModel(
     val workspace: StateFlow<WorkspaceUi> = workspaceState.asStateFlow()
 
     val budget: StateFlow<BudgetUi> field = MutableStateFlow(BudgetUi())
+    val toolRules: StateFlow<ToolRulesUi> field = MutableStateFlow(ToolRulesUi())
     val notices: SharedFlow<String> field = MutableSharedFlow(extraBufferCapacity = 16)
 
     val connectorsController = ConnectorsController(
@@ -97,6 +106,7 @@ class OrchViewModel(
 
     private var bootstrapJob: Job? = null
     private var budgetJob: Job? = null
+    private var toolRulesJob: Job? = null
     private var budgetEpoch = 0L
     @Volatile
     private var bootstrapped = false
@@ -130,7 +140,7 @@ class OrchViewModel(
             scope.setTag("orch.area", "app")
             scope.setTag("orch.action", "operation")
         }
-        emitNotice(error.toApiError().message)
+        emitNotice(error.toUiMessage())
     }
 
     fun setForeground(foreground: Boolean) {
@@ -173,11 +183,11 @@ class OrchViewModel(
             val uid = authManager.user.value?.id.orEmpty()
             val savedModelIdDeferred = async { preferences.modelId(uid).first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort(uid).first() }
-            val boot = runCatchingSuspend { core.api.bootstrap() }
+            val boot = runCoreCatching { core.api.bootstrap() }
                 .onFailure { err ->
                     sessionsController.failBootstrapSync()
-                    if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
-                        authManager.signOut(err.message)
+                    if (err.isAuthFailure()) {
+                        authManager.signOut(err.toUiMessage())
                         return@onFailure
                     }
                     Sentry.captureException(err) { scope ->
@@ -204,13 +214,10 @@ class OrchViewModel(
     fun registerFcmPushToken() {
         viewModelScope.launch {
             val token = authManager.getFcmToken() ?: return@launch
-            runCatchingSuspend {
-                core.api.registerPush(
-                    PushRegisterRequest(
-                        platform = PushPlatform.ANDROID_FCM,
-                        fcmToken = token,
-                        deviceLabel = Build.MODEL,
-                    )
+            runCoreCatching {
+                core.api.registerPushToken(
+                    fcmToken = token,
+                    deviceLabel = Build.MODEL,
                 )
             }.onSuccess {
                 pushRegistered = true
@@ -223,20 +230,20 @@ class OrchViewModel(
         }
     }
 
-    private fun handleUserEvent(event: UserEvent) {
-        when (event) {
-            is UserEvent.BudgetUpdated -> {
+    private fun handleUserEvent(event: UserEventDto) {
+        when (val payload = event.payload) {
+            is UserEventPayload.BudgetUpdated -> {
                 budgetEpoch += 1
                 budgetJob?.cancel()
-                budget.value = BudgetUi(budget = event.budget, loading = false)
+                budget.value = BudgetUi(budget = payload.budget, loading = false)
             }
-            is UserEvent.WorkspaceFilesChanged -> {
-                workspaceController.onFilesChanged(event.workspaceUri, event.paths)
+            is UserEventPayload.WorkspaceFilesChanged -> {
+                workspaceController.onFilesChanged(payload.workspaceUri, payload.paths)
             }
-            is UserEvent.WorkspaceDeleted -> {
-                workspaceController.applyWorkspaceDeleted(event.workspaceUri)
+            is UserEventPayload.WorkspaceDeleted -> {
+                workspaceController.applyWorkspaceDeleted(payload.workspaceUri)
             }
-            is UserEvent.ResyncRequired -> {
+            UserEventPayload.ResyncRequired -> {
                 Sentry.addBreadcrumb(
                     Breadcrumb().apply {
                         category = "sse.user_events"
@@ -256,7 +263,7 @@ class OrchViewModel(
         val epoch = ++budgetEpoch
         budgetJob = viewModelScope.launch {
             budget.value = budget.value.copy(loading = true, error = null)
-            runCatchingSuspend { core.api.budget() }
+            runCoreCatching { core.api.getBudget() }
                 .onSuccess {
                     if (budgetEpoch == epoch) {
                         budget.value = BudgetUi(budget = it, loading = false)
@@ -268,15 +275,58 @@ class OrchViewModel(
                         scope.setTag("orch.action", "refresh")
                     }
                     if (budgetEpoch == epoch) {
-                        budget.value = budget.value.copy(loading = false, error = err.toApiError().message)
+                        budget.value = budget.value.copy(loading = false, error = err.toUiMessage())
                     }
+                }
+        }
+    }
+
+    fun loadToolRules(force: Boolean = true) {
+        if (!force && toolRulesJob?.isActive == true) return
+        toolRulesJob?.cancel()
+        toolRules.update { it.copy(loading = true, error = null) }
+        toolRulesJob = viewModelScope.launch {
+            runCoreCatching { core.api.listToolPolicies() }
+                .onSuccess { policies ->
+                    toolRules.update {
+                        it.copy(policies = policies, loading = false, error = null)
+                    }
+                }
+                .onFailure { err ->
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "policies")
+                        scope.setTag("orch.action", "load")
+                    }
+                    toolRules.update {
+                        it.copy(loading = false, error = err.toUiMessage())
+                    }
+                }
+        }
+    }
+
+    fun deleteToolPolicy(policyId: String) {
+        if (policyId in toolRules.value.deletingIds) return
+        toolRules.update { it.copy(deletingIds = it.deletingIds + policyId) }
+        viewModelScope.launch {
+            runCoreCatching { core.api.deleteToolPolicy(policyId) }
+                .onSuccess {
+                    toolRules.update { state ->
+                        state.copy(
+                            policies = state.policies.filterNot { it.id == policyId },
+                            deletingIds = state.deletingIds - policyId,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    toolRules.update { it.copy(deletingIds = it.deletingIds - policyId) }
+                    report(err)
                 }
         }
     }
 
     fun onOAuthRedirect(uri: Uri) {
         if (!uri.scheme.equals("https", ignoreCase = true)) return
-        if (!uri.host.equals(OrchNetwork.webAppHost, ignoreCase = true)) return
+        if (!uri.host.equals(webAppHost, ignoreCase = true)) return
         if (uri.path?.trim('/') != "oauth/composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         val errorParam = (uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error"))
@@ -287,23 +337,23 @@ class OrchViewModel(
             (status.isBlank() && errorParam == null && connectedAccountId != null)
         Sentry.addBreadcrumb(
             Breadcrumb().apply {
-                category = "connectors"
+                category = "integrations"
                 message = "Handled Composio OAuth redirect"
                 setData("status", status)
             }
         )
         if (isSuccess) {
-            emitNotice("Connector connected")
+            emitNotice("Integration connected")
             connectorsController.loadConnectors(force = true)
         } else if (status == "cancelled") {
-            emitNotice("Connector sign-in was cancelled.")
+            emitNotice("Integration sign-in was cancelled.")
         } else {
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: errorParam
-                ?: "The connector sign-in was not completed."
+                ?: "The integration sign-in was not completed."
             Sentry.captureMessage(detail) { scope ->
                 scope.level = SentryLevel.WARNING
-                scope.setTag("orch.area", "connectors")
+                scope.setTag("orch.area", "integrations")
                 scope.setTag("orch.action", "oauth_redirect_error")
                 scope.setExtra("status", status)
             }
@@ -314,6 +364,7 @@ class OrchViewModel(
     override fun onCleared() {
         bootstrapJob?.cancel()
         budgetJob?.cancel()
+        toolRulesJob?.cancel()
         connectorsController.shutdown()
         sessionsController.shutdown()
         chatController.shutdown()

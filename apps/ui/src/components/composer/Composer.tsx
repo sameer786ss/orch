@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { basenameOfPath } from "@orch/api-client";
+import { basenameOfPath } from "@orch/api-client/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";

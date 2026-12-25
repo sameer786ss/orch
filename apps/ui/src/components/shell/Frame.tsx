@@ -12,9 +12,7 @@ import { useCloudDialog, useDeleteThread, usePalette, useViewportObserver, useSh
 const CommandPalette = lazyWithReload(() =>
   import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
-const CloudWorkspaceDialog = lazyWithReload(() =>
-  import("../composer/WorkspacePicker").then((m) => ({ default: m.CloudWorkspaceDialog })),
-);
+import { CloudWorkspaceDialog } from "../composer/WorkspacePicker";
 
 function usePaletteShortcuts() {
   useEffect(() => {

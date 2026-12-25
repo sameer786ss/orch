@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { basenameOfPath, fileExt } from "@orch/api-client";
+import { basenameOfPath, fileExt, validateAttachments } from "@orch/api-client/core";
 import {
   pickAttachmentFiles,
   revokeAttachmentPreviews,
@@ -10,11 +10,10 @@ import { useBootstrapQuery } from "../../../lib/workspaces";
 
 export function useComposerAttachments({
   modelSupportsImages,
-  modelName,
   setNotice,
 }: {
   modelSupportsImages: boolean;
-  modelName: string | undefined;
+  modelName?: string;
   setNotice: (notice: string | null) => void;
 }) {
   const { data: bootstrap } = useBootstrapQuery();
@@ -41,50 +40,38 @@ export function useComposerAttachments({
       return;
     }
 
-    const isImg = (item: PlatformAttachmentInput) =>
-      item.isImage || imageExts.has(fileExt(item.name));
-    const unsupportedImage: PlatformAttachmentInput[] = [];
-    const oversized: PlatformAttachmentInput[] = [];
-    const validSized: PlatformAttachmentInput[] = [];
-
-    for (const item of items) {
-      if (isImg(item) && !modelSupportsImages) {
-        unsupportedImage.push(item);
-      } else if (item.sizeBytes > limits.maxAttachmentFileBytes) {
-        oversized.push(item);
-      } else {
-        validSized.push(item);
-      }
-    }
-
-    revokeAttachmentPreviews(unsupportedImage);
-    revokeAttachmentPreviews(oversized);
-
     const previous = attachmentsRef.current;
-    const known = new Set(previous.map((a) => a.path));
+    const validation = validateAttachments(
+      previous.map((a) => a.path),
+      previous.reduce((acc, a) => acc + a.sizeBytes, 0),
+      items.map((item, idx) => ({
+        id: `${idx}:${item.path}`,
+        name: item.name || basenameOfPath(item.path),
+        sizeBytes: item.sizeBytes,
+        mime: item.isImage ? "image/png" : "",
+        path: item.path,
+      })),
+      limits,
+      modelSupportsImages,
+    );
+
+    const acceptedSet = new Set(validation.acceptedIds);
     const accepted: PlatformAttachmentInput[] = [];
     const rejected: PlatformAttachmentInput[] = [];
-    let totalBytes = previous.reduce((acc, a) => acc + a.sizeBytes, 0);
-    let totalExceeded = false;
 
-    for (const item of validSized) {
-      if (known.has(item.path)) {
+    items.forEach((item, idx) => {
+      const id = `${idx}:${item.path}`;
+      if (acceptedSet.has(id)) {
+        const ext = fileExt(item.name);
+        accepted.push({
+          ...item,
+          name: item.name || basenameOfPath(item.path),
+          isImage: item.isImage || imageExts.has(ext),
+        });
+      } else {
         rejected.push(item);
-        continue;
       }
-      if (totalBytes + item.sizeBytes > limits.maxAttachmentTotalBytes) {
-        totalExceeded = true;
-        rejected.push(item);
-        continue;
-      }
-      known.add(item.path);
-      totalBytes += item.sizeBytes;
-      accepted.push({
-        ...item,
-        name: item.name || basenameOfPath(item.path),
-        isImage: isImg(item),
-      });
-    }
+    });
 
     revokeAttachmentPreviews(rejected);
     if (accepted.length > 0) {
@@ -92,18 +79,7 @@ export function useComposerAttachments({
       attachmentsRef.current = next;
       setAttachments(next);
     }
-
-    if (unsupportedImage.length > 0) {
-      setNotice(
-        `${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`,
-      );
-    } else if (oversized.length > 0) {
-      setNotice(`File too large: ${oversized.map((a) => a.name).join(", ")}`);
-    } else if (totalExceeded) {
-      setNotice("Total attachment size limit reached.");
-    } else {
-      setNotice(null);
-    }
+    setNotice(validation.errorMessage ?? null);
   };
 
   useEffect(() => subscribeAttachmentDrop(addAttachments, imageExts), [addAttachments, imageExts]);

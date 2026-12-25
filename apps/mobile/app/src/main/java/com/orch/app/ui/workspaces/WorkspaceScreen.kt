@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.SyncState
 import com.orch.app.ui.components.OrchButton
 import com.orch.app.ui.components.OrchButtonStyle
@@ -56,12 +55,13 @@ import com.orch.app.ui.runs.DeleteRunConfirmSheet
 import com.orch.app.ui.runs.groupRuns
 import com.orch.app.ui.runs.runSections
 import com.orch.app.ui.theme.OrchDimens
+import uniffi.orch_protocol.ThreadSummaryDto
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WorkspaceScreen(
     entry: WorkspaceEntry,
-    sessions: List<ThreadSummary>,
+    sessions: List<ThreadSummaryDto>,
     sessionSync: SyncState,
     onRetry: () -> Unit,
     deleting: Boolean,
@@ -133,7 +133,7 @@ fun WorkspaceScreen(
         },
         bottomBar = {
             LauncherPill(
-                placeholder = "Start a run in ${entry.label}",
+                placeholder = "Start a conversation in ${entry.label}",
                 onLaunch = onLaunch,
             )
         }
@@ -180,7 +180,7 @@ fun WorkspaceScreen(
             }
             if (sessionSync == SyncState.Failed) {
                 item(key = "load-error") {
-                    OrchNotice("Couldn't load runs", actionLabel = stringResource(R.string.retry), onAction = onRetry)
+                    OrchNotice("Couldn't load threads", actionLabel = stringResource(R.string.retry), onAction = onRetry)
                 }
             }
             if (sessions.isEmpty() && sessionSync == SyncState.Loading) {
@@ -188,7 +188,7 @@ fun WorkspaceScreen(
             } else if (sessions.isEmpty() && sessionSync == SyncState.Ready) {
                 item(key = "empty") {
                     Text(
-                        text = "No runs here yet. Start one below and it shows up here.",
+                        text = "No threads here yet. Start one below and it shows up here.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = OrchDimens.RowGutter, vertical = 24.dp)

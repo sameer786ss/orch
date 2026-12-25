@@ -5,8 +5,8 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.sentry.Sentry
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.toUiMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +49,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            runCatchingSuspend { updater.cleanStale() }.onFailure { err ->
+            runCoreCatching { updater.cleanStale() }.onFailure { err ->
                 Sentry.captureException(err) { scope ->
                     scope.setTag("orch.area", "update")
                     scope.setTag("orch.action", "clean_stale")
@@ -97,7 +97,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     private fun checkForUpdate() {
         if (checkJob?.isActive == true) return
         checkJob = viewModelScope.launch {
-            val info = runCatchingSuspend { updater.checkLatest() }
+            val info = runCoreCatching { updater.checkLatest() }
                 .onFailure { err ->
                     Sentry.captureException(err) { scope ->
                         scope.setTag("orch.area", "update")
@@ -172,7 +172,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         UpdateEvents.consume()
         snapshot.value = UpdateUiSnapshot(state = UpdateState.Installing(info, file), hidden = false)
         viewModelScope.launch {
-            runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(file) } }
+            runCoreCatching { withContext(Dispatchers.IO) { updater.install(file) } }
                 .onFailure {
                     Sentry.captureException(it) { scope ->
                         scope.setTag("orch.area", "update")
@@ -216,7 +216,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 scope.setTag("orch.action", "download")
             }
             snapshot.value = UpdateUiSnapshot(
-                state = UpdateState.Failed(info, failure.toApiError().message),
+                state = UpdateState.Failed(info, failure.toUiMessage()),
                 hidden = false
             )
         }

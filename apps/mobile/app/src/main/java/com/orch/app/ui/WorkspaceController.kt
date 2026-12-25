@@ -5,23 +5,17 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
-import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchClientBridge
 import com.orch.app.data.OrchPreferences
-import io.sentry.Sentry
 import com.orch.app.data.artifactDisplayName
+import com.orch.app.data.clientConstants
 import com.orch.app.data.normalizeFilePath
-import com.orch.app.data.normalizeWorkspacePath
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.apiError
-import com.orch.app.protocol.model.DirEntry
-import com.orch.app.protocol.model.FileSearchMatch
-import com.orch.app.protocol.model.RegisterWorkspaceRequest
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
+import com.orch.app.data.normalizeWorkspaceUri
+import com.orch.app.data.runCoreCatching
+import com.orch.app.data.toUiMessage
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
+import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +28,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.orch_client.ClientException
+import uniffi.orch_protocol.DirEntryDto
+import uniffi.orch_protocol.FileSearchMatchDto
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 
 enum class SyncState {
     Loading, Ready, Refreshing, Failed;
@@ -43,14 +42,14 @@ enum class SyncState {
 
 @Immutable
 data class WorkspaceUi(
-    val workspaces: List<WorkspaceRef> = emptyList(),
+    val workspaces: List<WorkspaceRefDto> = emptyList(),
     val workspaceSync: SyncState = SyncState.Loading,
-    val activeWorkspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
-    val activeWorkspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
+    val activeWorkspaceUri: String = clientConstants.cloudDefaultWorkspace,
+    val activeWorkspaceLabel: String = clientConstants.defaultWorkspaceLabel,
     val workspaceBusy: Boolean = false,
     val deletingWorkspaceUri: String? = null,
     val workspaceError: String? = null,
-    val sessions: List<ThreadSummary> = emptyList(),
+    val sessions: List<ThreadSummaryDto> = emptyList(),
     val sessionSync: SyncState = SyncState.Loading,
 )
 
@@ -65,16 +64,16 @@ data class FilesUi(
     val workspace: String = "",
     val currentPath: String = "",
     val query: String = "",
-    val treeEntries: List<DirEntry> = emptyList(),
+    val treeEntries: List<DirEntryDto> = emptyList(),
     val treeTruncated: Boolean = false,
-    val searchEntries: List<FileSearchMatch> = emptyList(),
+    val searchEntries: List<FileSearchMatchDto> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null
 )
 
 class WorkspaceController(
     private val scope: CoroutineScope,
-    private val core: CoreBridge,
+    private val core: OrchClientBridge,
     private val preferences: OrchPreferences,
     private val artifactLoader: ArtifactLoader,
     private val resolver: ContentResolver,
@@ -102,7 +101,7 @@ class WorkspaceController(
     private var openArtifactWorkspace: String? = null
     private val pendingChangedPaths = LinkedHashMap<String, MutableSet<String>>()
 
-    suspend fun applyWorkspaces(remote: List<WorkspaceRef>) {
+    suspend fun applyWorkspaces(remote: List<WorkspaceRefDto>) {
         val epoch = selectionEpoch
         val uid = core.currentUserId().orEmpty()
         val savedUri = preferences.activeWorkspaceUri(uid).first()
@@ -112,8 +111,8 @@ class WorkspaceController(
         }
         val preferredUri = if (isThreadStarted()) currentWorkspaceUri() else savedUri
         val matched = remote.findByUri(preferredUri)
-        val activeUri = matched?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
-        val activeLabel = matched?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
+        val activeUri = matched?.workspaceUri ?: clientConstants.cloudDefaultWorkspace
+        val activeLabel = matched?.label ?: clientConstants.defaultWorkspaceLabel
         workspaceState.update {
             it.copy(
                 workspaces = remote,
@@ -131,7 +130,7 @@ class WorkspaceController(
         workspacesJob?.cancel()
         workspaceState.update { it.copy(workspaceSync = it.workspaceSync.pending()) }
         workspacesJob = scope.launch {
-            runCatchingSuspend { core.api.listWorkspaces() }
+            runCoreCatching { core.api.listWorkspaces() }
                 .onSuccess { applyWorkspaces(it) }
                 .onFailure { err ->
                     Sentry.captureException(err) { scope ->
@@ -149,8 +148,8 @@ class WorkspaceController(
 
     fun syncActiveWorkspace(workspaceUri: String, workspaceLabel: String) {
         selectionEpoch += 1
-        val uri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE }
-        val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+        val uri = workspaceUri.ifBlank { clientConstants.cloudDefaultWorkspace }
+        val label = workspaceLabel.ifBlank { clientConstants.defaultWorkspaceLabel }
         workspaceState.update { it.copy(activeWorkspaceUri = uri, activeWorkspaceLabel = label) }
         onChatWorkspaceChanged(uri)
         val uid = core.currentUserId().orEmpty()
@@ -158,12 +157,12 @@ class WorkspaceController(
     }
 
     fun onChatWorkspaceChanged(workspace: String) {
-        val normTarget = normalizeWorkspacePath(workspace)
+        val normTarget = normalizeWorkspaceUri(workspace)
         val activeTerminalWorkspace = terminal.state.value.workspace
-        if (activeTerminalWorkspace.isNotEmpty() && normalizeWorkspacePath(activeTerminalWorkspace) != normTarget) {
+        if (activeTerminalWorkspace.isNotEmpty() && normalizeWorkspaceUri(activeTerminalWorkspace) != normTarget) {
             terminal.disconnect()
         }
-        if (files.value.workspace.isNotEmpty() && normalizeWorkspacePath(files.value.workspace) != normTarget) {
+        if (files.value.workspace.isNotEmpty() && normalizeWorkspaceUri(files.value.workspace) != normTarget) {
             filesJob?.cancel()
             fileRefreshJob?.cancel()
             files.value = FilesUi()
@@ -174,7 +173,7 @@ class WorkspaceController(
             is ArtifactState.Loading -> openArtifactWorkspace.takeIf { !openState.path.startsWith("content://") }
             else -> null
         }
-        if (!openRemoteWorkspace.isNullOrEmpty() && normalizeWorkspacePath(openRemoteWorkspace) != normTarget) {
+        if (!openRemoteWorkspace.isNullOrEmpty() && normalizeWorkspaceUri(openRemoteWorkspace) != normTarget) {
             closeArtifact()
         }
     }
@@ -191,20 +190,19 @@ class WorkspaceController(
         workspaceState.update { it.copy(workspaceBusy = true, workspaceError = null) }
         createWorkspaceJob?.cancel()
         createWorkspaceJob = scope.launch {
-            runCatchingSuspend {
+            runCoreCatching {
                 core.api.registerWorkspace(
-                    RegisterWorkspaceRequest(
-                        label = trimmedLabel,
-                        repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
-                        initGit = initGit,
-                    )
+                    workspaceUri = null,
+                    label = trimmedLabel,
+                    repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
+                    initGit = initGit,
                 )
             }.onSuccess { created ->
                 selectionEpoch += 1
                 onChatWorkspaceChanged(created.workspaceUri)
-                val normCreated = normalizeWorkspacePath(created.workspaceUri)
+                val normCreated = normalizeWorkspaceUri(created.workspaceUri)
                 workspaceState.update { state ->
-                    val withoutDup = state.workspaces.filterNot { normalizeWorkspacePath(it.workspaceUri) == normCreated }
+                    val withoutDup = state.workspaces.filterNot { normalizeWorkspaceUri(it.workspaceUri) == normCreated }
                     state.copy(
                         workspaces = listOf(created) + withoutDup,
                         activeWorkspaceUri = created.workspaceUri,
@@ -215,7 +213,7 @@ class WorkspaceController(
                 }
                 val uid = core.currentUserId().orEmpty()
                 scope.launch { preferences.setActiveWorkspaceUri(uid, created.workspaceUri) }
-                scope.launch { runCatchingSuspend { core.api.warmWorkspace(created.workspaceUri) } }
+                scope.launch { runCoreCatching { core.api.warmWorkspace(created.workspaceUri) } }
                 onStartNewChat(created.workspaceUri, created.label)
                 onSuccess()
             }.onFailure { error ->
@@ -224,7 +222,7 @@ class WorkspaceController(
                     scope.setTag("orch.action", "create_workspace")
                 }
                 workspaceState.update {
-                    it.copy(workspaceBusy = false, workspaceError = error.toApiError().message)
+                    it.copy(workspaceBusy = false, workspaceError = error.toUiMessage())
                 }
             }
         }
@@ -245,13 +243,13 @@ class WorkspaceController(
             emitNotice("This workspace is unavailable.")
             return false
         }
-        val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
-        val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
+        val nextUri = target?.workspaceUri ?: clientConstants.cloudDefaultWorkspace
+        val nextLabel = target?.label ?: clientConstants.defaultWorkspaceLabel
         workspaceState.update { it.copy(activeWorkspaceUri = nextUri, activeWorkspaceLabel = nextLabel) }
         onChatWorkspaceChanged(nextUri)
         val uid = core.currentUserId().orEmpty()
         scope.launch { preferences.setActiveWorkspaceUri(uid, if (target == null) null else nextUri) }
-        scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
+        scope.launch { runCoreCatching { core.api.warmWorkspace(nextUri) } }
         dispatchChatWorkspace(nextUri, nextLabel, forceNewChat)
         return true
     }
@@ -271,7 +269,7 @@ class WorkspaceController(
         }
         workspaceState.update { it.copy(deletingWorkspaceUri = targetUri) }
         scope.launch {
-            runCatchingSuspend { core.api.deleteWorkspace(targetUri) }
+            runCoreCatching { core.api.deleteWorkspace(targetUri) }
                 .onSuccess {
                     workspaceState.update { it.copy(deletingWorkspaceUri = null) }
                     applyWorkspaceDeleted(targetUri)
@@ -282,44 +280,44 @@ class WorkspaceController(
                         scope.setTag("orch.action", "delete_workspace")
                     }
                     workspaceState.update { it.copy(deletingWorkspaceUri = null) }
-                    emitNotice(error.toApiError().message)
+                    emitNotice(error.toUiMessage())
                 }
         }
     }
 
     fun applyWorkspaceDeleted(workspaceUri: String) {
-        val normTarget = normalizeWorkspacePath(workspaceUri)
+        val normTarget = normalizeWorkspaceUri(workspaceUri)
         val stateBefore = workspaceState.value
-        val activeDeleted = normalizeWorkspacePath(stateBefore.activeWorkspaceUri) == normTarget ||
-            normalizeWorkspacePath(currentWorkspaceUri()) == normTarget
+        val activeDeleted = normalizeWorkspaceUri(stateBefore.activeWorkspaceUri) == normTarget ||
+            normalizeWorkspaceUri(currentWorkspaceUri()) == normTarget
         workspaceState.update { state ->
             state.copy(
-                workspaces = state.workspaces.filterNot { normalizeWorkspacePath(it.workspaceUri) == normTarget },
-                sessions = state.sessions.filterNot { normalizeWorkspacePath(it.workspaceUri) == normTarget },
-                activeWorkspaceUri = if (activeDeleted) OrchConstants.CLOUD_DEFAULT_WORKSPACE else state.activeWorkspaceUri,
-                activeWorkspaceLabel = if (activeDeleted) OrchConstants.DEFAULT_WORKSPACE_LABEL else state.activeWorkspaceLabel,
-                deletingWorkspaceUri = state.deletingWorkspaceUri?.takeUnless { normalizeWorkspacePath(it) == normTarget },
+                workspaces = state.workspaces.filterNot { normalizeWorkspaceUri(it.workspaceUri) == normTarget },
+                sessions = state.sessions.filterNot { normalizeWorkspaceUri(it.workspaceUri) == normTarget },
+                activeWorkspaceUri = if (activeDeleted) clientConstants.cloudDefaultWorkspace else state.activeWorkspaceUri,
+                activeWorkspaceLabel = if (activeDeleted) clientConstants.defaultWorkspaceLabel else state.activeWorkspaceLabel,
+                deletingWorkspaceUri = state.deletingWorkspaceUri?.takeUnless { normalizeWorkspaceUri(it) == normTarget },
             )
         }
         core.invalidateFileCache(normTarget)
         scope.launch { artifactLoader.invalidate(normTarget, ".") }
-        if (normalizeWorkspacePath(terminal.state.value.workspace) == normTarget) {
+        if (normalizeWorkspaceUri(terminal.state.value.workspace) == normTarget) {
             terminal.disconnect()
         }
-        if (normalizeWorkspacePath(files.value.workspace) == normTarget) {
+        if (normalizeWorkspaceUri(files.value.workspace) == normTarget) {
             filesJob?.cancel()
             fileRefreshJob?.cancel()
             files.value = FilesUi()
         }
-        if (openArtifactWorkspace?.let(::normalizeWorkspacePath) == normTarget) {
+        if (openArtifactWorkspace?.let(::normalizeWorkspaceUri) == normTarget) {
             closeArtifact()
         }
         if (activeDeleted) {
             selectionEpoch += 1
-            onChatWorkspaceChanged(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
+            onChatWorkspaceChanged(clientConstants.cloudDefaultWorkspace)
             val uid = core.currentUserId().orEmpty()
             scope.launch { preferences.setActiveWorkspaceUri(uid, null) }
-            dispatchChatWorkspace(OrchConstants.CLOUD_DEFAULT_WORKSPACE, OrchConstants.DEFAULT_WORKSPACE_LABEL, forceNewChat = false)
+            dispatchChatWorkspace(clientConstants.cloudDefaultWorkspace, clientConstants.defaultWorkspaceLabel, forceNewChat = false)
         }
     }
 
@@ -333,7 +331,7 @@ class WorkspaceController(
         files.value = pending
         filesJob = scope.launch {
             if (!sameRequest && requested.query.isNotEmpty()) delay(FILE_SEARCH_DEBOUNCE_MS)
-            val result = runCatchingSuspend {
+            val result = runCoreCatching {
                 if (requested.query.isNotEmpty()) {
                     val hits = withContext(Dispatchers.Default) {
                         core.files(workspace, requested.query, FILE_LIST_LIMIT).distinctBy { it.path }
@@ -348,7 +346,7 @@ class WorkspaceController(
                     scope.setTag("orch.area", "files")
                     scope.setTag("orch.action", "browse")
                 }
-                pending.copy(loading = false, error = err.toApiError().message)
+                pending.copy(loading = false, error = err.toUiMessage())
             }
             ensureActive()
             files.value = result
@@ -356,7 +354,7 @@ class WorkspaceController(
     }
 
     fun onFilesChanged(workspaceUri: String, paths: List<String>) {
-        val changedUri = normalizeWorkspacePath(workspaceUri)
+        val changedUri = normalizeWorkspaceUri(workspaceUri)
         val targets = if (paths.isEmpty()) listOf(".") else paths
         core.invalidateFileCache(changedUri)
         val queued = pendingChangedPaths.getOrPut(changedUri) { LinkedHashSet() }
@@ -383,7 +381,7 @@ class WorkspaceController(
                 if (
                     openSourceKey != null &&
                     artifactWorkspace != null &&
-                    normalizeWorkspacePath(artifactWorkspace) == wsUri &&
+                    normalizeWorkspaceUri(artifactWorkspace) == wsUri &&
                     !openSourceKey.startsWith("content://") &&
                     wsPaths.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
                 ) {
@@ -391,7 +389,7 @@ class WorkspaceController(
                 }
             }
 
-            val currentFilesWs = normalizeWorkspacePath(files.value.workspace)
+            val currentFilesWs = normalizeWorkspaceUri(files.value.workspace)
             if (currentFilesWs !in batch) {
                 return@launch
             }
@@ -399,7 +397,7 @@ class WorkspaceController(
             fileRefreshJob = scope.launch {
                 delay(FILE_REFRESH_DEBOUNCE_MS)
                 val latest = files.value
-                if (normalizeWorkspacePath(latest.workspace) == currentFilesWs) {
+                if (normalizeWorkspaceUri(latest.workspace) == currentFilesWs) {
                     browseFiles(latest.workspace, latest.currentPath, latest.query)
                 }
             }
@@ -407,7 +405,7 @@ class WorkspaceController(
     }
 
     fun openFile(workspaceUri: String, path: String) {
-        val workspace = normalizeWorkspacePath(workspaceUri)
+        val workspace = normalizeWorkspaceUri(workspaceUri)
         openArtifactWorkspace = workspaceUri
         val isLocalUri = path.startsWith("content://")
         val name = artifactDisplayName(path)
@@ -430,7 +428,7 @@ class WorkspaceController(
                     scope.setExtra("workspace", workspace)
                     scope.setExtra("path", path)
                 }
-                ArtifactState.Failed(name, subtitle, failure.toApiError().message)
+                ArtifactState.Failed(name, subtitle, failure.toUiMessage())
             }
             artifactUi.update { it.copy(state = state) }
         }
@@ -453,7 +451,7 @@ class WorkspaceController(
                 withContext(Dispatchers.IO) {
                     val file = artifactLoader.download(workspace, path, name)
                     val output = resolver.openOutputStream(destination, "wt")
-                        ?: throw apiError(-1, "Unable to write the file.")
+                        ?: throw ClientException.InvalidInput("Unable to write the file.")
                     output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
                 }
                 "Saved $name"
@@ -465,7 +463,7 @@ class WorkspaceController(
                     scope.setTag("orch.action", "save_artifact")
                     scope.setExtra("path", path)
                 }
-                failure.toApiError().message
+                failure.toUiMessage()
             } finally {
                 artifactUi.update { it.copy(saving = false) }
             }
@@ -473,7 +471,7 @@ class WorkspaceController(
         }
     }
 
-    suspend fun searchWorkspaceFiles(workspace: String, query: String): List<FileSearchMatch> =
+    suspend fun searchWorkspaceFiles(workspace: String, query: String): List<FileSearchMatchDto> =
         withContext(Dispatchers.Default) { core.searchFileNames(workspace, query, 20) }
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
@@ -500,12 +498,12 @@ class WorkspaceController(
 }
 
 fun isScratchWorkspace(workspacePath: String?): Boolean {
-    val norm = normalizeWorkspacePath(workspacePath)
-    return norm.isEmpty() || norm == OrchConstants.CLOUD_DEFAULT_WORKSPACE
+    val norm = normalizeWorkspaceUri(workspacePath)
+    return norm.isEmpty() || norm == clientConstants.cloudDefaultWorkspace
 }
 
-fun List<WorkspaceRef>.findByUri(uri: String?): WorkspaceRef? {
-    val key = normalizeWorkspacePath(uri)
+fun List<WorkspaceRefDto>.findByUri(uri: String?): WorkspaceRefDto? {
+    val key = normalizeWorkspaceUri(uri)
     if (key.isEmpty()) return null
-    return firstOrNull { normalizeWorkspacePath(it.workspaceUri) == key }
+    return firstOrNull { normalizeWorkspaceUri(it.workspaceUri) == key }
 }

@@ -2,7 +2,6 @@ package com.orch.app.data
 
 import android.content.Context
 import android.net.Uri
-import android.util.Base64
 import androidx.core.net.toUri
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
@@ -10,13 +9,6 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.messaging.FirebaseMessaging
 import com.orch.app.OrchApplication
-import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchErrorCodes
-import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.apiError
-import com.orch.app.protocol.model.AuthExchangeRequest
-import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.toApiError
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
@@ -31,12 +23,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
-import java.security.SecureRandom
+import uniffi.orch_client.AuthTokenProvider
+import uniffi.orch_client.ClientException
+import uniffi.orch_client.OrchMobileClient
+import uniffi.orch_client.buildAuthAuthorizeUrl
+import uniffi.orch_client.createPkcePair
+import uniffi.orch_client.parseAuthCallbackUrl
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -52,12 +49,6 @@ private data class PendingPkce(
     val state: String
 )
 
-private data class GeneratedPkce(
-    val codeVerifier: String,
-    val codeChallenge: String,
-    val state: String
-)
-
 class AuthManager private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,10 +56,25 @@ class AuthManager private constructor(context: Context) {
     private val pkceMutex = Mutex()
     private val stateLock = Any()
     val preferences = OrchPreferences(appContext)
-    val api = OrchRemoteApi(
-        tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
-    )
     private val firebaseAuth: FirebaseAuth
+
+    val api: OrchMobileClient = OrchMobileClient(
+        baseUrl = clientConstants.defaultCloudApiUrl,
+        tokenProvider = object : AuthTokenProvider {
+            override fun bearerToken(forceRefresh: Boolean): String? =
+                runBlocking {
+                    runCatching { getValidToken(forceRefresh) }
+                        .onFailure { err ->
+                            if (forceRefresh && err is ClientException.Unauthorized && _user.value != null) {
+                                withContext(Dispatchers.Main.immediate) {
+                                    signOut(err.detail)
+                                }
+                            }
+                        }
+                        .getOrNull()
+                }
+        }
+    )
 
     private val _user = MutableStateFlow<AuthUser?>(null)
     val user: StateFlow<AuthUser?> = _user.asStateFlow()
@@ -134,9 +140,9 @@ class AuthManager private constructor(context: Context) {
                         message = "Starting mobile OAuth sign-in"
                     }
                 )
-                val pkce = generatePkce()
+                val pkce = createPkcePair()
                 val attempt = PendingPkce(
-                    codeVerifier = pkce.codeVerifier,
+                    codeVerifier = pkce.verifier,
                     state = pkce.state
                 )
                 pkceMutex.withLock {
@@ -144,13 +150,13 @@ class AuthManager private constructor(context: Context) {
                     preferences.setPendingPkce(attempt.codeVerifier, attempt.state)
                     pendingPkce = attempt
                 }
-                buildSigninUri(
-                    webBase = OrchNetwork.webAppBaseUrl,
-                    platform = "android",
+                buildAuthAuthorizeUrl(
+                    webAppUrl = clientConstants.defaultWebAppUrl,
                     redirectUri = callbackUri(),
-                    codeChallenge = pkce.codeChallenge,
-                    state = pkce.state
-                )
+                    challenge = pkce.challenge,
+                    state = pkce.state,
+                    platform = "android"
+                ).toUri()
             }.also { authJob = it }
         }
         return try {
@@ -211,8 +217,7 @@ class AuthManager private constructor(context: Context) {
             }
         )
         val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
-        val code = uri.getQueryParameter("code")
-        val state = uri.getQueryParameter("state")
+        val callbackParams = runCatching { parseAuthCallbackUrl(uri.toString()) }.getOrNull()
         synchronized(stateLock) {
             authJob?.cancel()
             _error.value = null
@@ -220,18 +225,6 @@ class AuthManager private constructor(context: Context) {
             lateinit var job: Job
             job = scope.launch {
                 val attempt = consumePendingPkce()
-                if (attempt == null || state.isNullOrBlank() || state != attempt.state) {
-                    Sentry.captureMessage("Mobile sign-in PKCE verification failed") { scope ->
-                        scope.level = SentryLevel.WARNING
-                        scope.setTag("orch.area", "auth")
-                        scope.setTag("orch.action", "callback_pkce_mismatch")
-                        scope.setExtra("hasAttempt", (attempt != null).toString())
-                        scope.setExtra("hasCode", (!code.isNullOrBlank()).toString())
-                        scope.setExtra("stateMatches", (state != null && state == attempt?.state).toString())
-                    }
-                    finishCallbackFailure("Sign-in verification failed. Please try again.", job)
-                    return@launch
-                }
                 if (!err.isNullOrBlank()) {
                     Sentry.captureMessage("OAuth callback returned error") { scope ->
                         scope.level = SentryLevel.WARNING
@@ -241,19 +234,28 @@ class AuthManager private constructor(context: Context) {
                     finishCallbackFailure(err, job)
                     return@launch
                 }
-                if (code.isNullOrBlank()) {
+                if (attempt == null || callbackParams == null || callbackParams.state != attempt.state) {
+                    Sentry.captureMessage("Mobile sign-in PKCE verification failed") { scope ->
+                        scope.level = SentryLevel.WARNING
+                        scope.setTag("orch.area", "auth")
+                        scope.setTag("orch.action", "callback_pkce_mismatch")
+                        scope.setExtra("hasAttempt", (attempt != null).toString())
+                        scope.setExtra("hasCode", (callbackParams != null).toString())
+                        scope.setExtra("stateMatches", (callbackParams?.state == attempt?.state).toString())
+                    }
                     finishCallbackFailure("Sign-in verification failed. Please try again.", job)
                     return@launch
                 }
                 var signedInFirebase = false
                 try {
-                    val exchanged = api.exchangeAuth(
-                        AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
+                    val exchanged = api.exchangeAuthCode(
+                        code = callbackParams.code,
+                        codeVerifier = attempt.codeVerifier
                     )
                     val result = awaitTask(firebaseAuth.signInWithCustomToken(exchanged.customToken))
                     signedInFirebase = true
                     val fbUser = result.user ?: firebaseAuth.currentUser
-                        ?: throw apiError(401, "Failed to establish Firebase session", OrchErrorCodes.UNAUTHENTICATED)
+                        ?: throw ClientException.Unauthorized("Failed to establish Firebase session")
                     awaitTask(fbUser.getIdToken(true))
                     val authUser = AuthUser(
                         id = exchanged.user.id,
@@ -284,7 +286,7 @@ class AuthManager private constructor(context: Context) {
                         scope.setTag("orch.area", "auth")
                         scope.setTag("orch.action", "exchange_auth")
                     }
-                    finishCallbackFailure(failure.toApiError().message, job)
+                    finishCallbackFailure(failure.toUiMessage(), job)
                 }
             }
             authJob = job
@@ -303,21 +305,21 @@ class AuthManager private constructor(context: Context) {
 
     suspend fun getValidToken(forceRefresh: Boolean = false): String {
         val currentUser = firebaseAuth.currentUser
-            ?: throw apiError(401, "Authentication required.", OrchErrorCodes.UNAUTHENTICATED)
+            ?: throw ClientException.Unauthorized("Authentication required.")
         return try {
             val res = awaitTask(currentUser.getIdToken(forceRefresh))
             res.token?.takeIf { it.isNotBlank() }
-                ?: throw apiError(401, "Authentication required.", OrchErrorCodes.UNAUTHENTICATED)
+                ?: throw ClientException.Unauthorized("Authentication required.")
         } catch (ce: CancellationException) {
             throw ce
-        } catch (err: OrchApiException) {
+        } catch (err: ClientException.Unauthorized) {
             throw err
         } catch (err: FirebaseAuthException) {
             Sentry.captureException(err) { scope ->
                 scope.setTag("orch.area", "auth")
                 scope.setTag("orch.action", "get_id_token")
             }
-            throw apiError(401, "Authentication expired. Please sign in again.", OrchErrorCodes.UNAUTHENTICATED)
+            throw ClientException.Unauthorized("Authentication expired. Please sign in again.")
         }
     }
 
@@ -333,13 +335,13 @@ class AuthManager private constructor(context: Context) {
         profileMutex.withLock {
             if (profileSynced) return
             val current = _user.value ?: return
-            val fetchedDto = runCatchingSuspend {
-                api.authMe()
+            val fetchedDto = runCoreCatching {
+                api.getMe()
             }.onFailure { err ->
-                if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
+                if (err.isAuthFailure()) {
                     if (_user.value?.id == current.id) {
                         withContext(Dispatchers.Main.immediate) {
-                            signOut(err.message)
+                            signOut(err.toUiMessage())
                         }
                     }
                     return@withLock
@@ -365,7 +367,7 @@ class AuthManager private constructor(context: Context) {
 
     @Suppress("DEPRECATION")
     suspend fun getFcmToken(): String? =
-        runCatchingSuspend { awaitTask(FirebaseMessaging.getInstance().token) }.getOrNull()
+        runCoreCatching { awaitTask(FirebaseMessaging.getInstance().token) }.getOrNull()
 
     fun signOut(errorMessage: String? = null) {
         synchronized(stateLock) {
@@ -424,39 +426,7 @@ class AuthManager private constructor(context: Context) {
 
     companion object {
         private fun callbackUri(): String =
-            "${OrchNetwork.webAppBaseUrl}/auth/android-callback"
-
-        private val rng = SecureRandom()
-
-        private fun base64UrlNoPad(bytes: ByteArray): String =
-            Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-
-        private fun generatePkce(): GeneratedPkce {
-            val verifierBytes = ByteArray(32).also { rng.nextBytes(it) }
-            val verifier = base64UrlNoPad(verifierBytes)
-            val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-            val challenge = base64UrlNoPad(digest)
-            val stateBytes = ByteArray(16).also { rng.nextBytes(it) }
-            return GeneratedPkce(
-                codeVerifier = verifier,
-                codeChallenge = challenge,
-                state = base64UrlNoPad(stateBytes)
-            )
-        }
-
-        private fun buildSigninUri(
-            webBase: String,
-            platform: String,
-            redirectUri: String,
-            codeChallenge: String,
-            state: String
-        ): Uri = webBase.trimEnd('/').toUri().buildUpon()
-            .appendPath("signin")
-            .appendQueryParameter("platform", platform)
-            .appendQueryParameter("redirect_uri", redirectUri)
-            .appendQueryParameter("code_challenge", codeChallenge)
-            .appendQueryParameter("state", state)
-            .build()
+            "${clientConstants.defaultWebAppUrl.trimEnd('/')}/auth/android-callback"
 
         @Volatile
         private var instance: AuthManager? = null

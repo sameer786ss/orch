@@ -42,7 +42,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
-import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchButton
@@ -67,6 +66,7 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
+import uniffi.orch_protocol.ComposioToolkitDto
 import java.util.Locale
 
 private const val FilterAll = "all"
@@ -75,8 +75,8 @@ private val CategorySplit = Regex("[-_]+")
 
 private data class CategoryFilter(val id: String, val label: String, val count: Int)
 
-private fun ComposioToolkit.categoryKeys(): List<String> =
-    categories.orEmpty()
+private fun ComposioToolkitDto.categoryKeys(): List<String> =
+    categories
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .ifEmpty { listOf("Other") }
@@ -86,7 +86,7 @@ private fun categoryLabel(raw: String): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ") { part -> part.replaceFirstChar { it.titlecase(Locale.ROOT) } }
 
-private fun categoryFilters(items: List<ComposioToolkit>): List<CategoryFilter> {
+private fun categoryFilters(items: List<ComposioToolkitDto>): List<CategoryFilter> {
     val counts = linkedMapOf<String, Pair<String, Int>>()
     for (item in items) {
         for (raw in item.categoryKeys().distinctBy { it.lowercase(Locale.ROOT) }) {
@@ -189,7 +189,7 @@ fun ConnectorsScreen(
                             OrchLoader(size = 20.dp)
                         }
                     } else {
-                        OrchIconButton(glyph = Symbols.Refresh, contentDescription = "Refresh connectors", onClick = onRefresh)
+                        OrchIconButton(glyph = Symbols.Refresh, contentDescription = "Refresh integrations", onClick = onRefresh)
                     }
                 }
             )
@@ -268,7 +268,7 @@ fun ConnectorsScreen(
                         when {
                             items.isEmpty() && connectors.loading -> OrchCenteredLoader()
                             items.isEmpty() && connectors.error != null -> OrchEmptyState(
-                                title = "Couldn't load connectors",
+                                title = "Couldn't load integrations",
                                 body = connectors.error,
                                 glyph = Symbols.Warning,
                                 isError = true,
@@ -280,9 +280,9 @@ fun ConnectorsScreen(
                                     query.isNotEmpty() -> "No apps match \"$query\""
                                     filter == FilterConnected -> "Nothing connected yet"
                                     filter != FilterAll -> "No apps in this category"
-                                    else -> "No connectors available"
+                                    else -> "No integrations available"
                                 },
-                                body = "Connected apps are available to every run.",
+                                body = "Connected apps are available to every thread.",
                                 glyph = Symbols.Extension,
                                 actionLabel = if (query.isNotEmpty() || filter != FilterAll) "Show all" else null,
                                 onAction = {
@@ -301,7 +301,7 @@ fun ConnectorsScreen(
         val name = item.definition.name
         OrchConfirmSheet(
             title = "Disconnect $name?",
-            body = "Runs can't use $name tools until you connect it again.",
+            body = "Threads can't use $name tools until you connect it again.",
             confirmLabel = stringResource(R.string.disconnect),
             glyph = Symbols.Extension,
             onConfirm = {
@@ -420,7 +420,7 @@ private fun ConnectorRow(
 }
 
 @Composable
-private fun ConnectorLogo(def: ComposioToolkit) {
+private fun ConnectorLogo(def: ComposioToolkitDto) {
     val scheme = MaterialTheme.colorScheme
     val url = def.logo?.trim()?.takeIf { it.isNotEmpty() }
     var failed by remember(url) { mutableStateOf(false) }

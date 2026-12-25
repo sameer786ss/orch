@@ -33,7 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.data.normalizeFilePath
-import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.OrchActionChip
@@ -60,8 +60,8 @@ fun FilesPanelContent(
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val normalizedWorkspace = remember(workspaceUri) { normalizeWorkspacePath(workspaceUri) }
-    val sameWorkspace = normalizeWorkspacePath(files.workspace) == normalizedWorkspace
+    val normalizedWorkspace = remember(workspaceUri) { normalizeWorkspaceUri(workspaceUri) }
+    val sameWorkspace = normalizeWorkspaceUri(files.workspace) == normalizedWorkspace
     val searchState = key(normalizedWorkspace) {
         rememberTextFieldState(initialText = if (sameWorkspace) files.query else "")
     }

@@ -1,11 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
-  alias(libs.plugins.openapi.generator)
   alias(libs.plugins.sentry.gradle)
 }
 
@@ -26,7 +24,7 @@ android {
   defaultConfig {
     applicationId = "com.orch.app"
     minSdk = 31
-    targetSdk = 36
+    targetSdk = 37
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
 
@@ -79,11 +77,6 @@ android {
     compose = true
     buildConfig = true
   }
-  sourceSets {
-    named("main") {
-      kotlin.directories.add("${layout.buildDirectory.get().asFile}/generated/openapi/src/main/kotlin")
-    }
-  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -108,80 +101,12 @@ sentry {
   telemetry.set(false)
 }
 
-openApiGenerate {
-  generatorName.set("kotlin")
-  library.set("jvm-okhttp4")
-  inputSpec.set("${rootProject.projectDir}/../../packages/api-client/openapi.json")
-  outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
-  validateSpec.set(false)
-  cleanupOutput.set(true)
-  packageName.set("com.orch.app.protocol")
-  modelPackage.set("com.orch.app.protocol.model")
-  generateApiTests.set(false)
-  generateModelTests.set(false)
-  generateApiDocumentation.set(false)
-  generateModelDocumentation.set(false)
-  globalProperties.set(
-    mapOf(
-      "models" to "",
-      "modelDocs" to "false",
-      "modelTests" to "false"
-    )
-  )
-  configOptions.set(
-    mapOf(
-      "serializationLibrary" to "kotlinx_serialization",
-      "enumPropertyNaming" to "UPPERCASE",
-      "omitGradleWrapper" to "true",
-      "dateLibrary" to "string"
-    )
-  )
-  typeMappings.putAll(
-    mapOf(
-      "integer" to "kotlin.Long",
-      "number" to "kotlin.Double",
-      "decimal" to "kotlin.Double",
-      "URI" to "kotlin.String",
-      "uri" to "kotlin.String",
-      "AnyType" to "JsonElement",
-      "object" to "JsonElement"
-    )
-  )
-  importMappings.putAll(
-    mapOf(
-      "JsonElement" to "kotlinx.serialization.json.JsonElement"
-    )
-  )
-  schemaMappings.putAll(
-    mapOf(
-      "UserEvent" to "com.orch.app.protocol.UserEvent",
-      "TimelineBlock" to "com.orch.app.protocol.TimelineBlock",
-      "WorkedItem" to "com.orch.app.protocol.WorkedItem",
-      "Interaction" to "com.orch.app.protocol.Interaction",
-      "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
-      "TerminalServerFrame" to "com.orch.app.protocol.TerminalServerFrame"
-    )
-  )
-}
-
-tasks.configureEach {
-  if (name == "preBuild") {
-    dependsOn("openApiGenerate")
-  }
-}
-
-tasks.withType<KotlinCompile>().configureEach {
-  dependsOn("openApiGenerate")
-}
-
-
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.sentry.bom))
   implementation(libs.sentry.android)
   implementation(libs.sentry.okhttp)
   implementation(libs.androidx.activity.compose)
-  // Upgrades transitive fragment >= 1.3.0 required by androidx.activity InvalidFragmentVersionForActivityResult lint check
   implementation(libs.androidx.fragment)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.core.ktx)
@@ -205,5 +130,10 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
+  implementation(libs.jna) {
+    artifact {
+      type = "aar"
+    }
+  }
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

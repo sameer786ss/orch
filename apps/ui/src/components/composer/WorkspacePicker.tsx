@@ -1,5 +1,5 @@
 import { useState, useTransition, type FormEvent } from "react";
-import { DEFAULT_WORKSPACE_LABEL } from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
@@ -95,7 +95,7 @@ export function WorkspacePicker() {
         <MenuTrigger asChild>
           <Button size="sm" className="composer-control ws-picker-btn">
             <Icon name={icon} />
-            <span className="truncate">{isDefault ? DEFAULT_WORKSPACE_LABEL : label}</span>
+            <span className="truncate">{isDefault ? getClientConstants().defaultWorkspaceLabel : label}</span>
             <Icon name="chev-d" className="chevron" />
           </Button>
         </MenuTrigger>
@@ -103,7 +103,7 @@ export function WorkspacePicker() {
           <div className="menu-label">{web ? "Cloud workspaces" : "Workspaces"}</div>
           <MenuItem selected={isDefault} onSelect={() => void selectWorkspace(null)}>
             <Icon name="folder" />
-            <span className="row-label">{DEFAULT_WORKSPACE_LABEL}</span>
+            <span className="row-label">{getClientConstants().defaultWorkspaceLabel}</span>
           </MenuItem>
           {others.map((ws) => (
             <MenuItem key={ws.workspaceUri} title={ws.repoUrl || ws.workspaceUri} selected={ws.workspaceUri === workspacePath} onSelect={() => void selectWorkspace(ws)}>

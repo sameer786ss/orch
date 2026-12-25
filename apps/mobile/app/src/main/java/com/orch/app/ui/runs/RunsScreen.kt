@@ -1,7 +1,5 @@
 package com.orch.app.ui.runs
 
-import androidx.compose.ui.res.stringResource
-import com.orch.app.R
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,9 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.R
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.components.OrchEmptyState
@@ -38,13 +36,15 @@ import com.orch.app.ui.workspaces.WorkspaceGlyph
 import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.sessionsInWorkspace
 import com.orch.app.ui.workspaces.workspaceEntries
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 
 @Composable
 fun RunsScreen(
-    workspaces: List<WorkspaceRef>,
+    workspaces: List<WorkspaceRefDto>,
     workspacesLoaded: Boolean,
     loading: Boolean,
-    sessions: List<ThreadSummary>,
+    sessions: List<ThreadSummaryDto>,
     loadFailed: Boolean,
     launchWorkspaceLabel: String,
     user: UserIdentity,
@@ -97,7 +97,7 @@ fun RunsScreen(
         },
         bottomBar = {
             LauncherPill(
-                placeholder = "Start a run in $launchWorkspaceLabel",
+                placeholder = "Start a conversation in $launchWorkspaceLabel",
                 onLaunch = onLaunch,
             )
         }
@@ -105,7 +105,7 @@ fun RunsScreen(
         when {
             visible.isEmpty() && loading -> OrchCenteredLoader()
             visible.isEmpty() && loadFailed -> OrchEmptyState(
-                title = "Couldn't load your runs",
+                title = "Couldn't load your threads",
                 body = "Check your connection and try again.",
                 glyph = Symbols.Warning,
                 isError = true,
@@ -113,7 +113,7 @@ fun RunsScreen(
                 onAction = onRetry,
             )
             visible.isEmpty() -> OrchEmptyState(
-                title = if (filterEntry != null) "No runs in ${filterEntry.label}" else "No runs yet",
+                title = if (filterEntry != null) "No threads in ${filterEntry.label}" else "No threads yet",
                 body = "Describe a task below. Orch works on it in a cloud sandbox and pings you when it needs a decision.",
                 glyph = Symbols.Stacks,
             )
@@ -152,7 +152,7 @@ fun RunsScreen(
             selectedUri = filterEntry?.uri,
             includeAll = true,
             title = "Workspaces",
-            subtitle = "Filter runs and choose where new runs start",
+            subtitle = "Filter threads and choose where new conversations start",
             onSelect = { uri ->
                 showFilter = false
                 filterUri = uri

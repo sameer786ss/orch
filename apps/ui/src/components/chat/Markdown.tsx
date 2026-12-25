@@ -1,13 +1,5 @@
 import { isValidElement, type ReactNode } from "react";
-import {
-  AUDIO_EXTENSIONS,
-  BINARY_EXTENSIONS,
-  IMAGE_VIEWER_EXTENSIONS,
-  MARKDOWN_EXTENSIONS,
-  PDF_EXTENSIONS,
-  TEXT_EXTENSIONS,
-  VIDEO_EXTENSIONS,
-} from "@orch/api-client";
+import { getClientConstants } from "@orch/api-client/core";
 import { math } from "@streamdown/math";
 import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";
@@ -43,14 +35,15 @@ export function renderTextWithMentions(text: string): ReactNode {
   return parts;
 }
 
+const CLIENT_CONSTANTS = getClientConstants();
 const WORKSPACE_FILE_EXTENSIONS = new Set<string>([
-  ...TEXT_EXTENSIONS,
-  ...MARKDOWN_EXTENSIONS,
-  ...PDF_EXTENSIONS,
-  ...IMAGE_VIEWER_EXTENSIONS,
-  ...VIDEO_EXTENSIONS,
-  ...AUDIO_EXTENSIONS,
-  ...BINARY_EXTENSIONS,
+  ...CLIENT_CONSTANTS.textExtensions,
+  ...CLIENT_CONSTANTS.markdownExtensions,
+  ...CLIENT_CONSTANTS.pdfExtensions,
+  ...CLIENT_CONSTANTS.imageViewerExtensions,
+  ...CLIENT_CONSTANTS.videoExtensions,
+  ...CLIENT_CONSTANTS.audioExtensions,
+  ...CLIENT_CONSTANTS.binaryExtensions,
 ]);
 
 function isWorkspaceLink(href: string): boolean {

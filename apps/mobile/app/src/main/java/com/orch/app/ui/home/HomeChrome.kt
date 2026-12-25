@@ -55,9 +55,9 @@ import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.delay
 
 enum class HomeTab(val label: String, val glyph: String) {
-    Runs("Runs", Symbols.Stacks),
+    Runs("Threads", Symbols.Stacks),
     Workspaces("Workspaces", Symbols.DeployedCode),
-    Connectors("Connectors", Symbols.Extension)
+    Connectors("Integrations", Symbols.Extension)
 }
 
 enum class LaunchAction { Type, Attach, Dictate }

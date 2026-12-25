@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ApprovalDecision, InteractionDto } from "@orch/api-client";
+import { approvalOptionsForCommand } from "@orch/api-client/core";
 import { useChatStore } from "../../lib/store";
 import { hasOpenOverlay } from "../../lib/utils";
 import { MOD } from "../shell/shellStore";
@@ -27,6 +28,9 @@ function useHotkey(enabled: boolean, test: (e: KeyboardEvent) => boolean, run: (
 function ApprovalCard({ interaction, primary }: { interaction: Extract<InteractionDto, { kind: "approval" }>; primary: boolean }) {
   const respond = useChatStore((s) => s.respondInteraction);
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);
+  const persistentOptions = approvalOptionsForCommand("").filter(
+    (opt) => opt.decision === "always_allow_workspace" || opt.decision === "always_allow_command",
+  );
 
   const act = async (decision: ApprovalDecision) => {
     if (busy) return;
@@ -70,14 +74,12 @@ function ApprovalCard({ interaction, primary }: { interaction: Extract<Interacti
             </Button>
           </MenuTrigger>
           <MenuContent align="end" side="top">
-            <MenuItem onSelect={() => void act("always_allow_workspace")}>
-              <Icon name="folder" />
-              <span className="row-label">In this workspace</span>
-            </MenuItem>
-            <MenuItem onSelect={() => void act("always_allow_command")}>
-              <Icon name="globe" />
-              <span className="row-label">Across all workspaces</span>
-            </MenuItem>
+            {persistentOptions.map((opt) => (
+              <MenuItem key={opt.decision} onSelect={() => void act(opt.decision)}>
+                <Icon name={opt.icon === "terminal" ? "terminal" : "folder"} />
+                <span className="row-label">{opt.label}</span>
+              </MenuItem>
+            ))}
           </MenuContent>
         </Menu>
         <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => void act("allow_once")}>

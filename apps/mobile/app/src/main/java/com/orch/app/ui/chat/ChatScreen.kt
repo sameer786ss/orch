@@ -64,9 +64,7 @@ import com.orch.app.chat.CopyRow
 import com.orch.app.chat.TimelineRows
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.ChatControls
 import com.orch.app.ui.DictationCommand
 import com.orch.app.ui.DictationUi
@@ -93,6 +91,8 @@ import com.orch.app.ui.workspaces.repoShortName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.ModelOptionDto
+import uniffi.orch_protocol.ThinkingLevel
 import java.time.LocalTime
 import java.util.Locale
 
@@ -118,7 +118,7 @@ fun ChatScreen(
     userName: String?,
     workspaceRepo: String?,
     attachments: List<PendingAttachment>,
-    models: List<ModelOption>,
+    models: List<ModelOptionDto>,
     selectedModelId: String,
     thinkingEffort: ThinkingLevel,
     submittingInteractions: Set<String>,
@@ -196,7 +196,7 @@ fun ChatScreen(
                                         ratio = contextRatio,
                                         color = when {
                                             chat.compacting -> scheme.primary
-                                            contextRatio >= OrchConstants.COMPACTION_THRESHOLD_PCT / 100f -> scheme.error
+                                            contextRatio >= clientConstants.compactionThresholdPct / 100f -> scheme.error
                                             else -> scheme.onSurfaceVariant
                                         }
                                     )
@@ -259,8 +259,8 @@ fun ChatScreen(
                     Composer(
                         conversationKey = chat.conversationKey,
                         placeholder = when {
-                            chat.loading -> "Loading run…"
-                            chat.loadFailed -> "This run couldn't be loaded"
+                            chat.loading -> "Loading thread…"
+                            chat.loadFailed -> "This thread couldn't be loaded"
                             chat.streaming -> "Steer or ask…"
                             chat.threadId == null -> "Describe a task…"
                             else -> "Ask a follow-up…"
@@ -450,7 +450,7 @@ private fun RunEmptyState(
     when {
         chat.loading -> OrchCenteredLoader(modifier = modifier)
         chat.loadFailed -> OrchEmptyState(
-            title = "Couldn't load this run",
+            title = "Couldn't load this thread",
             body = chat.loadError,
             glyph = Symbols.Warning,
             isError = true,
@@ -463,7 +463,7 @@ private fun RunEmptyState(
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                 hour = LocalTime.now().hour
             }
-            val prompt = if (chat.workspaceName != OrchConstants.DEFAULT_WORKSPACE_LABEL) {
+            val prompt = if (chat.workspaceName != clientConstants.defaultWorkspaceLabel) {
                 "What should we build in ${chat.workspaceName}?"
             } else {
                 "What should we build?"

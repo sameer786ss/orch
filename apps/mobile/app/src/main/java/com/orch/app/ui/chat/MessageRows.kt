@@ -49,10 +49,6 @@ import com.orch.app.chat.PendingRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.protocol.TimelineBlock
-import com.orch.app.protocol.WorkedItem
-import com.orch.app.protocol.model.AttachmentInput
-import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
@@ -63,6 +59,12 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import kotlinx.coroutines.delay
+import uniffi.orch_protocol.AttachmentInputDto
+import uniffi.orch_protocol.CompactionStatus
+import uniffi.orch_protocol.TimelineBlockBody
+import uniffi.orch_protocol.WorkedItemDto
+import uniffi.orch_protocol.WorkedToolCallStatus
+import uniffi.orch_client.formatDurationSeconds
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -82,7 +84,7 @@ fun ChatRowView(
         is UserRow -> UserMessage(row)
         is WorkRow -> WorkLine(row, onOpenWork, onOpenFile)
         is TextRow -> SelectionContainer { ChatMarkdown(row.text) }
-        is CompactionRow -> CompactionLine(row.block)
+        is CompactionRow -> CompactionLine(row)
         is PendingRow -> ActiveStatusRow(label = row.label, modifier = Modifier.heightIn(min = 32.dp))
         is NoticeRow -> OrchNotice(text = row.text, isError = row.isError)
         is CopyRow -> TurnActions(row.text, ts = row.ts)
@@ -176,7 +178,7 @@ private fun UserMessage(row: UserRow) {
 }
 
 @Composable
-private fun SentAttachment(attachment: AttachmentInput) {
+private fun SentAttachment(attachment: AttachmentInputDto) {
     val scheme = MaterialTheme.colorScheme
     val mime = attachment.mime.trim().lowercase(Locale.ROOT)
     if (mime.startsWith("image/")) {
@@ -214,23 +216,23 @@ private fun SentAttachment(attachment: AttachmentInput) {
     }
 }
 
-internal fun liveWorkStatus(items: List<WorkedItem>): String {
+internal fun liveWorkStatus(items: List<WorkedItemDto>): String {
     for (i in items.indices.reversed()) {
         val item = items[i]
-        if (item is WorkedItem.ToolCall &&
-            (item.status == WorkedToolCallStatus.RUNNING || item.status == WorkedToolCallStatus.WAITING_APPROVAL)
+        if (item is WorkedItemDto.ToolCall &&
+            (item.v1.status == WorkedToolCallStatus.RUNNING || item.v1.status == WorkedToolCallStatus.WAITING_APPROVAL)
         ) {
-            val target = (item.display.filename ?: item.display.targetText ?: "")
+            val target = (item.v1.display.filename ?: item.v1.display.targetText ?: "")
                 .replace(Whitespace, " ")
                 .trim()
-            val prefix = if (item.status == WorkedToolCallStatus.WAITING_APPROVAL) {
+            val prefix = if (item.v1.status == WorkedToolCallStatus.WAITING_APPROVAL) {
                 "Waiting for approval"
             } else {
-                item.display.activeLabel
+                item.v1.display.activeLabel
             }
-            return if (target.isNotEmpty() && item.status != WorkedToolCallStatus.WAITING_APPROVAL) "$prefix $target" else prefix
+            return if (target.isNotEmpty() && item.v1.status != WorkedToolCallStatus.WAITING_APPROVAL) "$prefix $target" else prefix
         }
-        if (item is WorkedItem.Thought && item.finishedAt == null) {
+        if (item is WorkedItemDto.Thought && item.v1.finishedAt == null) {
             return "Thinking"
         }
     }
@@ -369,10 +371,11 @@ internal fun FileChip(
 }
 
 @Composable
-private fun CompactionLine(block: TimelineBlock.Compaction) {
+private fun CompactionLine(row: CompactionRow) {
     val scheme = MaterialTheme.colorScheme
-    val live = block.status == "running"
-    val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
+    val body = row.body
+    val live = body.status == CompactionStatus.RUNNING
+    val liveMs = rememberLiveDurationMs(live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = live)
     if (live) {
         ActiveStatusRow(
@@ -381,16 +384,16 @@ private fun CompactionLine(block: TimelineBlock.Compaction) {
         )
         return
     }
-    if (block.status == "failed") {
+    if (body.status == CompactionStatus.FAILED) {
         OrchNotice(text = "Context compaction failed", isError = true)
         return
     }
     val label = buildString {
-        append("Context compacted · ${formatTokenCount(block.tokensBefore)} → ${formatTokenCount(block.tokensAfter ?: 0L)}")
+        append("Context compacted · ${formatTokenCount(body.tokensBefore)} → ${formatTokenCount(body.tokensAfter ?: 0L)}")
         if (duration != null) append(" · $duration")
     }
-    val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
-    var expanded by rememberSaveable(block.id) { mutableStateOf(false) }
+    val summary = body.summary?.trim()?.takeIf { it.isNotEmpty() }
+    var expanded by rememberSaveable(row.id) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -466,20 +469,6 @@ private fun TurnActions(text: String, ts: Long?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-internal fun formatDurationSeconds(ms: Long?, live: Boolean = false): String? {
-    if (ms == null || ms < 0L) return null
-    if (ms < 1_000L) return if (live) null else "<1s"
-    val totalSec = (ms + 500L) / 1_000L
-    val hours = totalSec / 3_600L
-    val minutes = (totalSec % 3_600L) / 60L
-    val seconds = totalSec % 60L
-    return when {
-        hours > 0L -> if (minutes > 0L) "${hours}h ${minutes}m" else "${hours}h"
-        minutes > 0L -> if (seconds > 0L) "${minutes}m ${seconds}s" else "${minutes}m"
-        else -> "${seconds}s"
     }
 }
 

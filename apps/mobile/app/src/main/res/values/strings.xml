@@ -8,7 +8,7 @@
     <string name="close">Close</string>
     <string name="download">Download</string>
     <string name="search">Search</string>
-    <string name="add_to_run">Add to run</string>
+    <string name="add_to_run">Add to thread</string>
     <string name="new_workspace">New workspace</string>
     <string name="connected">Connected</string>
     <string name="waiting_for_you">Waiting for you</string>
@@ -27,7 +27,7 @@
     <string name="selected">Selected</string>
     <string name="files">Files</string>
     <string name="terminal">Terminal</string>
-    <string name="search_runs">Search runs</string>
-    <string name="new_run">New run</string>
-    <string name="connectors">Connectors</string>
+    <string name="search_runs">Search threads</string>
+    <string name="new_run">New conversation</string>
+    <string name="connectors">Integrations</string>
 </resources>

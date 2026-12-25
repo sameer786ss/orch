@@ -12,10 +12,10 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use futures_util::stream::{BoxStream, StreamExt};
 use orch_protocol::{
-    CLOUD_DEFAULT_WORKSPACE, COMMAND_FOREGROUND_TIMEOUT_MS, DirEntryDto, E2B_IDLE_PAUSE_SECS,
-    E2B_SANDBOX_SAFETY_TIMEOUT_SECS, FileContentResponseDto, MAX_ATTACHMENT_SOURCE_BYTES,
-    MAX_DIR_ENTRIES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES, OrchError, OrchResult, SKIP_DIRS,
-    classify_viewer_kind, is_vision_mime,
+    CLOUD_DEFAULT_WORKSPACE, CLOUD_WORKSPACE_ROOT, COMMAND_FOREGROUND_TIMEOUT_MS, DirEntryDto,
+    E2B_IDLE_PAUSE_SECS, E2B_SANDBOX_SAFETY_TIMEOUT_SECS, FileContentResponseDto,
+    MAX_ATTACHMENT_SOURCE_BYTES, MAX_DIR_ENTRIES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES,
+    OrchError, OrchResult, SKIP_DIRS, classify_viewer_kind, is_vision_mime,
 };
 use orch_storage::{Storage, UpsertWorkspaceInput};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -36,7 +36,6 @@ use crate::types::{
 };
 
 pub const SANDBOX_USER: &str = "user";
-pub const E2B_WORKSPACE_ROOT: &str = "/home/user/workspace";
 const E2B_API_BASE: &str = "https://api.e2b.app";
 const ENVD_PORT: u16 = 49983;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
@@ -53,7 +52,6 @@ pub struct CloudE2bConfig {
     pub max_leases_total: usize,
 }
 
-/// Connection details for one running E2B sandbox and its envd daemon.
 #[derive(Debug, Clone)]
 pub struct E2bSandboxHandle {
     pub sandbox_id: String,
@@ -143,7 +141,6 @@ fn parse_process_event(payload: &[u8]) -> OrchResult<Vec<ProcessEvent>> {
         }
     }
     if let Some(end) = event.end {
-        // proto3 JSON omits `exited` when false: the process was killed by a signal.
         let exit_code = if end.exited { end.exit_code } else { -1 };
         let message = end.error.or_else(|| (!end.exited).then_some(end.status).flatten());
         out.push(ProcessEvent::End { exit_code, message });
@@ -163,14 +160,12 @@ fn encode_connect_frame(payload: &Value) -> OrchResult<Vec<u8>> {
     Ok(out.to_vec())
 }
 
-/// Server-streaming Connect response from envd, decoded into process events.
 struct ProcessStream {
     body: BoxStream<'static, reqwest::Result<Bytes>>,
     buf: BytesMut,
 }
 
 impl ProcessStream {
-    /// Next batch of events, or `None` when the stream ended.
     async fn next(&mut self) -> Option<OrchResult<Vec<ProcessEvent>>> {
         loop {
             match self.decode_frames() {
@@ -209,7 +204,6 @@ impl ProcessStream {
     }
 }
 
-/// Output of a short-lived command, each stream capped at `MAX_SYNC_OUTPUT_BYTES`.
 #[derive(Debug, Clone)]
 pub struct E2bCommandOutput {
     pub exit_code: i32,
@@ -329,7 +323,6 @@ impl E2bSandboxHandle {
 
     pub async fn pause(&self) -> OrchResult<()> {
         let status = self.api_post("/pause", None, "E2B pause").await?;
-        // 409: already paused.
         if !status.is_success() && status != reqwest::StatusCode::CONFLICT {
             return Err(OrchError::upstream(format!("E2B pause HTTP {status}")));
         }
@@ -340,7 +333,6 @@ impl E2bSandboxHandle {
         kill_sandbox_by_id(&self.http, &self.api_key, &self.sandbox_id).await
     }
 
-    /// `Some((is_dir, size))` for an existing path, `None` when it does not exist.
     pub async fn stat_path(&self, path: &str) -> OrchResult<Option<(bool, usize)>> {
         let resp = self
             .http
@@ -372,7 +364,6 @@ impl E2bSandboxHandle {
         Ok(Some((is_dir, size)))
     }
 
-    /// Reads at most `max_bytes` of a file. Returns the bytes and the total file size.
     pub async fn read_file_bounded(&self, path: &str, max_bytes: usize) -> OrchResult<(Vec<u8>, usize)> {
         let (is_dir, total_size) = self
             .stat_path(path)
@@ -491,7 +482,6 @@ impl E2bSandboxHandle {
         payload
     }
 
-    /// Runs a short command to completion.
     pub async fn run_command_sync(&self, command: &str, cwd: &str, timeout: Duration) -> OrchResult<E2bCommandOutput> {
         let (_, early, mut stream) = self
             .start_process(Self::process_payload(command, cwd, None), Some(timeout))
@@ -557,7 +547,6 @@ impl E2bSandboxHandle {
                     }
                 }
             }
-            // Stream closed without an end event (connection lost or sandbox paused).
             entry.mark_exited(-1);
         });
         Ok(())
@@ -659,7 +648,6 @@ struct SandboxLease {
 }
 
 impl SandboxLease {
-    /// Records activity; returns `true` when the sandbox timeout should be extended.
     fn touch(&self, now_ms: u64) -> bool {
         self.last_used_ms.store(now_ms, Ordering::Relaxed);
         let prev = self.last_bump_ms.load(Ordering::Relaxed);
@@ -690,7 +678,6 @@ fn lease_key(user_id: &str, workspace_uri: &str) -> String {
 
 type ProvisionFuture = Shared<BoxFuture<'static, OrchResult<E2bSandboxHandle>>>;
 
-/// Owns E2B sandboxes per (user, workspace): provisioning, idle pausing, capacity and pins.
 pub struct CloudE2bManager {
     config: CloudE2bConfig,
     http: reqwest::Client,
@@ -710,7 +697,6 @@ impl std::fmt::Debug for CloudE2bManager {
     }
 }
 
-/// Keeps a workspace's sandbox running while held (active run or open terminal).
 pub struct SandboxPin {
     manager: Arc<CloudE2bManager>,
     key: String,
@@ -785,13 +771,11 @@ impl CloudE2bManager {
         }
     }
 
-    /// Forgets a lease after envd errors so the next call reconnects or recreates the sandbox.
     fn invalidate(&self, user_id: &str, workspace_uri: &str, sandbox_id: &str) {
         self.leases
             .remove_if(&lease_key(user_id, workspace_uri), |_, l| l.sandbox.sandbox_id == sandbox_id);
     }
 
-    /// Returns the workspace's sandbox, resuming or creating it once even under concurrent callers.
     pub async fn sandbox_for(
         self: &Arc<Self>,
         user_id: &str,
@@ -816,7 +800,6 @@ impl CloudE2bManager {
                 v.insert(shared.clone());
                 let manager = Arc::clone(self);
                 let (uid, uri) = (user_id.to_string(), workspace_uri.to_string());
-                // Detached: a disconnecting caller must not cancel provisioning for other waiters.
                 tokio::spawn(async move {
                     let res = manager.provision(&uid, &uri, &key, init_git).await;
                     manager.inflight.remove(&key);
@@ -912,7 +895,6 @@ impl CloudE2bManager {
         Ok(sandbox)
     }
 
-    /// Resumes a paused sandbox. `None` when E2B no longer has it.
     async fn resume_sandbox(&self, sandbox_id: &str) -> OrchResult<Option<E2bSandboxHandle>> {
         let resp = self
             .http
@@ -963,7 +945,7 @@ impl CloudE2bManager {
         repo_url: Option<&str>,
         init_git: bool,
     ) -> OrchResult<()> {
-        let root = shell_quote(E2B_WORKSPACE_ROOT);
+        let root = shell_quote(CLOUD_WORKSPACE_ROOT);
         let safe_dir = format!(
             "(git config --global --get-all safe.directory | grep -Fxq {root}) || git config --global --add safe.directory {root}"
         );
@@ -994,7 +976,6 @@ impl CloudE2bManager {
         Ok(())
     }
 
-    /// Pauses least-recently-used, unpinned sandboxes until a new one fits under the caps.
     async fn make_room(&self, user_id: &str, key: &str) -> OrchResult<()> {
         let mut candidates: Vec<(String, Arc<SandboxLease>)> = self
             .leases
@@ -1066,7 +1047,6 @@ impl CloudE2bManager {
         }
     }
 
-    /// Destroys a workspace's sandbox (workspace deletion).
     pub async fn kill_sandbox(
         &self,
         user_id: &str,
@@ -1096,7 +1076,6 @@ impl CloudE2bManager {
         Ok(())
     }
 
-    /// Stops the idle sweep and pauses every leased sandbox (server shutdown).
     pub async fn pause_all(&self) {
         self.sweep_stop.store(true, Ordering::Relaxed);
         let leases: Vec<Arc<SandboxLease>> = self.leases.iter().map(|e| Arc::clone(e.value())).collect();
@@ -1110,7 +1089,6 @@ impl CloudE2bManager {
     }
 }
 
-/// Workspace tools backed by the user's E2B sandbox. Holding a driver pins the sandbox.
 #[derive(Clone)]
 pub struct E2bExecDriver {
     user_id: String,
@@ -1134,7 +1112,7 @@ fn confine_path(input: &str) -> OrchResult<String> {
     let combined = if raw.starts_with('/') {
         raw
     } else {
-        format!("{E2B_WORKSPACE_ROOT}/{raw}")
+        format!("{CLOUD_WORKSPACE_ROOT}/{raw}")
     };
     let mut stack: Vec<&str> = Vec::new();
     for seg in combined.split('/') {
@@ -1147,18 +1125,18 @@ fn confine_path(input: &str) -> OrchResult<String> {
         }
     }
     let resolved = format!("/{}", stack.join("/"));
-    if resolved == E2B_WORKSPACE_ROOT || resolved.starts_with(&format!("{E2B_WORKSPACE_ROOT}/")) {
+    if resolved == CLOUD_WORKSPACE_ROOT || resolved.starts_with(&format!("{CLOUD_WORKSPACE_ROOT}/")) {
         Ok(resolved)
     } else {
         Err(OrchError::bad_request(format!(
-            "Path \"{input}\" is outside the workspace ({E2B_WORKSPACE_ROOT}); use a relative path"
+            "Path \"{input}\" is outside the workspace ({CLOUD_WORKSPACE_ROOT}); use a relative path"
         )))
     }
 }
 
 fn to_rel_path(abs_path: &str) -> String {
     abs_path
-        .strip_prefix(E2B_WORKSPACE_ROOT)
+        .strip_prefix(CLOUD_WORKSPACE_ROOT)
         .map(|rest| rest.trim_start_matches('/'))
         .filter(|rest| !rest.is_empty())
         .unwrap_or(".")
@@ -1188,7 +1166,6 @@ impl E2bExecDriver {
             .await
     }
 
-    /// Drops the lease after upstream failures so the next call reconnects.
     fn checked<T>(&self, sandbox: &E2bSandboxHandle, res: OrchResult<T>) -> OrchResult<T> {
         if matches!(res, Err(OrchError::Upstream(_))) {
             self.manager
@@ -1315,7 +1292,7 @@ impl E2bExecDriver {
         );
         let sb = self.sandbox().await?;
         let res = sb
-            .run_command_sync(&cmd, E2B_WORKSPACE_ROOT, Duration::from_secs(25))
+            .run_command_sync(&cmd, CLOUD_WORKSPACE_ROOT, Duration::from_secs(25))
             .await;
         let res = self.checked(&sb, res)?;
         if res.exit_code == 3 {
@@ -1374,12 +1351,12 @@ impl E2bExecDriver {
             .join(" ");
         let cmd = format!(
             "cd {} && grep {args} | head -n {}",
-            shell_quote(E2B_WORKSPACE_ROOT),
+            shell_quote(CLOUD_WORKSPACE_ROOT),
             MAX_SEARCH_RESULTS + 1
         );
         let sb = self.sandbox().await?;
         let res = sb
-            .run_command_sync(&cmd, E2B_WORKSPACE_ROOT, Duration::from_secs(25))
+            .run_command_sync(&cmd, CLOUD_WORKSPACE_ROOT, Duration::from_secs(25))
             .await;
         let res = self.checked(&sb, res)?;
         if res.stdout.trim().is_empty() && !res.stderr.trim().is_empty() {

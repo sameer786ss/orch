@@ -34,9 +34,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.normalizeWorkspacePath
-import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.components.IconTone
 import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.components.OrchField
@@ -55,11 +53,13 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
+import uniffi.orch_protocol.ThreadSummaryDto
+import uniffi.orch_protocol.WorkspaceRefDto
 
 @Composable
 fun WorkspacesScreen(
-    workspaces: List<WorkspaceRef>,
-    sessions: List<ThreadSummary>,
+    workspaces: List<WorkspaceRefDto>,
+    sessions: List<ThreadSummaryDto>,
     deletingWorkspaceUri: String?,
     loadFailed: Boolean,
     loading: Boolean,
@@ -75,7 +75,7 @@ fun WorkspacesScreen(
     val scheme = MaterialTheme.colorScheme
     val entries = remember(workspaces) { workspaceEntries(workspaces) }
     val activity = remember(sessions, entries) { workspaceActivity(sessions, entries) }
-    val deletingKey = remember(deletingWorkspaceUri) { deletingWorkspaceUri?.let { normalizeWorkspacePath(it) } }
+    val deletingKey = remember(deletingWorkspaceUri) { deletingWorkspaceUri?.let { normalizeWorkspaceUri(it) } }
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingEntry = remember(entries, pendingDelete) { entries.findEntry(pendingDelete) }
     val listState = rememberLazyListState()

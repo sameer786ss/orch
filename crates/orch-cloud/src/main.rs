@@ -18,8 +18,7 @@ use axum::{Extension, Router};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use orch_exec::{
-    CloudE2bManager, E2B_WORKSPACE_ROOT, E2bExecDriver, E2bSandboxHandle, ExecBackend, FileWrittenCallback,
-    SandboxPin,
+    CloudE2bManager, E2bExecDriver, E2bSandboxHandle, ExecBackend, FileWrittenCallback, SandboxPin,
 };
 use orch_gateway::{
     BudgetService, CloudAuthService, CloudGateways, CloudPushService, GatewayModuleState, SESSION_COOKIE_NAME,
@@ -29,10 +28,10 @@ use orch_harness::{HarnessRuntimeHooks, LlmEndpointConfig, OrchHarness, TurnUsag
 use orch_http::{OrchHttpHost, create_orch_http_router, init_tracing};
 use orch_protocol::{
     ALLOWED_CORS_ORIGINS, AuthUserDto, BudgetStatusDto, CLOUD_DEFAULT_WORKSPACE, CLOUD_WORKSPACE_PREFIX,
-    GEMINI_OPENAI_BASE_URL, InteractionDto, NVIDIA_BASE_URL, ORCH_VERSION, OrchError, OrchResult,
-    RegisterWorkspaceRequestDto, RunInfoDto, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
-    TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, ThreadStatusDto, UserEventPayload,
-    WorkspaceRefDto, error_codes, new_id,
+    CLOUD_WORKSPACE_ROOT, GEMINI_OPENAI_BASE_URL, InteractionDto, NVIDIA_BASE_URL, ORCH_VERSION,
+    OrchError, OrchResult, RegisterWorkspaceRequestDto, RunInfoDto, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS,
+    TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, ThreadStatusDto,
+    UserEventPayload, WorkspaceRefDto, error_codes, new_id,
 };
 use orch_storage::{Storage, StoredThreadRecord, UpsertWorkspaceInput};
 use serde::Deserialize;
@@ -43,14 +42,11 @@ use crate::notify::{notify_systemd, spawn_watchdog};
 
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 const WS_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// How long in-flight HTTP requests may take to finish after shutdown starts.
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long active runs get to persist their final state.
 const RUN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 type CloudHarness = OrchHarness<CloudHooks, CloudGateways>;
 
-/// Services shared by the harness hooks and the HTTP host.
 #[derive(Clone)]
 struct CloudServices {
     events: Arc<UserEventHub>,
@@ -172,7 +168,6 @@ impl OrchHttpHost for CloudHost {
         &self.shutdown
     }
 
-    /// Bearer ID tokens (apps) take precedence over the web session cookie.
     async fn authenticate(&self, parts: &Parts) -> OrchResult<AuthUserDto> {
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
             let raw = value
@@ -223,7 +218,6 @@ impl OrchHttpHost for CloudHost {
         })
     }
 
-    /// Provisions the sandbox in the background so `git init` is done before the first run.
     fn workspace_registered(&self, user_id: &str, workspace: &WorkspaceRefDto, init_git: bool) {
         if !init_git {
             return;
@@ -265,7 +259,6 @@ struct TerminalQuery {
     rows: Option<u16>,
 }
 
-/// Interactive shell in the workspace sandbox. Runs behind the API guard.
 async fn terminal_ws(
     State(host): State<Arc<CloudHost>>,
     Extension(user): Extension<AuthUserDto>,
@@ -273,8 +266,6 @@ async fn terminal_ws(
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> OrchResult<Response> {
-    // Browsers send cookies on cross-site WebSocket handshakes, so only our own web apps may connect.
-    // Native clients send no Origin.
     if let Some(origin) = headers.get(header::ORIGIN)
         && !origin.to_str().is_ok_and(|o| ALLOWED_CORS_ORIGINS.contains(&o))
     {
@@ -322,7 +313,7 @@ async fn serve_terminal(
     shutdown: CancellationToken,
 ) {
     let (mut tx, mut rx) = socket.split();
-    let mut pty = match sandbox.create_pty(cols, rows, E2B_WORKSPACE_ROOT).await {
+    let mut pty = match sandbox.create_pty(cols, rows, CLOUD_WORKSPACE_ROOT).await {
         Ok(pty) => pty,
         Err(err) => {
             tracing::warn!(error = %err, sandbox_id = sandbox.sandbox_id, "failed to open terminal");
@@ -486,8 +477,6 @@ async fn run(config: CloudConfig) -> OrchResult<()> {
         }
     }
 
-    // Stop accepting and end event streams, let in-flight requests finish, then stop runs,
-    // pause sandboxes and close the pool.
     notify_systemd("STOPPING=1");
     tracing::info!("shutting down orch-cloud");
     shutdown.cancel();
@@ -510,7 +499,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Initialized before the runtime so panics on any worker thread are captured.
     let _sentry = sentry::init(
         sentry::ClientOptions::new()
             .dsn(config.sentry_dsn.as_str())

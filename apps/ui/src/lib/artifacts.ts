@@ -1,4 +1,4 @@
-import { basenameOfPath, fileExt } from "@orch/api-client";
+import { basenameOfPath, fileExt } from "@orch/api-client/core";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler } from "./authReset";
@@ -17,10 +17,7 @@ export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
 
 function resolveArtifactKind(filePath: string): ArtifactKind {
   const ext = fileExt(filePath);
-  if (ext === "pdf") return "pdf";
-  if (ext === "docx") return "docx";
-  if (ext === "xlsx") return "xlsx";
-  if (ext === "pptx") return "pptx";
+  if (ext === "pdf" || ext === "docx" || ext === "xlsx" || ext === "pptx") return ext;
   return "file";
 }
 

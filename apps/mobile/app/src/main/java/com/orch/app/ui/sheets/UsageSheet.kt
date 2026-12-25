@@ -15,7 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.OrchConstants
+import com.orch.app.data.clientConstants
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchWavyProgress
@@ -30,7 +30,7 @@ fun UsageSheet(
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val threshold = OrchConstants.COMPACTION_THRESHOLD_PCT / 100f
+    val threshold = clientConstants.compactionThresholdPct / 100f
     OrchSheet(onDismiss = onDismiss) { actions ->
         OrchSheetHeader(title = "Context", onClose = actions.close)
         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
@@ -59,9 +59,9 @@ fun UsageSheet(
             Spacer(Modifier.height(14.dp))
             Text(
                 text = if (compacting) {
-                    "Compacting now. Older turns are summarized so the run can keep going."
+                    "Compacting now. Older turns are summarized so the thread can keep going."
                 } else {
-                    "Orch summarizes older turns automatically at ${OrchConstants.COMPACTION_THRESHOLD_PCT}%. Your messages and files are kept."
+                    "Orch summarizes older turns automatically at ${clientConstants.compactionThresholdPct}%. Your messages and files are kept."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,

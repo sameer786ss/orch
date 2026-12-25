@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,11 +40,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.chat.WorkRow
-import com.orch.app.chat.isWriteTool
-import com.orch.app.protocol.WorkedItem
-import com.orch.app.protocol.model.ToolDisplay
-import com.orch.app.protocol.model.ToolIcon
-import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchExpandable
 import com.orch.app.ui.components.OrchLoader
@@ -55,21 +49,17 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import uniffi.orch_client.isWriteToolName
+import uniffi.orch_protocol.ToolDisplayDto
+import uniffi.orch_protocol.ToolIcon
+import uniffi.orch_protocol.WorkedItemDto
+import uniffi.orch_protocol.WorkedThoughtItemDto
+import uniffi.orch_protocol.WorkedToolCallItemDto
+import uniffi.orch_protocol.WorkedToolCallStatus
+import uniffi.orch_client.formatDurationSeconds
 import java.util.Locale
 
 private val WorkWhitespace = Regex("\\s+")
-
-private fun stringifyElement(el: JsonElement?): String = when (el) {
-    null, JsonNull -> ""
-    is JsonPrimitive -> el.contentOrNull ?: el.toString()
-    else -> el.toString()
-}
 
 @Composable
 fun WorkPanelContent(
@@ -105,11 +95,16 @@ fun WorkPanelContent(
                     contentPadding = PaddingValues(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
+                    itemsIndexed(row.items, key = { _, item ->
+                        when (item) {
+                            is WorkedItemDto.Thought -> item.v1.id
+                            is WorkedItemDto.ToolCall -> item.v1.id
+                        }
+                    }) { index, item ->
                         val isLast = index == row.items.lastIndex
                         when (item) {
-                            is WorkedItem.Thought -> ThoughtStep(item, isLast)
-                            is WorkedItem.ToolCall -> ToolStep(item, isLast, connectorIcons, onOpenFile)
+                            is WorkedItemDto.Thought -> ThoughtStep(item.v1, isLast)
+                            is WorkedItemDto.ToolCall -> ToolStep(item.v1, isLast, connectorIcons, onOpenFile)
                         }
                     }
                 }
@@ -184,7 +179,7 @@ private fun StepIcon(
 }
 
 @Composable
-private fun ThoughtStep(item: WorkedItem.Thought, isLast: Boolean) {
+private fun ThoughtStep(item: WorkedThoughtItemDto, isLast: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val active = item.finishedAt == null
     val hasContent = item.text.isNotBlank()
@@ -255,8 +250,8 @@ private fun StepHeader(
     }
 }
 
-private fun toolGlyph(call: WorkedItem.ToolCall): String = when (call.display.icon) {
-    ToolIcon.FILE -> if (isWriteTool(call.toolName)) Symbols.Edit else Symbols.Visibility
+private fun toolGlyph(call: WorkedToolCallItemDto): String = when (call.display.icon) {
+    ToolIcon.FILE -> if (isWriteToolName(call.toolName)) Symbols.Edit else Symbols.Visibility
     ToolIcon.FOLDER -> Symbols.FolderOpen
     ToolIcon.TERMINAL -> Symbols.Terminal
     ToolIcon.SEARCH -> Symbols.Search
@@ -268,18 +263,15 @@ private fun toolGlyph(call: WorkedItem.ToolCall): String = when (call.display.ic
 
 @Composable
 private fun ToolStep(
-    item: WorkedItem.ToolCall,
+    item: WorkedToolCallItemDto,
     isLast: Boolean,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-    val hasOutput = when (val result = item.result) {
-        null, JsonNull -> false
-        is JsonPrimitive -> !result.contentOrNull.isNullOrBlank()
-        else -> true
-    }
+    val output = item.result?.trim().orEmpty()
+    val hasOutput = output.isNotEmpty()
     val display = item.display
     val waiting = item.status == WorkedToolCallStatus.WAITING_APPROVAL
     val running = item.status == WorkedToolCallStatus.RUNNING || waiting
@@ -320,9 +312,6 @@ private fun ToolStep(
                     }
                 }
                 OrchExpandable(visible = expanded && hasOutput) {
-                    val output by produceState("", item.result) {
-                        value = withContext(Dispatchers.Default) { stringifyElement(item.result).trim() }
-                    }
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -352,7 +341,7 @@ private fun ToolStep(
 
 @Composable
 private fun StepTarget(
-    display: ToolDisplay,
+    display: ToolDisplayDto,
     onOpenFile: (String) -> Unit,
     modifier: Modifier
 ) {

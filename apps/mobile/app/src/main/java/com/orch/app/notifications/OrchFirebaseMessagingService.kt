@@ -19,11 +19,9 @@ import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
 import com.orch.app.data.AuthManager
+import com.orch.app.data.OrchJson
+import com.orch.app.data.runCoreCatching
 import io.sentry.Sentry
-import com.orch.app.protocol.OrchJson
-import com.orch.app.protocol.model.PushPlatform
-import com.orch.app.protocol.model.PushRegisterRequest
-import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,14 +43,11 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return
         serviceScope.launch {
-            runCatchingSuspend {
+            runCoreCatching {
                 withTimeout(10_000L) {
-                    auth.api.registerPush(
-                        PushRegisterRequest(
-                            platform = PushPlatform.ANDROID_FCM,
-                            fcmToken = token,
-                            deviceLabel = Build.MODEL,
-                        )
+                    auth.api.registerPushToken(
+                        fcmToken = token,
+                        deviceLabel = Build.MODEL
                     )
                 }
             }.onFailure { err ->
@@ -312,7 +307,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         val builder = NotificationCompat.Builder(this, OrchApplication.CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(accent)
-            .setContentTitle(title.ifBlank { "Orch run" })
+            .setContentTitle(title.ifBlank { "Orch thread" })
             .setContentText(progressText)
             .setSubText(workspaceLabel.takeIf { it.isNotBlank() })
             .setShortCriticalText("$done/${steps.size}")

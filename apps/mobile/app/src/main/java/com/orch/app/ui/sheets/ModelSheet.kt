@@ -18,8 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchSegmentedControl
@@ -28,10 +26,12 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
+import uniffi.orch_protocol.ModelOptionDto
+import uniffi.orch_protocol.ThinkingLevel
 
 @Composable
 fun ModelSheet(
-    models: List<ModelOption>,
+    models: List<ModelOptionDto>,
     selectedId: String,
     thinkingEffort: ThinkingLevel,
     onSelectModel: (String) -> Unit,
@@ -101,7 +101,7 @@ fun ModelSheet(
     }
 }
 
-private fun modelDetails(model: ModelOption): String = buildList {
+private fun modelDetails(model: ModelOptionDto): String = buildList {
     if (model.contextWindow > 0L) add("${formatTokenCount(model.contextWindow, compactWhole = true)} context")
     if (model.vision) add("Vision")
     if (model.reasoning) add("Reasoning")
