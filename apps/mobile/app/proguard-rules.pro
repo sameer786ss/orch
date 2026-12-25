@@ -5,4 +5,4 @@
 -keep class com.orch.app.update.UpdateInstallReceiver { *; }
 -keep class com.sun.jna.** { *; }
 -dontwarn com.sun.jna.**
--keep class uniffi.orch_client.** { *; }
+-keep class uniffi.** { *; }
