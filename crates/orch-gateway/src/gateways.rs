@@ -111,6 +111,16 @@ fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+fn composio_tool_name(tool: &Map<String, Value>) -> Option<&str> {
+    tool.get("function")
+        .and_then(|f| f.get("name"))
+        .or_else(|| tool.get("slug"))
+        .or_else(|| tool.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
 /// Content length of an OpenAI chat chunk or response, used to estimate unreported usage.
 fn completion_chars(v: &Value) -> usize {
     let Some(choices) = v.get("choices").and_then(Value::as_array) else {
@@ -534,13 +544,18 @@ impl CloudGateways {
             .await
             .map_err(|e| OrchError::upstream(format!("Composio meta-tools failed: {e}")))?;
         let body = expect_json(resp, "Composio meta-tools").await?;
-        let tools = body
+        let mut tools: Vec<Map<String, Value>> = body
             .get("items")
             .or_else(|| body.get("tools"))
             .or(Some(&body))
             .and_then(Value::as_array)
             .map(|arr| arr.iter().filter_map(|v| v.as_object().cloned()).collect())
             .unwrap_or_default();
+        tools.sort_by(|a, b| {
+            composio_tool_name(a)
+                .unwrap_or_default()
+                .cmp(composio_tool_name(b).unwrap_or_default())
+        });
         Ok((session_id, tools))
     }
 
@@ -566,14 +581,17 @@ impl CloudGateways {
     pub async fn composio_meta_tools(&self, user_id: &str) -> OrchResult<ComposioMetaToolsResponseDto> {
         let ((session_id, tools), toolkits) =
             tokio::try_join!(self.session(user_id), self.list_toolkits(user_id))?;
+        let mut connected_toolkits: Vec<String> = toolkits
+            .into_iter()
+            .filter(|t| t.connected)
+            .map(|t| t.name)
+            .collect();
+        connected_toolkits.sort_unstable();
+        connected_toolkits.dedup();
         Ok(ComposioMetaToolsResponseDto {
             session_id: self.session_handle(user_id, &session_id),
             tools,
-            connected_toolkits: toolkits
-                .into_iter()
-                .filter(|t| t.connected)
-                .map(|t| t.name)
-                .collect(),
+            connected_toolkits,
         })
     }
 

@@ -284,17 +284,29 @@ fn fn_tool(name: &str, description: &str, parameters: Value) -> Value {
 
 #[must_use]
 pub fn build_core_tool_definitions() -> Vec<Value> {
-    let step_status = json!({ "type": "string", "enum": ["pending", "in_progress", "completed", "failed"] });
+    let step_status =
+        json!({ "type": "string", "enum": ["pending", "in_progress", "completed", "failed"] });
     vec![
         fn_tool(
             "view_file",
-            "Read a workspace file. Returns line-numbered text (optionally a startLine/endLine range) or, for images, attaches the image for vision models.",
+            "Read the contents of a workspace file without requiring user approval. Returns 1-based line-numbered text (or attaches image bytes directly for vision-capable models when given an image file). Always call this before editing an existing file or citing symbols, types, line numbers, or logic. Prefer targeted startLine/endLine windows on large files rather than reading huge files repeatedly, and prefer view_file over shell commands like cat, head, tail, or sed.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File path relative to the workspace root." },
-                    "startLine": { "type": "integer", "minimum": 1, "description": "1-based first line." },
-                    "endLine": { "type": "integer", "minimum": 1, "description": "1-based last line (inclusive)." }
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace root (no '..' escapes outside workspace)."
+                    },
+                    "startLine": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Optional 1-based starting line number for slice reading large files."
+                    },
+                    "endLine": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Optional 1-based inclusive ending line number; must be >= startLine."
+                    }
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -302,12 +314,18 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "write_file",
-            "Create a file or overwrite it with the given content.",
+            "Create a new file or completely overwrite an existing file atomically (automatically creates missing parent directories). Use this for brand-new files or full rewrites of small files. Never use write_file to make small edits to a large existing file—use replace_file_content or multi_replace_file_content instead so unrelated code and comments stay intact. Always inspect an existing path with view_file before overwriting it.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File path relative to the workspace root." },
-                    "content": { "type": "string", "description": "Complete file contents." }
+                    "path": {
+                        "type": "string",
+                        "description": "Target file path relative to the workspace root."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Complete, final file contents to write; never use placeholders or truncated snippets."
+                    }
                 },
                 "required": ["path", "content"],
                 "additionalProperties": false
@@ -315,13 +333,22 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "replace_file_content",
-            "Replace one exact, unique substring of a file.",
+            "Apply a single targeted, exact-match string replacement in an existing file. Preferred for localized edits. First inspect the file with view_file so target matches exact characters, indentation, newlines, and surrounding context verbatim. The target string must appear exactly once in the file; if zero or multiple matches exist, the edit fails—include more surrounding lines to make target unique, or use multi_replace_file_content for several disjoint regions.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File path relative to the workspace root." },
-                    "target": { "type": "string", "description": "Exact text to replace; must occur exactly once." },
-                    "replacement": { "type": "string", "description": "Replacement text." }
+                    "path": {
+                        "type": "string",
+                        "description": "Existing file path relative to the workspace root."
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Exact, contiguous character sequence to replace; must occur exactly once in the file."
+                    },
+                    "replacement": {
+                        "type": "string",
+                        "description": "Complete drop-in replacement text preserving indentation and unrelated lines."
+                    }
                 },
                 "required": ["path", "target", "replacement"],
                 "additionalProperties": false
@@ -329,19 +356,29 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "multi_replace_file_content",
-            "Apply several non-overlapping exact replacements to one file atomically.",
+            "Atomically apply two or more non-overlapping exact-match edits to different regions of a single existing file in one operation. Prefer this over multiple sequential replace_file_content calls when updating imports and body sections or multiple functions in the same file. Every edit's target must match verbatim (whitespace included), occur uniquely once, and never overlap another edit's span; all edits are validated before writing.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File path relative to the workspace root." },
+                    "path": {
+                        "type": "string",
+                        "description": "Existing file path relative to the workspace root."
+                    },
                     "edits": {
                         "type": "array",
                         "minItems": 1,
+                        "description": "Ordered list of non-overlapping exact replacements.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "target": { "type": "string", "description": "Exact text to replace; must occur exactly once." },
-                                "replacement": { "type": "string", "description": "Replacement text." }
+                                "target": {
+                                    "type": "string",
+                                    "description": "Exact unique text in the current file."
+                                },
+                                "replacement": {
+                                    "type": "string",
+                                    "description": "Exact replacement text for this block."
+                                }
                             },
                             "required": ["target", "replacement"],
                             "additionalProperties": false
@@ -354,26 +391,47 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "list_dir",
-            "List files and directories (respects .gitignore, skips build and dependency folders).",
+            "List files and subdirectories inside the workspace without requiring user approval. Automatically respects .gitignore and skips heavy generated or dependency directories (such as node_modules, target, dist, build, .git). Use this first when orienting yourself in an unfamiliar repo or verifying exact filenames before calling view_file. Prefer list_dir over shell ls or find.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Directory relative to the workspace root (default '.')." },
-                    "depth": { "type": "integer", "minimum": 1, "maximum": MAX_LIST_DEPTH, "description": "Traversal depth (default 2)." }
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path relative to workspace root (defaults to '.' when omitted)."
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_LIST_DEPTH,
+                        "description": "Recursive traversal depth from 1 to 4 (default 2)."
+                    }
                 },
                 "additionalProperties": false
             }),
         ),
         fn_tool(
             "search",
-            "Search file contents in the workspace (case-insensitive, up to 10 matches per file). Read-only, no approval needed.",
+            "Fast read-only text or regex search across workspace file contents without requiring user approval (case-insensitive, capped at 10 matches per file, respects ignore rules). Use this to locate symbol definitions, callers, config keys, strings, or error messages before editing or deleting code. Narrow broad queries with path or glob filters. Prefer search over shell grep or rg.",
             json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "minLength": 1, "description": "Text to find, or a regular expression when regex is true." },
-                    "path": { "type": "string", "description": "Directory to search, relative to the workspace root (default '.')." },
-                    "regex": { "type": "boolean", "description": "Treat query as a regular expression." },
-                    "glob": { "type": "string", "description": "Only search files matching this glob, e.g. '*.rs'." }
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Literal substring to match, or a regular expression pattern when regex is true."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Subdirectory or file path relative to workspace root to restrict scope (default '.')."
+                    },
+                    "regex": {
+                        "type": "boolean",
+                        "description": "Interpret query as a regular expression when true; otherwise literal case-insensitive text."
+                    },
+                    "glob": {
+                        "type": "string",
+                        "description": "Optional filename glob filter (e.g., '*.rs', '*.tsx', 'Cargo.toml')."
+                    }
                 },
                 "required": ["query"],
                 "additionalProperties": false
@@ -381,12 +439,19 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "run_command",
-            "Run a shell command in the workspace after user approval. Waits up to 30 seconds, then detaches and returns a commandId for command_status.",
+            "Execute a shell command inside the workspace for builds, typechecks, tests, linters, package managers, git operations, or scripts. Requires explicit user approval unless covered by a saved rule, so NEVER call run_command for read-only file inspection (use view_file, list_dir, search instead) and avoid destructive or interactive prompts (-y/non-interactive flags preferred). Always match shell syntax to the runtime Environment (PowerShell on Windows: avoid bash-only '&&' or 'export'; login shell on macOS/Linux). Waits up to 30 seconds for completion; longer commands detach and return a commandId to monitor via command_status.",
             json!({
                 "type": "object",
                 "properties": {
-                    "command": { "type": "string", "minLength": 1, "description": "Shell command to run." },
-                    "cwd": { "type": "string", "description": "Working directory relative to the workspace root." }
+                    "command": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Focused, non-interactive shell command matching the host OS shell."
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "Optional working directory relative to the workspace root (defaults to workspace root)."
+                    }
                 },
                 "required": ["command"],
                 "additionalProperties": false
@@ -394,12 +459,21 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "command_status",
-            "Get output and exit status of a detached command.",
+            "Poll stdout, stderr, running state, and exit code of a detached background command started by run_command. Use waitSecs (up to 30s) when waiting for a build or test suite to finish instead of rapid zero-wait polling loops. If a command appears stuck waiting for stdin or hangs indefinitely, use send_command_input or kill_command.",
             json!({
                 "type": "object",
                 "properties": {
-                    "commandId": { "type": "string", "minLength": 1 },
-                    "waitSecs": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Seconds to wait for completion." }
+                    "commandId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The commandId returned by a detached run_command call."
+                    },
+                    "waitSecs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30,
+                        "description": "Seconds to wait for completion before returning current output (0-30)."
+                    }
                 },
                 "required": ["commandId"],
                 "additionalProperties": false
@@ -407,13 +481,23 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "send_command_input",
-            "Write to the stdin of a running detached command, optionally closing it.",
+            "Write text to stdin of a still-running detached command (include trailing '\\n' to submit a line) and optionally close stdin (eof: true). Only use when a running process explicitly prompts for interactive input; verify current output with command_status first.",
             json!({
                 "type": "object",
                 "properties": {
-                    "commandId": { "type": "string", "minLength": 1 },
-                    "input": { "type": "string", "description": "Text to write; include '\\n' to press Enter." },
-                    "eof": { "type": "boolean", "description": "Close stdin after writing." }
+                    "commandId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Active commandId returned by run_command."
+                    },
+                    "input": {
+                        "type": "string",
+                        "description": "Exact stdin payload to write; append '\\n' to simulate pressing Enter."
+                    },
+                    "eof": {
+                        "type": "boolean",
+                        "description": "Close stdin after writing the input when true."
+                    }
                 },
                 "required": ["commandId", "input"],
                 "additionalProperties": false
@@ -421,24 +505,46 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "kill_command",
-            "Terminate a running detached command.",
+            "Terminate a running detached background command by commandId. Use when a dev server, watcher, or hung process is no longer needed or cannot recover.",
             json!({
                 "type": "object",
-                "properties": { "commandId": { "type": "string", "minLength": 1 } },
+                "properties": {
+                    "commandId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Running commandId to terminate."
+                    }
+                },
                 "required": ["commandId"],
                 "additionalProperties": false
             }),
         ),
         fn_tool(
             "web_search",
-            "Search the web (up to 5 results).",
+            "Search the public web (up to 5 results) for current documentation, library/API references, release notes, error messages, or external facts not present in the workspace. Use concise, specific queries and domain filters when checking official docs; never use it for workspace files.",
             json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "minLength": 1 },
-                    "topic": { "type": "string", "enum": ["general", "news", "finance"] },
-                    "includeDomains": { "type": "array", "items": { "type": "string" } },
-                    "excludeDomains": { "type": "array", "items": { "type": "string" } }
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Focused web search query."
+                    },
+                    "topic": {
+                        "type": "string",
+                        "enum": ["general", "news", "finance"],
+                        "description": "Search vertical (default general)."
+                    },
+                    "includeDomains": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional allowlist of domains to prioritize."
+                    },
+                    "excludeDomains": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional denylist of domains to exclude."
+                    }
                 },
                 "required": ["query"],
                 "additionalProperties": false
@@ -446,13 +552,25 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "ask_user",
-            "Ask the user a clarifying question and wait for the answer.",
+            "Pause execution to ask the user a concise clarifying question when requirements are genuinely ambiguous, irreversible, or require a user preference that cannot be inferred from code or config. Do not ask trivial questions you can verify directly by reading files. Provide up to 4 clear quick-reply options when discrete choices exist.",
             json!({
                 "type": "object",
                 "properties": {
-                    "question": { "type": "string", "minLength": 1 },
-                    "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1 }, "description": "Quick-reply options." },
-                    "allowFreeText": { "type": "boolean", "description": "Allow a typed answer besides the options (default true)." }
+                    "question": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Clear, specific question framed for an actionable answer."
+                    },
+                    "options": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "items": { "type": "string", "minLength": 1 },
+                        "description": "Up to 4 succinct quick-reply options."
+                    },
+                    "allowFreeText": {
+                        "type": "boolean",
+                        "description": "Allow the user to type a custom reply in addition to options (default true)."
+                    }
                 },
                 "required": ["question"],
                 "additionalProperties": false
@@ -460,14 +578,23 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "update_status",
-            "Maintain the task checklist shown above the user's input. 'set' replaces all steps, 'add' appends, 'update' edits steps or the title, 'remove' deletes steps, 'clear' hides it.",
+            "Update the live multi-step checklist displayed above the user's composer during complex tasks. Use 'set' to initialize or replace all steps, 'add' to append steps, 'update' to advance a step status or title (keep only the active step 'in_progress' and mark finished ones 'completed' or 'failed'), 'remove' to prune obsolete steps, and 'clear' to dismiss the checklist once the task finishes or fails.",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["set", "add", "update", "remove", "clear"] },
-                    "title": { "type": "string", "minLength": 1 },
+                    "action": {
+                        "type": "string",
+                        "enum": ["set", "add", "update", "remove", "clear"],
+                        "description": "Checklist mutation to perform."
+                    },
+                    "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional overall checklist title shown in the header."
+                    },
                     "steps": {
                         "type": "array",
+                        "description": "Step objects for 'set', 'add', or batch 'update'.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -479,9 +606,21 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
                             "additionalProperties": false
                         }
                     },
-                    "stepId": { "type": "string", "minLength": 1 },
-                    "stepIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                    "stepTitle": { "type": "string", "minLength": 1 },
+                    "stepId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Single step ID for 'update' or 'remove'."
+                    },
+                    "stepIds": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 },
+                        "description": "List of step IDs for batch 'remove'."
+                    },
+                    "stepTitle": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "New title when using 'add' or single-step 'update'."
+                    },
                     "stepStatus": step_status
                 },
                 "required": ["action"],
@@ -491,14 +630,19 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// Converts Composio meta-tools to OpenAI function tools; returns (definitions, names).
+/// Converts Composio meta-tools to OpenAI function tools; returns `(name, definition)` pairs sorted deterministically.
 #[must_use]
 pub fn normalize_composio_tools(raw_tools: &[Map<String, Value>]) -> Vec<(String, Value)> {
-    raw_tools
+    let mut normalized: Vec<(String, Value)> = raw_tools
         .iter()
         .filter_map(|t| {
             if t.get("type").and_then(Value::as_str) == Some("function")
-                && let Some(name) = t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str)
+                && let Some(name) = t
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
             {
                 return Some((name.to_string(), Value::Object(t.clone())));
             }
@@ -519,7 +663,9 @@ pub fn normalize_composio_tools(raw_tools: &[Map<String, Value>]) -> Vec<(String
                 .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
             Some((name.to_string(), fn_tool(name, description, params)))
         })
-        .collect()
+        .collect();
+    normalized.sort_by(|a, b| a.0.cmp(&b.0));
+    normalized
 }
 
 /// Parses a tool call's JSON arguments; the model must send a JSON object.
