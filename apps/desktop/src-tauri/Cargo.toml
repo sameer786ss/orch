@@ -26,7 +26,7 @@ orch-protocol = { path = "../../../crates/orch-protocol", features = ["axum"] }
 orch-storage = { path = "../../../crates/orch-storage" }
 portable-pty.workspace = true
 reqwest.workspace = true
-sentry.workspace = true
+sentry = { workspace = true, features = ["minidump"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
