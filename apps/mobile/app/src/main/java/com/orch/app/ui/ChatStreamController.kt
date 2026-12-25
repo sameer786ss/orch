@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +28,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import uniffi.orch_client.ClientAttachmentCandidate
 import uniffi.orch_client.ClientTranscriptionHandle
 import uniffi.orch_client.TimelineEngine
@@ -35,6 +36,7 @@ import uniffi.orch_client.validateAttachments
 import uniffi.orch_protocol.ApprovalDecision
 import uniffi.orch_protocol.ClientLimitsDto
 import uniffi.orch_protocol.CompactionStatus
+import uniffi.orch_protocol.ModelModalitiesDto
 import uniffi.orch_protocol.ModelOptionDto
 import uniffi.orch_protocol.RunStatus
 import uniffi.orch_protocol.ThinkingLevel
@@ -82,12 +84,14 @@ class ChatStreamController(
     private var dictationDrainJob: Job? = null
     private var dictationElapsedJob: Job? = null
 
-    private fun activeLimits(): ClientLimitsDto = limits ?: ClientLimitsDto(
-        maxAttachmentFileBytes = clientConstants.maxAttachmentSourceBytes,
-        maxAttachmentTotalBytes = clientConstants.maxAttachmentTotalBytes,
-        maxAttachmentCount = clientConstants.maxAttachmentCount,
-        imageExtensions = clientConstants.imageAttachmentExtensions,
-    )
+    private fun activeLimits(): ClientLimitsDto = limits ?: clientConstants.attachmentLimits
+
+    fun selectedModalities(): ModelModalitiesDto {
+        val selectedId = modelUi.value.selectedModelId
+        return modelUi.value.models.firstOrNull { it.id == selectedId }?.modalities
+            ?: clientConstants.modelCatalog.firstOrNull { it.id == selectedId }?.modalities
+            ?: ModelModalitiesDto(image = false, file = false)
+    }
 
     private val timelineEngine = TimelineEngine()
     private var timelineRevision = 0L
@@ -292,6 +296,10 @@ class ChatStreamController(
                             appliedSeq = snap.snapshotSeq.toLong(),
                             promptTokens = snap.thread.lastPromptTokens,
                             cachedTokens = snap.thread.lastCachedTokens,
+                            totalInputTokens = snap.thread.totalInputTokens,
+                            totalOutputTokens = snap.thread.totalOutputTokens,
+                            totalReasoningTokens = snap.thread.totalReasoningTokens,
+                            totalCachedTokens = snap.thread.totalCachedTokens,
                             contextWindow = resolveContextWindow(snap.thread.modelId),
                             workspaceUri = snap.thread.workspaceUri,
                             workspaceLabel = snap.thread.workspaceLabel,
@@ -527,16 +535,12 @@ class ChatStreamController(
         val activeLimits = activeLimits()
         val existing = attachments.value.mapTo(HashSet()) { it.uri }
         scope.launch {
-            val described = withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri ->
-                    if (uri in existing) null else uploader.describe(uri, activeLimits)
-                }
+            val described = coroutineScope {
+                uris.filterNot { it in existing }.map { uri ->
+                    async(Dispatchers.IO) { uploader.describe(uri) }
+                }.awaitAll().filterNotNull()
             }
             if (conversationKey != chat.value.conversationKey || described.isEmpty()) return@launch
-            val selectedId = modelUi.value.selectedModelId
-            val modelSupportsVision = modelUi.value.models.firstOrNull { it.id == selectedId }?.vision
-                ?: clientConstants.modelCatalog.firstOrNull { it.id == selectedId }?.vision
-                ?: false
             val currentList = attachments.value
             val candidates = described.map { desc ->
                 ClientAttachmentCandidate(
@@ -552,7 +556,7 @@ class ChatStreamController(
                 existingTotalBytes = currentList.sumOf { it.size },
                 candidates = candidates,
                 limits = activeLimits,
-                supportsVision = modelSupportsVision,
+                modalities = selectedModalities(),
             )
             validation.errorMessage?.let(emitNotice)
             if (validation.acceptedIds.isNotEmpty()) {
@@ -598,6 +602,10 @@ class ChatStreamController(
                             taskStatus = ev.thread.taskStatus,
                             promptTokens = ev.thread.lastPromptTokens,
                             cachedTokens = ev.thread.lastCachedTokens,
+                            totalInputTokens = ev.thread.totalInputTokens,
+                            totalOutputTokens = ev.thread.totalOutputTokens,
+                            totalReasoningTokens = ev.thread.totalReasoningTokens,
+                            totalCachedTokens = ev.thread.totalCachedTokens,
                             appliedSeq = seq
                         )
                     }
@@ -674,6 +682,10 @@ class ChatStreamController(
                     state.copy(
                         promptTokens = ev.promptTokens,
                         cachedTokens = ev.cachedTokens,
+                        totalInputTokens = ev.totalInputTokens,
+                        totalOutputTokens = ev.totalOutputTokens,
+                        totalReasoningTokens = ev.totalReasoningTokens,
+                        totalCachedTokens = ev.totalCachedTokens,
                         contextWindow = ev.contextWindow,
                         appliedSeq = seq,
                     )

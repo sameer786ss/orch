@@ -1,14 +1,12 @@
 use orch_protocol::{
     AUDIO_EXTENSIONS, ApprovalDecision, AttachmentInputDto, BINARY_EXTENSIONS, CLOUD_DEFAULT_WORKSPACE,
     CLOUD_WORKSPACE_PREFIX, CLOUD_WORKSPACE_ROOT, CODE_MIME_TYPES, COMPACTION_THRESHOLD_PCT,
-    DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL,
-    DEFAULT_THREAD_TITLE, DEFAULT_WEB_APP_URL, DEFAULT_WORKSPACE_LABEL,
-    IMAGE_ATTACHMENT_EXTENSIONS, IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE,
-    MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_SOURCE_BYTES,
-    MAX_ATTACHMENT_TOTAL_BYTES, ModelOptionDto, ORCH_VERSION, PDF_EXTENSIONS,
-    TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
-    TerminalServerFrameDto, ThinkingLevel, TimelineBlockDto, VIDEO_EXTENSIONS, WorkedItemDto,
-    to_model_option_dtos,
+    ClientLimitsDto, DEFAULT_APP_URL, DEFAULT_CLOUD_API_URL, DEFAULT_MODEL_ID,
+    DEFAULT_THINKING_LEVEL, DEFAULT_THREAD_TITLE, DEFAULT_WEB_APP_URL, DEFAULT_WORKSPACE_LABEL,
+    IMAGE_VIEWER_EXTENSIONS, LOCAL_DEFAULT_WORKSPACE, MARKDOWN_EXTENSIONS, ModelOptionDto,
+    ORCH_VERSION, PDF_EXTENSIONS, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
+    TERMINAL_MIN_ROWS, TerminalServerFrameDto, ThinkingLevel, TimelineBlockDto, VIDEO_EXTENSIONS,
+    WorkedItemDto, client_limits_dto, to_model_option_dtos,
 };
 use serde::{Deserialize, Serialize};
 
@@ -193,9 +191,7 @@ pub enum ClientTimelineRow {
 pub struct ClientConstants {
     pub orch_version: String,
     pub compaction_threshold_pct: i64,
-    pub max_attachment_source_bytes: i64,
-    pub max_attachment_total_bytes: i64,
-    pub max_attachment_count: i64,
+    pub attachment_limits: ClientLimitsDto,
     pub terminal_min_cols: i32,
     pub terminal_max_cols: i32,
     pub terminal_min_rows: i32,
@@ -211,7 +207,6 @@ pub struct ClientConstants {
     pub default_app_url: String,
     pub default_model_id: String,
     pub default_thinking_level: ThinkingLevel,
-    pub image_attachment_extensions: Vec<String>,
     pub image_viewer_extensions: Vec<String>,
     pub video_extensions: Vec<String>,
     pub audio_extensions: Vec<String>,
@@ -228,9 +223,7 @@ pub fn get_client_constants() -> ClientConstants {
     ClientConstants {
         orch_version: ORCH_VERSION.to_string(),
         compaction_threshold_pct: COMPACTION_THRESHOLD_PCT,
-        max_attachment_source_bytes: MAX_ATTACHMENT_SOURCE_BYTES as i64,
-        max_attachment_total_bytes: MAX_ATTACHMENT_TOTAL_BYTES as i64,
-        max_attachment_count: MAX_ATTACHMENT_COUNT as i64,
+        attachment_limits: client_limits_dto(),
         terminal_min_cols: i32::from(TERMINAL_MIN_COLS),
         terminal_max_cols: i32::from(TERMINAL_MAX_COLS),
         terminal_min_rows: i32::from(TERMINAL_MIN_ROWS),
@@ -246,10 +239,6 @@ pub fn get_client_constants() -> ClientConstants {
         default_app_url: DEFAULT_APP_URL.to_string(),
         default_model_id: DEFAULT_MODEL_ID.to_string(),
         default_thinking_level: DEFAULT_THINKING_LEVEL,
-        image_attachment_extensions: IMAGE_ATTACHMENT_EXTENSIONS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
         image_viewer_extensions: IMAGE_VIEWER_EXTENSIONS
             .iter()
             .map(|s| (*s).to_string())

@@ -124,8 +124,15 @@ pub fn resolve_file_mime(file_path: &str, override_mime: Option<&str>) -> String
     if let Some(code_mime) = code_mime_type(&ext) {
         return code_mime.to_string();
     }
-    if let Some(ov) = override_mime.map(str::trim).filter(|s| !s.is_empty()) {
-        return ov.to_string();
+    if let Some(ov) = override_mime
+        .and_then(|s| s.split(';').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return match ov.to_ascii_lowercase().as_str() {
+            "image/jpg" => "image/jpeg".to_string(),
+            _ => ov.to_ascii_lowercase(),
+        };
     }
     match ext.as_str() {
         "png" => "image/png",
@@ -138,6 +145,7 @@ pub fn resolve_file_mime(file_path: &str, override_mime: Option<&str>) -> String
         "avif" => "image/avif",
         "pdf" => "application/pdf",
         "mp4" | "m4v" => "video/mp4",
+        "mpeg" | "mpg" => "video/mpeg",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",

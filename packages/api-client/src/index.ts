@@ -18,6 +18,7 @@ export type FileListResponseDto = components["schemas"]["FileListResponse"];
 export type FileSearchMatchDto = components["schemas"]["FileSearchMatch"];
 export type FileSearchResponseDto = components["schemas"]["FileSearchResponse"];
 export type InteractionDto = components["schemas"]["Interaction"];
+export type ModelModalitiesDto = components["schemas"]["ModelModalities"];
 export type ModelOptionDto = components["schemas"]["ModelOption"];
 export type RunInfoDto = components["schemas"]["RunInfo"];
 export type RunStatus = components["schemas"]["RunStatus"];

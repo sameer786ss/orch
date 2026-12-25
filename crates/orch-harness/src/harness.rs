@@ -3,25 +3,29 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use orch_exec::ExecBackend;
 use orch_protocol::{
-    ApprovalDecision, AttachmentInputDto, COMPACTION_THRESHOLD_PCT, CompactionStatus,
-    CreateThreadRequestDto, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL, DEFAULT_THREAD_TITLE,
-    InteractionDto, InteractionKind, InteractionStatus, MAX_ATTACHMENT_COUNT,
-    MAX_ATTACHMENT_DATA_URL_CHARS, MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES,
-    OrchError, OrchResult, RunInfoDto, RunStatus, SendPromptRequestDto, StartRunResponseDto,
-    StaticModelDefinition, SteerRunRequestDto, ThreadSnapshotResponseDto, ThreadStatusDto,
-    ThreadSummaryDto, TimelineBlockBody, TimelineBlockDto, UTILITY_MODEL_ID,
+    ApprovalDecision, AttachmentInputDto, AttachmentModality, BudgetStatusDto,
+    COMPACTION_THRESHOLD_PCT, CompactionStatus, CreateThreadRequestDto, DEFAULT_MODEL_ID,
+    DEFAULT_THINKING_LEVEL, DEFAULT_THREAD_TITLE, InteractionDto, InteractionKind,
+    InteractionStatus, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_DATA_URL_CHARS,
+    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_TEXT_FILE_BYTES,
+    ModelModalitiesDto, OrchError, OrchResult, RunInfoDto, RunStatus, SendPromptRequestDto,
+    StartRunResponseDto, StaticModelDefinition, SteerRunRequestDto, ThreadSnapshotResponseDto,
+    ThreadStatusDto, ThreadSummaryDto, TimelineBlockBody, TimelineBlockDto, UTILITY_MODEL_ID,
     UpdateThreadRequestDto, UserEventPayload, WebSearchArgsDto, WorkedItemDto,
-    WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, estimate_tokens,
-    find_model_definition, infer_tool_display, is_valid_model_id, is_vision_mime, new_id,
+    WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, basename_of_path,
+    canonical_mime_essence, check_attachment_modality_for_model, find_model_definition,
+    infer_tool_display, is_valid_model_id, new_id, resolve_file_mime,
 };
 use orch_storage::{
-    CreateThreadInput, Storage, StoredLlmMessage, StoredThreadRecord, ThreadPatch,
+    CreateThreadInput, Storage, StoredLlmMessage, StoredThreadRecord, ThreadPatch, ThreadUsageDelta,
     UpsertWorkspaceInput, is_default_workspace, now_iso, now_millis,
 };
 use serde_json::{Map, Value, json};
@@ -33,7 +37,7 @@ use crate::openrouter::{
     OpenRouterMeta, OpenRouterUsage, parse_error_payload, provider_routing, reasoning_config,
 };
 use crate::tools::{
-    AskUserArgs, HarnessGatewayClient, ImageAttachment, RunCommandArgs, UpdateStatusArgs,
+    AskUserArgs, HarnessGatewayClient, MediaAttachment, RunCommandArgs, UpdateStatusArgs,
     apply_status_update, build_core_tool_definitions, execute_workspace_tool,
     normalize_composio_tools, parse_args, parse_tool_call_arguments, serialize,
 };
@@ -176,7 +180,7 @@ A task is NOT complete simply because an edit was written to disk. Before conclu
 
 /// Token and OpenRouter telemetry usage of one model call; billing uses `prompt_tokens`
 /// and `completion_tokens` with Orch's custom catalog rates (`cost_details` and `is_byok` are ignored).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TurnUsage<'a> {
     pub model_id: &'a str,
     pub generation_id: Option<&'a str>,
@@ -188,8 +192,7 @@ pub struct TurnUsage<'a> {
     pub reasoning_tokens: i64,
     pub cached_tokens: i64,
     pub cache_write_tokens: i64,
-    /// The stream ended before the provider reported usage; counts are estimates.
-    pub estimated: bool,
+    pub budget: Option<BudgetStatusDto>,
 }
 
 /// Host integration points. Notification hooks are fire-and-forget: implementations
@@ -248,12 +251,20 @@ pub fn normalize_command(command: &str) -> String {
     command.trim().to_string()
 }
 
-fn validate_attachments(attachments: &[AttachmentInputDto], vision: bool) -> OrchResult<()> {
-    if attachments.is_empty() {
-        return Ok(());
+fn decoded_base64_len(b64: &str) -> Option<usize> {
+    let trimmed = b64.trim_end_matches('=');
+    if trimmed.is_empty() {
+        return None;
     }
-    if !vision {
-        return Err(OrchError::bad_request("The selected model does not accept images"));
+    Some((trimmed.len() * 3) / 4)
+}
+
+fn prepare_user_attachments(
+    attachments: &mut [AttachmentInputDto],
+    modalities: ModelModalitiesDto,
+) -> OrchResult<Vec<Value>> {
+    if attachments.is_empty() {
+        return Ok(Vec::new());
     }
     if attachments.len() > MAX_ATTACHMENT_COUNT {
         return Err(OrchError::bad_request(format!(
@@ -261,90 +272,152 @@ fn validate_attachments(attachments: &[AttachmentInputDto], vision: bool) -> Orc
         )));
     }
     let mut total = 0usize;
+    let mut parts = Vec::with_capacity(attachments.len());
     for att in attachments {
-        if !is_vision_mime(&att.mime) {
-            return Err(OrchError::bad_request(format!(
-                "Unsupported attachment type {} for {}; attach PNG, JPEG, WebP or GIF images",
-                att.mime, att.name
-            )));
-        }
-        let prefix = format!("data:{};base64,", att.mime);
-        if !att.data_url.starts_with(&prefix) {
-            return Err(OrchError::bad_request(format!(
-                "Attachment {} must be a base64 data URL",
-                att.name
-            )));
-        }
+        let resolved = resolve_file_mime(
+            &att.name,
+            (!att.mime.trim().is_empty()).then_some(att.mime.as_str()),
+        );
+        att.mime = canonical_mime_essence(&resolved);
+        let modality = check_attachment_modality_for_model(&att.name, &att.mime, modalities)
+            .map_err(|msg| OrchError::bad_request(format!("{msg} ({})", att.name)))?;
+
         if att.data_url.len() > MAX_ATTACHMENT_DATA_URL_CHARS {
             return Err(OrchError::payload_too_large(format!(
                 "Attachment {} exceeds {MAX_ATTACHMENT_SOURCE_BYTES} bytes",
                 att.name
             )));
         }
-        total += (att.data_url.len() - prefix.len()) / 4 * 3;
+        let Some((header, b64)) = att.data_url.split_once(";base64,") else {
+            return Err(OrchError::bad_request(format!(
+                "Attachment {} must be a base64 data URL",
+                att.name
+            )));
+        };
+        let Some(header_mime) = header.strip_prefix("data:") else {
+            return Err(OrchError::bad_request(format!(
+                "Attachment {} must be a base64 data URL",
+                att.name
+            )));
+        };
+        let byte_len = decoded_base64_len(b64).ok_or_else(|| {
+            OrchError::bad_request(format!("Attachment {} contains invalid base64 data", att.name))
+        })?;
+        let max_bytes = match modality {
+            AttachmentModality::Text => MAX_TEXT_FILE_BYTES,
+            _ => MAX_ATTACHMENT_SOURCE_BYTES,
+        };
+        if byte_len > max_bytes {
+            return Err(OrchError::payload_too_large(format!(
+                "Attachment {} exceeds {max_bytes} bytes",
+                att.name
+            )));
+        }
+
+        att.size_bytes = Some(i64::try_from(byte_len).unwrap_or(i64::MAX));
+        let normalized_url = (header_mime != att.mime).then(|| format!("data:{};base64,{b64}", att.mime));
+        total += byte_len;
+
+        let part = match modality {
+            AttachmentModality::Text => {
+                let bytes = BASE64.decode(b64).map_err(|_| {
+                    OrchError::bad_request(format!(
+                        "Attachment {} contains invalid base64 data",
+                        att.name
+                    ))
+                })?;
+                let utf8 = String::from_utf8(bytes).map_err(|_| {
+                    OrchError::bad_request(format!(
+                        "Text attachment {} is not valid UTF-8",
+                        att.name
+                    ))
+                })?;
+                json!({
+                    "type": "input_text",
+                    "text": format!(
+                        "<attached_file name=\"{}\" mime=\"{}\">\n{}\n</attached_file>",
+                        att.name, att.mime, utf8
+                    ),
+                })
+            }
+            AttachmentModality::Image => {
+                json!({ "type": "input_image", "image_url": att.data_url })
+            }
+            AttachmentModality::File => json!({
+                "type": "input_file",
+                "filename": att.name,
+                "file_data": normalized_url.as_deref().unwrap_or(&att.data_url),
+            }),
+        };
+        if let Some(url) = normalized_url {
+            att.data_url = url;
+        }
+        parts.push(part);
     }
     if total > MAX_ATTACHMENT_TOTAL_BYTES {
         return Err(OrchError::payload_too_large(format!(
             "Attachments exceed {MAX_ATTACHMENT_TOTAL_BYTES} bytes in total"
         )));
     }
-    Ok(())
+    Ok(parts)
 }
 
-fn user_message(text: &str, attachments: &[AttachmentInputDto]) -> Value {
-    if attachments.is_empty() {
-        return json!({ "role": "user", "content": text });
+fn user_message_from_parts(text: &str, attachment_parts: Vec<Value>) -> Value {
+    if attachment_parts.is_empty() {
+        return json!({
+            "type": "message",
+            "role": "user",
+            "content": text,
+        });
     }
-    let mut parts = Vec::with_capacity(attachments.len() + 1);
+    let mut parts = Vec::with_capacity(attachment_parts.len() + 1);
     if !text.trim().is_empty() {
-        parts.push(json!({ "type": "text", "text": text }));
+        parts.push(json!({ "type": "input_text", "text": text }));
     }
-    parts.extend(
-        attachments
-            .iter()
-            .map(|a| json!({ "type": "image_url", "image_url": { "url": a.data_url } })),
-    );
-    json!({ "role": "user", "content": parts })
+    parts.extend(attachment_parts);
+    json!({
+        "type": "message",
+        "role": "user",
+        "content": parts,
+    })
 }
 
-/// Answers tool calls that never got a result (cancel, crash, restart) so the transcript
-/// stays valid for providers that require every tool call to be answered.
-fn repair_tool_pairs(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
-    let stub = |id: String| {
+/// Answers `function_call` items that never got a `function_call_output` (cancel, crash, restart)
+/// so the Responses API `input` history stays valid.
+fn repair_response_items(items: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    let stub = |call_id: String| {
         json!({
-            "role": "tool",
-            "tool_call_id": id,
-            "content": json!({ "error": INTERRUPTED_REASON }).to_string()
+            "type": "function_call_output",
+            "call_id": call_id,
+            "output": json!({ "error": INTERRUPTED_REASON }).to_string(),
         })
     };
     let mut out = Vec::new();
     let mut pending: Vec<String> = Vec::new();
-    for msg in messages {
-        let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
-        if role != "tool" {
+    for item in items {
+        let item_type = item.get("type").and_then(Value::as_str).unwrap_or("message");
+        if !matches!(item_type, "function_call" | "function_call_output") && !pending.is_empty() {
             out.extend(pending.drain(..).map(stub));
         }
-        match role {
-            "assistant" => {
-                pending = msg
-                    .get("tool_calls")
-                    .and_then(Value::as_array)
-                    .map(|calls| {
-                        calls
-                            .iter()
-                            .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+        match item_type {
+            "function_call" => {
+                if let Some(call_id) = item
+                    .get("call_id")
+                    .or_else(|| item.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    pending.push(call_id.to_string());
+                }
             }
-            "tool" => {
-                if let Some(id) = msg.get("tool_call_id").and_then(Value::as_str) {
-                    pending.retain(|p| p != id);
+            "function_call_output" => {
+                if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
+                    pending.retain(|p| p != call_id);
                 }
             }
             _ => {}
         }
-        out.push(msg);
+        out.push(item);
     }
     out.extend(pending.into_iter().map(stub));
     out
@@ -383,6 +456,7 @@ fn finished_event(block: TimelineBlockDto) -> UserEventPayload {
 struct SteerItem {
     text: String,
     attachments: Vec<AttachmentInputDto>,
+    parts: Vec<Value>,
 }
 
 #[derive(Debug, Default)]
@@ -405,7 +479,7 @@ struct ActiveRun {
     user_id: String,
     thread_id: String,
     workspace_uri: String,
-    vision: bool,
+    modalities: ModelModalitiesDto,
     cancel: CancellationToken,
     done: CancellationToken,
     info: Mutex<RunInfoDto>,
@@ -699,7 +773,7 @@ where
         self: &Arc<Self>,
         user_id: &str,
         thread_id: &str,
-        req: SendPromptRequestDto,
+        mut req: SendPromptRequestDto,
     ) -> OrchResult<StartRunResponseDto> {
         if req.text.trim().is_empty() && req.attachments.is_empty() {
             return Err(OrchError::bad_request(
@@ -719,12 +793,15 @@ where
         let model_id = req.model_id.clone().unwrap_or_else(|| thread.model_id.clone());
         let model = find_model_definition(&model_id)
             .ok_or_else(|| OrchError::bad_request(format!("Unsupported model: {model_id}")))?;
-        validate_attachments(&req.attachments, model.vision)?;
+        let user_parts = prepare_user_attachments(&mut req.attachments, model.modalities)?;
         self.hooks.check_budget(user_id).await?;
 
         // The partial unique index on active runs rejects concurrent starts on the same thread.
         let run = self.storage.create_run(thread_id, user_id).await?;
-        let (thread, user_block) = match self.prepare_run(user_id, &thread, &run, model, &req).await {
+        let (thread, user_block) = match self
+            .prepare_run(user_id, &thread, &run, model, &req, user_parts)
+            .await
+        {
             Ok(prepared) => prepared,
             Err(err) => {
                 if let Err(finish_err) = self
@@ -744,7 +821,7 @@ where
             user_id: user_id.to_string(),
             thread_id: thread_id.to_string(),
             workspace_uri: thread.workspace_uri.clone(),
-            vision: model.vision,
+            modalities: model.modalities,
             cancel: CancellationToken::new(),
             done: CancellationToken::new(),
             info: Mutex::new(run.clone()),
@@ -801,6 +878,7 @@ where
         run: &RunInfoDto,
         model: &'static StaticModelDefinition,
         req: &SendPromptRequestDto,
+        user_parts: Vec<Value>,
     ) -> OrchResult<(StoredThreadRecord, TimelineBlockDto)> {
         let thinking = req.thinking_level.unwrap_or(thread.thinking_level);
         let thread = self
@@ -830,7 +908,7 @@ where
         block.finish(now);
         let block = self.storage.insert_block(block).await?;
         self.storage
-            .append_llm_message(&thread.id, "user", &user_message(&req.text, &req.attachments))
+            .append_llm_message(&thread.id, "user", &user_message_from_parts(&req.text, user_parts))
             .await?;
         Ok((thread, block))
     }
@@ -880,21 +958,23 @@ where
                         reasoning_tokens: usage.usage.reasoning_tokens,
                         cached_tokens: usage.usage.cached_tokens,
                         cache_write_tokens: usage.usage.cache_write_tokens,
-                        estimated: false,
+                        budget: usage.budget,
                     },
                 )
                 .await;
         }
     }
 
-    pub fn steer(&self, user_id: &str, thread_id: &str, req: SteerRunRequestDto) -> OrchResult<()> {
-        if req.text.trim().is_empty() {
-            return Err(OrchError::bad_request("Steering text must not be empty."));
+    pub fn steer(&self, user_id: &str, thread_id: &str, mut req: SteerRunRequestDto) -> OrchResult<()> {
+        if req.text.trim().is_empty() && req.attachments.is_empty() {
+            return Err(OrchError::bad_request(
+                "Steering prompt must include text or at least one attachment.",
+            ));
         }
         let run = self
             .active_run(user_id, thread_id)
             .ok_or_else(|| OrchError::not_found("No active run on this thread to steer"))?;
-        validate_attachments(&req.attachments, run.vision)?;
+        let parts = prepare_user_attachments(&mut req.attachments, run.modalities)?;
         let mut steer = lock(&run.steer);
         if steer.closing || run.cancel.is_cancelled() {
             return Err(OrchError::conflict(
@@ -909,6 +989,7 @@ where
         steer.queue.push_back(SteerItem {
             text: req.text,
             attachments: req.attachments,
+            parts,
         });
         Ok(())
     }
@@ -1186,23 +1267,25 @@ struct ComposioSession {
 }
 
 struct ToolCallAcc {
-    id: String,
-    explicit_id: bool,
+    call_id: String,
     name: String,
     arguments: String,
+    incomplete: bool,
 }
 
 struct StreamOutcome {
     content: String,
+    output_items: Vec<Value>,
     tool_calls: Vec<ToolCallAcc>,
     meta: OpenRouterMeta,
     usage: Option<OpenRouterUsage>,
-    streamed_chars: usize,
+    budget: Option<BudgetStatusDto>,
     cancelled: bool,
 }
 
 struct ToolOutcome {
     content: Value,
+    media: Option<MediaAttachment>,
     denied: bool,
 }
 
@@ -1210,8 +1293,21 @@ impl ToolOutcome {
     const fn ok(content: Value) -> Self {
         Self {
             content,
+            media: None,
             denied: false,
         }
+    }
+}
+
+fn response_item_role(item: &Value) -> &str {
+    match item.get("type").and_then(Value::as_str) {
+        Some("reasoning") => "reasoning",
+        Some("function_call") => "function_call",
+        Some("function_call_output") => "function_call_output",
+        _ => item
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("assistant"),
     }
 }
 
@@ -1571,7 +1667,7 @@ where
                 self.publish(started_event(block.clone()));
                 self.publish(finished_event(block));
             });
-            self.append_message("user", user_message(&item.text, &item.attachments))
+            self.append_message("user", user_message_from_parts(&item.text, item.parts))
                 .await?;
         }
         Ok(())
@@ -1585,30 +1681,61 @@ where
             _ => String::new(),
         };
         format!(
-            "{BASE_SYSTEM_PROMPT}\n\n<runtime-context>\nEnvironment: {}\nWorkspace root: {} (paths are relative to this root unless absolute){}\n</runtime-context>{summary}",
-            self.environment, self.workspace_root, self.integration_note
+            "{BASE_SYSTEM_PROMPT}\n\n<runtime-context>\nEnvironment: {}\nWorkspace root: {} (paths are relative to this root unless absolute)\n</runtime-context>{summary}",
+            self.environment, self.workspace_root
         )
     }
 
+    async fn ensure_integration_context(&mut self) -> OrchResult<()> {
+        let note = self.integration_note.trim();
+        if note.is_empty() {
+            return Ok(());
+        }
+        let already_current = self
+            .transcript
+            .iter()
+            .rev()
+            .filter(|m| m.role == "developer")
+            .filter_map(|m| m.message.get("content").and_then(Value::as_str))
+            .find(|text| text.contains("<composio-integrations>"))
+            .is_some_and(|text| text == note);
+        if already_current {
+            return Ok(());
+        }
+        self.append_message(
+            "developer",
+            json!({
+                "type": "message",
+                "role": "developer",
+                "content": note,
+            }),
+        )
+        .await
+    }
+
     fn request_body(&self) -> Value {
-        let mut messages = vec![json!({ "role": "system", "content": self.system_prompt() })];
-        messages.extend(repair_tool_pairs(
-            self.transcript.iter().map(|m| m.message.clone()),
-        ));
+        let input = repair_response_items(self.transcript.iter().map(|m| m.message.clone()));
         let mut body = json!({
             "model": self.model.id,
-            "messages": messages,
+            "instructions": self.system_prompt(),
+            "input": input,
             "tools": self.tools,
-            "max_tokens": self.model.max_tokens,
+            "max_output_tokens": self.model.max_tokens,
             "stream": true,
-            "provider": provider_routing(self.model.provider),
+            "store": false,
+            "session_id": self.thread.id,
+            "provider": provider_routing(self.model.provider, false),
         });
         if self.model.reasoning
             && let Some(obj) = body.as_object_mut()
         {
             obj.insert(
                 "reasoning".to_string(),
-                reasoning_config(self.thread.thinking_level.as_str(), false),
+                reasoning_config(self.thread.thinking_level.as_str(), Some("auto")),
+            );
+            obj.insert(
+                "include".to_string(),
+                json!(["reasoning.encrypted_content"]),
             );
         }
         body
@@ -1624,13 +1751,13 @@ where
         }
         self.compaction_attempted_at = Some(self.transcript.len());
 
-        // Never split between an assistant tool call and its results or attached images.
+        // Never split inside a reasoning + parallel function_call + function_call_output group.
         let mut split = self.transcript.len() - KEPT_MESSAGES_AFTER_COMPACTION;
         while split > 0
-            && (self.transcript[split].role == "tool"
-                || (self.transcript[split].role == "user"
-                    && self.transcript[split - 1].role == "tool"
-                    && self.transcript[split].message.get("content").is_some_and(Value::is_array)))
+            && (matches!(
+                self.transcript[split].role.as_str(),
+                "function_call" | "function_call_output"
+            ) || self.transcript[split - 1].role == "reasoning")
         {
             split -= 1;
         }
@@ -1693,6 +1820,10 @@ where
                     thread_id: self.thread.id.clone(),
                     prompt_tokens: tokens_after,
                     cached_tokens: 0,
+                    total_input_tokens: self.thread.total_input_tokens,
+                    total_output_tokens: self.thread.total_output_tokens,
+                    total_reasoning_tokens: self.thread.total_reasoning_tokens,
+                    total_cached_tokens: self.thread.total_cached_tokens,
                     context_window: self.model.context_window,
                 });
                 Ok(())
@@ -1739,17 +1870,18 @@ where
         let cancel = self.run.cancel.clone();
         let mut outcome = StreamOutcome {
             content: String::new(),
+            output_items: Vec::new(),
             tool_calls: Vec::new(),
             meta: OpenRouterMeta::default(),
             usage: None,
-            streamed_chars: 0,
+            budget: None,
             cancelled: false,
         };
 
         let request = self
             .harness
             .http
-            .post(endpoint.chat_completions_url())
+            .post(endpoint.responses_url())
             .bearer_auth(&endpoint.api_key)
             .json(&body)
             .send();
@@ -1773,7 +1905,8 @@ where
         }
 
         let mut stream = resp.bytes_stream().eventsource();
-        let mut by_index: HashMap<i64, usize> = HashMap::new();
+        let mut indexed_items: HashMap<i64, Value> = HashMap::new();
+        let mut unindexed_items: Vec<Value> = Vec::new();
         loop {
             let next = tokio::select! {
                 () = cancel.cancelled() => {
@@ -1790,43 +1923,118 @@ where
             if data.is_empty() || data == "[DONE]" {
                 continue;
             }
+            if event.event == "orch_budget" {
+                if let Ok(budget) = serde_json::from_str::<BudgetStatusDto>(data) {
+                    outcome.budget = Some(budget);
+                }
+                continue;
+            }
             let chunk: Value = serde_json::from_str(data)
                 .map_err(|e| OrchError::upstream(format!("Invalid LLM stream chunk: {e}")))?;
 
             if let Some(err) = parse_error_payload(&chunk) {
                 return Err(err);
             }
-            outcome.meta.observe(&chunk);
-            if let Some(usage) = OpenRouterUsage::from_value(&chunk) {
-                outcome.usage = Some(usage);
-            }
-            let Some(delta) = chunk.pointer("/choices/0/delta") else {
-                continue;
-            };
 
-            if let Some(reasoning) = delta
-                .get("reasoning")
-                .or_else(|| delta.get("reasoning_content"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                outcome.streamed_chars += reasoning.len();
-                self.reasoning_delta(reasoning).await?;
-            }
-            if let Some(content) = delta.get("content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                outcome.streamed_chars += content.len();
-                outcome.content.push_str(content);
-                self.content_delta(content).await?;
-            }
-            if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-                for call in calls {
-                    accumulate_tool_call(&mut outcome, &mut by_index, call);
+            let event_type = chunk.get("type").and_then(Value::as_str).unwrap_or_default();
+            match event_type {
+                "response.created" | "response.in_progress" => {
+                    outcome.meta.observe(&chunk);
                 }
+                "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => {
+                    if let Some(delta) = chunk.get("delta").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        self.reasoning_delta(delta).await?;
+                    }
+                }
+                "response.output_text.delta" => {
+                    if let Some(delta) = chunk.get("delta").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        outcome.content.push_str(delta);
+                        self.content_delta(delta).await?;
+                    }
+                }
+                "response.output_item.done" => {
+                    if let Some(item) = chunk.get("item").cloned() {
+                        if let Some(idx) = chunk.get("output_index").and_then(Value::as_i64) {
+                            indexed_items.insert(idx, item);
+                        } else {
+                            unindexed_items.push(item);
+                        }
+                    }
+                }
+                "response.completed" | "response.incomplete" => {
+                    outcome.meta.observe(&chunk);
+                    if let Some(usage) = OpenRouterUsage::from_value(&chunk) {
+                        outcome.usage = Some(usage);
+                    }
+                    if indexed_items.is_empty()
+                        && unindexed_items.is_empty()
+                        && let Some(output) = chunk.pointer("/response/output").and_then(Value::as_array)
+                    {
+                        unindexed_items = output.clone();
+                    }
+                }
+                _ => {}
             }
         }
         self.finish_thought().await?;
+
+        if !indexed_items.is_empty() {
+            let mut ordered: Vec<(i64, Value)> = indexed_items.into_iter().collect();
+            ordered.sort_by_key(|(idx, _)| *idx);
+            outcome.output_items = ordered.into_iter().map(|(_, item)| item).collect();
+            outcome.output_items.extend(unindexed_items);
+        } else {
+            outcome.output_items = unindexed_items;
+        }
+
+        for item in &outcome.output_items {
+            if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                let call_id = item
+                    .get("call_id")
+                    .or_else(|| item.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| new_id("call"), ToOwned::to_owned);
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let arguments = item
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let incomplete = item.get("status").and_then(Value::as_str) == Some("incomplete");
+                outcome.tool_calls.push(ToolCallAcc {
+                    call_id,
+                    name,
+                    arguments,
+                    incomplete,
+                });
+            }
+        }
+
+        if outcome.content.is_empty() {
+            for item in &outcome.output_items {
+                if item.get("type").and_then(Value::as_str) == Some("message")
+                    && let Some(parts) = item.get("content").and_then(Value::as_array)
+                {
+                    for part in parts {
+                        if part.get("type").and_then(Value::as_str) == Some("output_text")
+                            && let Some(text) = part.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            outcome.content.push_str(text);
+                            self.content_delta(text).await?;
+                        }
+                    }
+                }
+            }
+        }
+
         if !outcome.cancelled
-            && outcome.meta.finish_reason.as_deref() == Some("error")
+            && outcome.meta.finish_reason.as_deref() == Some("failed")
             && outcome.content.is_empty()
             && outcome.tool_calls.is_empty()
         {
@@ -1836,50 +2044,46 @@ where
     }
 
     async fn record_usage(&mut self, outcome: &StreamOutcome) -> OrchResult<()> {
-        let (usage_metrics, estimated) = match outcome.usage {
-            Some(u) => {
-                if u.prompt_tokens > 0 {
-                    if let Some(thread) = self
-                        .harness
-                        .storage
-                        .update_thread(
-                            &self.run.user_id,
-                            &self.thread.id,
-                            ThreadPatch {
-                                last_prompt_tokens: Some(u.prompt_tokens),
-                                last_cached_tokens: Some(u.cached_tokens),
-                                ..ThreadPatch::default()
-                            },
-                        )
-                        .await?
-                    {
-                        self.thread = thread;
-                    }
-                    self.publish(UserEventPayload::UsageUpdated {
-                        thread_id: self.thread.id.clone(),
-                        prompt_tokens: u.prompt_tokens,
-                        cached_tokens: u.cached_tokens,
-                        context_window: self.model.context_window,
-                    });
-                }
-                (u, false)
-            }
-            None if outcome.streamed_chars > 0 => {
-                let completion_tokens = estimate_tokens(outcome.streamed_chars);
-                let prompt_tokens = self.thread.last_prompt_tokens;
-                (
-                    OpenRouterUsage {
-                        prompt_tokens,
-                        completion_tokens,
-                        total_tokens: prompt_tokens.saturating_add(completion_tokens),
-                        ..OpenRouterUsage::default()
-                    },
-                    true,
-                )
-            }
-            None => return Ok(()),
+        let Some(usage_metrics) = outcome.usage else {
+            return Ok(());
         };
-        usage_metrics.log("turn", self.model.id, &outcome.meta, estimated);
+        if usage_metrics.prompt_tokens > 0 || usage_metrics.completion_tokens > 0 {
+            if let Some(thread) = self
+                .harness
+                .storage
+                .update_thread(
+                    &self.run.user_id,
+                    &self.thread.id,
+                    ThreadPatch {
+                        last_prompt_tokens: (usage_metrics.prompt_tokens > 0)
+                            .then_some(usage_metrics.prompt_tokens),
+                        last_cached_tokens: (usage_metrics.prompt_tokens > 0)
+                            .then_some(usage_metrics.cached_tokens),
+                        usage_delta: Some(ThreadUsageDelta {
+                            input_tokens: usage_metrics.prompt_tokens,
+                            output_tokens: usage_metrics.completion_tokens,
+                            reasoning_tokens: usage_metrics.reasoning_tokens,
+                            cached_tokens: usage_metrics.cached_tokens,
+                        }),
+                        ..ThreadPatch::default()
+                    },
+                )
+                .await?
+            {
+                self.thread = thread;
+            }
+            self.publish(UserEventPayload::UsageUpdated {
+                thread_id: self.thread.id.clone(),
+                prompt_tokens: self.thread.last_prompt_tokens,
+                cached_tokens: self.thread.last_cached_tokens,
+                total_input_tokens: self.thread.total_input_tokens,
+                total_output_tokens: self.thread.total_output_tokens,
+                total_reasoning_tokens: self.thread.total_reasoning_tokens,
+                total_cached_tokens: self.thread.total_cached_tokens,
+                context_window: self.model.context_window,
+            });
+        }
+        usage_metrics.log("turn", self.model.id, &outcome.meta);
         self.harness
             .hooks
             .on_turn_usage(
@@ -1895,7 +2099,7 @@ where
                     reasoning_tokens: usage_metrics.reasoning_tokens,
                     cached_tokens: usage_metrics.cached_tokens,
                     cache_write_tokens: usage_metrics.cache_write_tokens,
-                    estimated,
+                    budget: outcome.budget.clone(),
                 },
             )
             .await;
@@ -1915,6 +2119,7 @@ where
             self.harness.hooks.check_budget(&self.run.user_id).await?;
             self.drain_steer().await?;
             self.maybe_compact().await?;
+            self.ensure_integration_context().await?;
 
             let outcome = self.stream_completion().await?;
             self.record_usage(&outcome).await?;
@@ -1924,18 +2129,29 @@ where
 
             if outcome.tool_calls.is_empty() {
                 if outcome.content.is_empty()
-                    && outcome.meta.finish_reason.as_deref() == Some("length")
+                    && outcome.meta.finish_reason.as_deref() == Some("max_output_tokens")
                 {
                     return Err(OrchError::upstream(
                         "The model hit its output limit before answering",
                     ));
                 }
-                if !outcome.content.is_empty() {
-                    self.append_message(
-                        "assistant",
-                        json!({ "role": "assistant", "content": outcome.content }),
-                    )
-                    .await?;
+                if outcome.output_items.is_empty() {
+                    if !outcome.content.is_empty() {
+                        self.append_message(
+                            "assistant",
+                            json!({
+                                "type": "message",
+                                "role": "assistant",
+                                "content": [{ "type": "output_text", "text": outcome.content }],
+                            }),
+                        )
+                        .await?;
+                    }
+                } else {
+                    for item in outcome.output_items {
+                        let role = response_item_role(&item).to_string();
+                        self.append_message(&role, item).await?;
+                    }
                 }
                 self.close_response().await?;
                 self.close_worked().await?;
@@ -1945,86 +2161,110 @@ where
                 continue;
             }
 
-            let tool_calls_json: Vec<Value> = outcome
-                .tool_calls
-                .iter()
-                .map(|tc| {
-                    json!({
-                        "id": tc.id,
-                        "type": "function",
-                        "function": { "name": tc.name, "arguments": tc.arguments }
-                    })
-                })
-                .collect();
-            let content = if outcome.content.is_empty() {
-                Value::Null
-            } else {
-                Value::String(outcome.content.clone())
-            };
-            self.append_message(
-                "assistant",
-                json!({ "role": "assistant", "content": content, "tool_calls": tool_calls_json }),
-            )
-            .await?;
+            for item in outcome.output_items {
+                let role = response_item_role(&item).to_string();
+                self.append_message(&role, item).await?;
+            }
             self.close_response().await?;
 
-            let mut images = Vec::new();
+            let all_incomplete = outcome.tool_calls.iter().all(|c| c.incomplete);
             for call in outcome.tool_calls {
-                if !self.execute_tool_call(call, &mut images).await? {
+                if !self.execute_tool_call(call).await? {
                     return Ok(RunOutcome::Cancelled);
                 }
             }
-            if !images.is_empty() {
-                let parts: Vec<Value> = images
-                    .into_iter()
-                    .flat_map(|img: ImageAttachment| {
-                        [
-                            json!({ "type": "text", "text": format!("[Image from view_file: {}]", img.path) }),
-                            json!({ "type": "image_url", "image_url": { "url": img.data_url } }),
-                        ]
-                    })
-                    .collect();
-                self.append_message("user", json!({ "role": "user", "content": parts }))
-                    .await?;
+            if all_incomplete
+                && outcome.meta.finish_reason.as_deref() == Some("max_output_tokens")
+            {
+                return Err(OrchError::upstream(
+                    "The model hit its output limit while generating a tool call",
+                ));
             }
         }
     }
 
-    /// Executes one tool call. Returns `false` when the run was cancelled meanwhile.
-    async fn execute_tool_call(
-        &mut self,
-        call: ToolCallAcc,
-        images: &mut Vec<ImageAttachment>,
-    ) -> OrchResult<bool> {
+    /// Executes one tool call and persists a native Responses `function_call_output` item
+    /// (including multimodal `input_image` / `input_file` parts directly when returned).
+    async fn execute_tool_call(&mut self, call: ToolCallAcc) -> OrchResult<bool> {
         let parsed = parse_tool_call_arguments(&call.arguments);
         let display_args = parsed.as_ref().cloned().unwrap_or_default();
         let mut item = WorkedToolCallItemDto {
             id: new_id("tc"),
-            tool_call_id: call.id.clone(),
+            tool_call_id: call.call_id.clone(),
             tool_name: call.name.clone(),
             display: infer_tool_display(&call.name, &display_args, &self.workspace_root),
             status: WorkedToolCallStatus::Running,
             result: None,
         };
+        if call.incomplete {
+            let payload = json!({ "error": "Not executed: incomplete tool call arguments" });
+            item.status = WorkedToolCallStatus::Error;
+            item.result = orch_protocol::format_tool_result_value(Some(&payload));
+            self.update_tool(&item, true).await?;
+            self.append_message(
+                "function_call_output",
+                json!({
+                    "type": "function_call_output",
+                    "call_id": call.call_id,
+                    "output": payload.to_string(),
+                }),
+            )
+            .await?;
+            return Ok(true);
+        }
         self.update_tool(&item, false).await?;
 
         let cancel = self.run.cancel.clone();
         let result = tokio::select! {
             () = cancel.cancelled() => Err(cancelled()),
-            res = self.dispatch_tool(&call, parsed, &mut item, images) => res,
+            res = self.dispatch_tool(&call, parsed, &mut item) => res,
         };
         let cancelled_now = cancel.is_cancelled();
-        let (status, payload) = match result {
-            Ok(outcome) if outcome.denied => (WorkedToolCallStatus::Denied, outcome.content),
-            Ok(outcome) => (WorkedToolCallStatus::Completed, outcome.content),
-            Err(err) => (WorkedToolCallStatus::Error, json!({ "error": err.to_string() })),
+        let (status, payload, media) = match result {
+            Ok(outcome) if outcome.denied => {
+                (WorkedToolCallStatus::Denied, outcome.content, outcome.media)
+            }
+            Ok(outcome) => (WorkedToolCallStatus::Completed, outcome.content, outcome.media),
+            Err(err) => (
+                WorkedToolCallStatus::Error,
+                json!({ "error": err.to_string() }),
+                None,
+            ),
         };
         item.status = status;
         item.result = orch_protocol::format_tool_result_value(Some(&payload));
         self.update_tool(&item, true).await?;
+
+        let output = match media {
+            Some(m) => {
+                let mut parts = vec![json!({
+                    "type": "input_text",
+                    "text": tool_result_text(&payload),
+                })];
+                match m.modality {
+                    AttachmentModality::Image => {
+                        parts.push(json!({ "type": "input_image", "image_url": m.data_url }));
+                    }
+                    AttachmentModality::File => {
+                        parts.push(json!({
+                            "type": "input_file",
+                            "filename": basename_of_path(&m.path),
+                            "file_data": m.data_url,
+                        }));
+                    }
+                    _ => {}
+                }
+                Value::Array(parts)
+            }
+            None => Value::String(tool_result_text(&payload)),
+        };
         self.append_message(
-            "tool",
-            json!({ "role": "tool", "tool_call_id": call.id, "content": tool_result_text(&payload) }),
+            "function_call_output",
+            json!({
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": output,
+            }),
         )
         .await?;
         Ok(!cancelled_now)
@@ -2035,7 +2275,6 @@ where
         call: &ToolCallAcc,
         parsed: OrchResult<Map<String, Value>>,
         item: &mut WorkedToolCallItemDto,
-        images: &mut Vec<ImageAttachment>,
     ) -> OrchResult<ToolOutcome> {
         let args = parsed?;
         let composio_session = self
@@ -2052,8 +2291,8 @@ where
             return Ok(ToolOutcome::ok(serialize(&res)?));
         }
         match call.name.as_str() {
-            "run_command" => self.tool_run_command(&call.id, &args, item).await,
-            "ask_user" => self.tool_ask_user(&call.id, &args).await,
+            "run_command" => self.tool_run_command(&call.call_id, &args, item).await,
+            "ask_user" => self.tool_ask_user(&call.call_id, &args).await,
             "update_status" => self.tool_update_status(&args).await,
             "web_search" => {
                 let a: WebSearchArgsDto = parse_args("web_search", &args)?;
@@ -2061,10 +2300,13 @@ where
                 Ok(ToolOutcome::ok(serialize(&res)?))
             }
             name => {
-                let (content, image) =
-                    execute_workspace_tool(&self.exec, name, &args, self.model.vision).await?;
-                images.extend(image);
-                Ok(ToolOutcome::ok(content))
+                let (content, media) =
+                    execute_workspace_tool(&self.exec, name, &args, self.model.modalities).await?;
+                Ok(ToolOutcome {
+                    content,
+                    media,
+                    denied: false,
+                })
             }
         }
     }
@@ -2106,6 +2348,7 @@ where
             if !approved {
                 return Ok(ToolOutcome {
                     content: json!({ "error": "Command execution denied by user." }),
+                    media: None,
                     denied: true,
                 });
             }
@@ -2225,47 +2468,5 @@ where
         *lock(&self.run.info) = info;
         self.refresh_thread().await?;
         Ok(resolved)
-    }
-}
-
-fn accumulate_tool_call(outcome: &mut StreamOutcome, by_index: &mut HashMap<i64, usize>, call: &Value) {
-    let index = call.get("index").and_then(Value::as_i64);
-    let id = call.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
-    let existing = index.and_then(|i| by_index.get(&i).copied()).filter(|&pos| {
-        let acc = &outcome.tool_calls[pos];
-        id.is_none_or(|id| !acc.explicit_id || acc.id == id)
-    });
-    let pos = match existing {
-        Some(pos) => pos,
-        None => {
-            outcome.tool_calls.push(ToolCallAcc {
-                id: id.map_or_else(|| new_id("call"), ToOwned::to_owned),
-                explicit_id: id.is_some(),
-                name: String::new(),
-                arguments: String::new(),
-            });
-            let pos = outcome.tool_calls.len() - 1;
-            if let Some(i) = index {
-                by_index.insert(i, pos);
-            }
-            pos
-        }
-    };
-    let acc = &mut outcome.tool_calls[pos];
-    if let Some(id) = id
-        && !acc.explicit_id
-    {
-        acc.id = id.to_string();
-        acc.explicit_id = true;
-    }
-    if let Some(name) = call.pointer("/function/name").and_then(Value::as_str)
-        && !name.is_empty()
-        && acc.name != name
-    {
-        acc.name.push_str(name);
-    }
-    if let Some(args) = call.pointer("/function/arguments").and_then(Value::as_str) {
-        outcome.streamed_chars += args.len();
-        acc.arguments.push_str(args);
     }
 }

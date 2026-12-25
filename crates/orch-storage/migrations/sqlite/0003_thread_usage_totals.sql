@@ -1,0 +1,4 @@
+ALTER TABLE threads ADD COLUMN total_input_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE threads ADD COLUMN total_output_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE threads ADD COLUMN total_reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE threads ADD COLUMN total_cached_tokens INTEGER NOT NULL DEFAULT 0;

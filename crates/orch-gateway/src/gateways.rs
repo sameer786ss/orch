@@ -9,19 +9,20 @@ use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use dashmap::DashMap;
-use futures_util::Stream;
-use futures_util::stream::{BoxStream, StreamExt};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use futures_util::stream::{BoxStream, Stream, StreamExt};
 use orch_harness::openrouter::{
-    OpenRouterMeta, OpenRouterUsage, completion_chars, parse_error_payload, provider_routing,
+    OpenRouterMeta, OpenRouterUsage, parse_error_payload, provider_routing,
 };
 use orch_harness::{HarnessGatewayClient, UserEventHub};
 use orch_protocol::{
-    ComposioConnectResponseDto, ComposioExecuteResponseDto, ComposioMetaToolsResponseDto,
-    ComposioToolkitDto, DEFAULT_APP_URL, DEFAULT_WEB_APP_URL, GatewayChatCompletionsRequestDto,
-    MAX_WEB_SEARCH_RESULTS, OPENROUTER_BASE_URL, OrchError, OrchResult,
+    BudgetStatusDto, ComposioConnectResponseDto, ComposioExecuteResponseDto,
+    ComposioMetaToolsResponseDto, ComposioToolkitDto, DEFAULT_APP_URL, DEFAULT_WEB_APP_URL,
+    GatewayResponsesRequestDto, MAX_WEB_SEARCH_RESULTS, OPENROUTER_BASE_URL, OrchError, OrchResult,
     TranscribeTokenResponseDto, UTILITY_MODEL_ID, UTILITY_MODEL_MAX_TOKENS, UTILITY_MODEL_PROVIDER,
     UserEventPayload, WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto, error_codes,
-    estimate_tokens, find_model_definition,
+    find_model_definition,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
@@ -125,18 +126,17 @@ struct PendingCharge {
     gateways: CloudGateways,
     user_id: String,
     model_id: String,
-    prompt_estimate: i64,
 }
 
-/// Forwards an upstream SSE stream unchanged and bills its usage when it ends or is dropped,
-/// estimating from the streamed text when the client disconnects before the usage chunk.
+/// Forwards an upstream Responses SSE stream unchanged, bills usage reported by OpenRouter,
+/// and emits a trailing `orch_budget` event so desktop avoids extra HTTP polls.
 struct BillingStream {
     inner: BoxStream<'static, reqwest::Result<Bytes>>,
     line: Vec<u8>,
     meta: OpenRouterMeta,
     usage: Option<OpenRouterUsage>,
-    streamed_chars: usize,
     charge: Option<PendingCharge>,
+    settling: Option<BoxFuture<'static, Option<BudgetStatusDto>>>,
 }
 
 impl BillingStream {
@@ -148,42 +148,34 @@ impl BillingStream {
             }
             if let Some(data) = self.line.strip_prefix(b"data:") {
                 let trimmed = data.trim_ascii();
-                if !trimmed.is_empty()
-                    && trimmed != b"[DONE]"
-                    && let Ok(value) = serde_json::from_slice::<Value>(trimmed)
-                {
-                    self.meta.observe(&value);
-                    if let Some(usage) = OpenRouterUsage::from_value(&value) {
-                        self.usage = Some(usage);
+                if !trimmed.is_empty() && trimmed != b"[DONE]" {
+                    let is_control_or_usage = trimmed.windows(7).any(|w| {
+                        w == b"\"usage\""
+                            || w == b"created"
+                            || w == b"complet"
+                            || w == b"incompl"
+                            || w == b"\"failed"
+                            || w == b"\"error\""
+                    });
+                    if is_control_or_usage
+                        && let Ok(value) = serde_json::from_slice::<Value>(trimmed)
+                    {
+                        self.meta.observe(&value);
+                        if let Some(usage) = OpenRouterUsage::from_value(&value) {
+                            self.usage = Some(usage);
+                        }
                     }
-                    self.streamed_chars += completion_chars(&value);
                 }
             }
             self.line.clear();
         }
     }
 
-    fn settle(&mut self) {
-        let Some(charge) = self.charge.take() else {
-            return;
-        };
-        let (usage_metrics, estimated) = match self.usage {
-            Some(u) => (u, false),
-            None => {
-                let completion_tokens = estimate_tokens(self.streamed_chars);
-                (
-                    OpenRouterUsage {
-                        prompt_tokens: charge.prompt_estimate,
-                        completion_tokens,
-                        total_tokens: charge.prompt_estimate.saturating_add(completion_tokens),
-                        ..OpenRouterUsage::default()
-                    },
-                    true,
-                )
-            }
-        };
-        usage_metrics.log("proxy_stream", &charge.model_id, &self.meta, estimated);
-        tokio::spawn(async move {
+    fn take_settlement(&mut self) -> Option<BoxFuture<'static, Option<BudgetStatusDto>>> {
+        let charge = self.charge.take()?;
+        let usage_metrics = self.usage?;
+        usage_metrics.log("proxy_stream", &charge.model_id, &self.meta);
+        Some(Box::pin(async move {
             charge
                 .gateways
                 .charge(
@@ -192,8 +184,8 @@ impl BillingStream {
                     usage_metrics.prompt_tokens,
                     usage_metrics.completion_tokens,
                 )
-                .await;
-        });
+                .await
+        }))
     }
 }
 
@@ -202,18 +194,58 @@ impl Stream for BillingStream {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        if let Some(fut) = &mut this.settling {
+            return match fut.as_mut().poll(cx) {
+                Poll::Ready(Some(budget)) => {
+                    this.settling = None;
+                    let event = format!(
+                        "event: orch_budget\ndata: {}\n\n",
+                        serde_json::to_string(&budget).unwrap_or_default()
+                    );
+                    Poll::Ready(Some(Ok(Bytes::from(event))))
+                }
+                Poll::Ready(None) => {
+                    this.settling = None;
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            };
+        }
+        if this.charge.is_none() {
+            return Poll::Ready(None);
+        }
         match this.inner.poll_next_unpin(cx) {
             Poll::Ready(Some(Ok(chunk))) => {
                 this.observe(&chunk);
                 Poll::Ready(Some(Ok(chunk)))
             }
             Poll::Ready(Some(Err(err))) => {
-                this.settle();
+                if let Some(fut) = this.take_settlement() {
+                    tokio::spawn(async move {
+                        let _ = fut.await;
+                    });
+                }
                 Poll::Ready(Some(Err(std::io::Error::other(err))))
             }
             Poll::Ready(None) => {
-                this.settle();
-                Poll::Ready(None)
+                if let Some(mut fut) = this.take_settlement() {
+                    match fut.as_mut().poll(cx) {
+                        Poll::Ready(Some(budget)) => {
+                            let event = format!(
+                                "event: orch_budget\ndata: {}\n\n",
+                                serde_json::to_string(&budget).unwrap_or_default()
+                            );
+                            Poll::Ready(Some(Ok(Bytes::from(event))))
+                        }
+                        Poll::Ready(None) => Poll::Ready(None),
+                        Poll::Pending => {
+                            this.settling = Some(fut);
+                            Poll::Pending
+                        }
+                    }
+                } else {
+                    Poll::Ready(None)
+                }
             }
             Poll::Pending => Poll::Pending,
         }
@@ -222,7 +254,11 @@ impl Stream for BillingStream {
 
 impl Drop for BillingStream {
     fn drop(&mut self) {
-        self.settle();
+        if let Some(fut) = self.take_settlement() {
+            tokio::spawn(async move {
+                let _ = fut.await;
+            });
+        }
     }
 }
 
@@ -257,8 +293,14 @@ impl CloudGateways {
         &self.inner.config.openrouter_api_key
     }
 
-    /// Bills a model call and pushes the new budget to the user's clients.
-    pub async fn charge(&self, user_id: &str, model_id: &str, input_tokens: i64, output_tokens: i64) {
+    /// Bills a model call, pushes the new budget to Cloud clients, and returns the updated balance.
+    pub async fn charge(
+        &self,
+        user_id: &str,
+        model_id: &str,
+        input_tokens: i64,
+        output_tokens: i64,
+    ) -> Option<BudgetStatusDto> {
         match self
             .inner
             .budget
@@ -268,10 +310,12 @@ impl CloudGateways {
             Ok(budget) => {
                 self.inner
                     .events
-                    .publish(user_id, UserEventPayload::BudgetUpdated { budget });
+                    .publish(user_id, UserEventPayload::BudgetUpdated { budget: budget.clone() });
+                Some(budget)
             }
             Err(err) => {
                 tracing::error!(error = %err, user_id, model_id, "failed to record model usage");
+                None
             }
         }
     }
@@ -690,11 +734,11 @@ impl CloudGateways {
         })
     }
 
-    /// OpenAI-compatible proxy through OpenRouter for catalog models and the utility model.
-    pub async fn proxy_chat_completions(
+    /// OpenRouter Responses API proxy for catalog models and the utility model.
+    pub async fn proxy_responses(
         &self,
         user_id: &str,
-        mut request: GatewayChatCompletionsRequestDto,
+        mut request: GatewayResponsesRequestDto,
     ) -> OrchResult<Response> {
         let model_id = request.model.trim().to_string();
         let is_utility = model_id == UTILITY_MODEL_ID;
@@ -705,43 +749,32 @@ impl CloudGateways {
                 .ok_or_else(|| OrchError::bad_request(format!("Unsupported model: {model_id}")))?;
             (model.max_tokens, model.provider)
         };
-        if request.extra.get("n").is_some_and(|n| n.as_i64() != Some(1)) {
-            return Err(OrchError::bad_request("Only n = 1 is supported"));
-        }
-        match request.max_tokens {
+        match request.max_output_tokens {
             Some(m) if !(1..=max_tokens_cap).contains(&m) => {
                 return Err(OrchError::bad_request(format!(
-                    "max_tokens must be between 1 and {max_tokens_cap}"
+                    "max_output_tokens must be between 1 and {max_tokens_cap}"
                 )));
             }
             Some(_) => {}
-            None => request.max_tokens = Some(max_tokens_cap),
+            None => request.max_output_tokens = Some(max_tokens_cap),
         }
         self.inner.budget.assert_available(user_id).await?;
 
         request.model.clone_from(&model_id);
-        request
-            .extra
-            .insert("provider".to_string(), provider_routing(provider));
-        let prompt_estimate = estimate_tokens(
-            request
-                .messages
-                .iter()
-                .map(|m| Value::Object(m.clone()).to_string().len())
-                .sum(),
+        request.extra.insert("store".to_string(), Value::Bool(false));
+        request.extra.insert(
+            "provider".to_string(),
+            provider_routing(provider, is_utility),
         );
-        let payload = serde_json::to_value(&request)
-            .map_err(|e| OrchError::internal(format!("Failed to encode completion request: {e}")))?;
-
         let upstream = self
             .inner
             .http
-            .post(format!("{OPENROUTER_BASE_URL}/chat/completions"))
+            .post(format!("{OPENROUTER_BASE_URL}/responses"))
             .bearer_auth(&self.inner.config.openrouter_api_key)
-            .json(&payload)
+            .json(&request)
             .send()
             .await
-            .map_err(|e| OrchError::upstream(format!("Upstream completion failed: {e}")))?;
+            .map_err(|e| OrchError::upstream(format!("Upstream responses call failed: {e}")))?;
         let status = upstream.status();
         let content_type = upstream
             .headers()
@@ -758,13 +791,12 @@ impl CloudGateways {
                 line: Vec::new(),
                 meta: OpenRouterMeta::default(),
                 usage: None,
-                streamed_chars: 0,
                 charge: Some(PendingCharge {
                     gateways: self.clone(),
                     user_id: user_id.to_string(),
                     model_id,
-                    prompt_estimate,
                 }),
+                settling: None,
             };
             let mut resp = Response::new(Body::from_stream(stream));
             *resp.status_mut() = status;
@@ -782,39 +814,34 @@ impl CloudGateways {
             .bytes()
             .await
             .map_err(|e| OrchError::upstream(format!("Upstream body read failed: {e}")))?;
+        let mut updated_budget = None;
         if status.is_success() {
             let parsed: Value = serde_json::from_slice(&body)
-                .map_err(|e| OrchError::upstream(format!("Invalid upstream completion: {e}")))?;
-            if parse_error_payload(&parsed).is_none() {
+                .map_err(|e| OrchError::upstream(format!("Invalid upstream response: {e}")))?;
+            if parse_error_payload(&parsed).is_none()
+                && let Some(usage_metrics) = OpenRouterUsage::from_value(&parsed)
+            {
                 let mut meta = OpenRouterMeta::default();
                 meta.observe(&parsed);
-                let (usage_metrics, estimated) = match OpenRouterUsage::from_value(&parsed) {
-                    Some(u) => (u, false),
-                    None => {
-                        let completion_tokens = estimate_tokens(completion_chars(&parsed));
-                        (
-                            OpenRouterUsage {
-                                prompt_tokens: prompt_estimate,
-                                completion_tokens,
-                                total_tokens: prompt_estimate.saturating_add(completion_tokens),
-                                ..OpenRouterUsage::default()
-                            },
-                            true,
-                        )
-                    }
-                };
-                usage_metrics.log("proxy", &model_id, &meta, estimated);
-                self.charge(
-                    user_id,
-                    &model_id,
-                    usage_metrics.prompt_tokens,
-                    usage_metrics.completion_tokens,
-                )
-                .await;
+                usage_metrics.log("proxy", &model_id, &meta);
+                updated_budget = self
+                    .charge(
+                        user_id,
+                        &model_id,
+                        usage_metrics.prompt_tokens,
+                        usage_metrics.completion_tokens,
+                    )
+                    .await;
             }
         }
         let mut resp = (status, body).into_response();
         resp.headers_mut().insert(header::CONTENT_TYPE, content_type);
+        if let Some(budget) = updated_budget
+            && let Ok(raw) = serde_json::to_string(&budget)
+            && let Ok(val) = HeaderValue::from_str(&raw)
+        {
+            resp.headers_mut().insert("x-orch-budget", val);
+        }
         Ok(resp)
     }
 }

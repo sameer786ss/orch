@@ -5,7 +5,13 @@ import {
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { basenameOfPath, fileExt, searchFileNames } from "@orch/api-client/core";
+import {
+  basenameOfPath,
+  classifyAttachmentModality,
+  resolveFileMime,
+  searchFileNames,
+  type AttachmentModality,
+} from "@orch/api-client/core";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
@@ -113,11 +119,10 @@ export interface PlatformAttachmentInput {
   path: string;
   name: string;
   mime: string;
+  modality: AttachmentModality | null;
   sizeBytes: number;
   isImage: boolean;
   previewUrl?: string;
-  width?: number;
-  height?: number;
   file?: File;
 }
 
@@ -129,7 +134,7 @@ export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void
   }
 }
 
-function readFileAsDataUrl(file: File, fallbackMime: string): Promise<string> {
+function readFileAsDataUrl(file: File, canonicalMime: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -137,10 +142,10 @@ function readFileAsDataUrl(file: File, fallbackMime: string): Promise<string> {
         reject(new Error(`Failed to read ${file.name}`));
         return;
       }
-      if (!file.type && fallbackMime) {
+      if (canonicalMime && canonicalMime !== "application/octet-stream") {
         const comma = reader.result.indexOf(",");
         if (comma !== -1) {
-          resolve(`data:${fallbackMime};base64,${reader.result.slice(comma + 1)}`);
+          resolve(`data:${canonicalMime};base64,${reader.result.slice(comma + 1)}`);
           return;
         }
       }
@@ -157,7 +162,7 @@ export async function attachmentsToInputDtos(
   const out: AttachmentInputDto[] = [];
   for (const item of items) {
     if (!item.file) continue;
-    const mime = item.mime || item.file.type || "application/octet-stream";
+    const mime = resolveFileMime(item.name, item.mime || item.file.type || null);
     const dataUrl = await readFileAsDataUrl(item.file, mime);
     out.push({
       name: item.name,
@@ -169,36 +174,19 @@ export async function attachmentsToInputDtos(
   return out;
 }
 
-async function fileToAttachment(
-  file: File,
-  imageExts: ReadonlySet<string>,
-): Promise<PlatformAttachmentInput> {
-  const ext = fileExt(file.name);
-  const isImage = file.type.startsWith("image/") || imageExts.has(ext);
+function fileToAttachment(file: File): PlatformAttachmentInput {
+  const mime = resolveFileMime(file.name, file.type || null);
+  const modality = classifyAttachmentModality(file.name, mime);
+  const isImage = modality === "image";
   const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
-  let width: number | undefined;
-  let height: number | undefined;
-  if (previewUrl) {
-    await new Promise<void>((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        width = img.naturalWidth;
-        height = img.naturalHeight;
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = previewUrl;
-    });
-  }
   return {
     path: `web:${file.name}:${file.size}:${file.lastModified}`,
     name: file.name,
-    mime: file.type || "application/octet-stream",
+    mime,
+    modality,
     sizeBytes: file.size,
     isImage,
     previewUrl,
-    width,
-    height,
     file,
   };
 }
@@ -215,20 +203,17 @@ function pickBrowserFiles(accept: string, multiple: boolean): Promise<File[]> {
   });
 }
 
-export async function pickAttachmentFiles(opts: {
-  imagesOnly: boolean;
-  imageExts: readonly string[];
-}): Promise<PlatformAttachmentInput[]> {
-  const imageSet = new Set(opts.imageExts.map((e) => e.toLowerCase()));
-  const accept = opts.imagesOnly ? opts.imageExts.map((e) => `.${e}`).join(",") : "";
+export async function pickAttachmentFiles(acceptExtensions: readonly string[]): Promise<PlatformAttachmentInput[]> {
+  const accept = acceptExtensions
+    .map((ext) => ext.trim().replace(/^\.+/, ""))
+    .filter(Boolean)
+    .map((ext) => `.${ext}`)
+    .join(",");
   const files = await pickBrowserFiles(accept, true);
-  return Promise.all(files.map((f) => fileToAttachment(f, imageSet)));
+  return files.map(fileToAttachment);
 }
 
-export function subscribeAttachmentDrop(
-  cb: (items: PlatformAttachmentInput[]) => void,
-  imageExts: ReadonlySet<string>,
-): () => void {
+export function subscribeAttachmentDrop(cb: (items: PlatformAttachmentInput[]) => void): () => void {
   if (typeof window === "undefined") return () => {};
   const onDragOver = (e: DragEvent) => {
     if (e.dataTransfer?.types.includes("Files")) {
@@ -239,9 +224,7 @@ export function subscribeAttachmentDrop(
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (files.length === 0) return;
     e.preventDefault();
-    void Promise.all(files.map((f) => fileToAttachment(f, imageExts)))
-      .then(cb)
-      .catch(() => undefined);
+    cb(files.map(fileToAttachment));
   };
   window.addEventListener("dragover", onDragOver);
   window.addEventListener("drop", onDrop);

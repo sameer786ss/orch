@@ -18,6 +18,10 @@ struct TimelineState {
     task_status: Option<ThreadStatusDto>,
     prompt_tokens: i64,
     cached_tokens: i64,
+    total_input_tokens: i64,
+    total_output_tokens: i64,
+    total_reasoning_tokens: i64,
+    total_cached_tokens: i64,
     context_window: i64,
 }
 
@@ -254,6 +258,10 @@ impl TimelineEngine {
             state.task_status = snapshot.thread.task_status;
             state.prompt_tokens = snapshot.thread.last_prompt_tokens;
             state.cached_tokens = snapshot.thread.last_cached_tokens;
+            state.total_input_tokens = snapshot.thread.total_input_tokens;
+            state.total_output_tokens = snapshot.thread.total_output_tokens;
+            state.total_reasoning_tokens = snapshot.thread.total_reasoning_tokens;
+            state.total_cached_tokens = snapshot.thread.total_cached_tokens;
         }
     }
 
@@ -356,10 +364,18 @@ impl TimelineEngine {
                 thread_id,
                 prompt_tokens,
                 cached_tokens,
+                total_input_tokens,
+                total_output_tokens,
+                total_reasoning_tokens,
+                total_cached_tokens,
                 context_window,
             } if thread_id == active_id => {
                 state.prompt_tokens = prompt_tokens;
                 state.cached_tokens = cached_tokens;
+                state.total_input_tokens = total_input_tokens;
+                state.total_output_tokens = total_output_tokens;
+                state.total_reasoning_tokens = total_reasoning_tokens;
+                state.total_cached_tokens = total_cached_tokens;
                 state.context_window = context_window;
                 true
             }

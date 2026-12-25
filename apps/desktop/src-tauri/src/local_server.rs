@@ -216,8 +216,14 @@ impl HarnessRuntimeHooks for LocalHooks {
             .ensure_available()
     }
 
-    /// The cloud already billed the call; mirror the new balance to the local event stream.
-    async fn on_turn_usage(&self, user_id: &str, _usage: TurnUsage<'_>) {
+    /// The cloud already billed the call; mirror the inline budget or refresh on disconnect.
+    async fn on_turn_usage(&self, user_id: &str, usage: TurnUsage<'_>) {
+        if let Some(budget) = usage.budget {
+            self.core
+                .events
+                .publish(user_id, UserEventPayload::BudgetUpdated { budget });
+            return;
+        }
         let core = self.core.clone();
         let uid = user_id.to_string();
         tokio::spawn(async move {

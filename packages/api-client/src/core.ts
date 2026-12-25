@@ -3,6 +3,7 @@ import initWasm, {
   WasmWorkspaceFileIndex,
   approvalOptionsForCommand as wasmApprovalOptions,
   basenameOfPath as wasmBasenameOfPath,
+  classifyAttachmentModality as wasmClassifyAttachmentModality,
   classifyViewerKind as wasmClassifyViewerKind,
   fileExt as wasmFileExt,
   formatBudgetResetDate as wasmFormatBudgetResetDate,
@@ -27,6 +28,7 @@ import type {
   DirEntryDto,
   FileSearchMatchDto,
   FileSearchResponseDto,
+  ModelModalitiesDto,
   ModelOptionDto,
   ThinkingLevel,
   TimelineBlockDto,
@@ -34,12 +36,12 @@ import type {
   WorkedItemDto,
 } from "./index.ts";
 
+export type AttachmentModality = "text" | "image" | "file";
+
 export interface ClientConstants {
   orchVersion: string;
   compactionThresholdPct: number;
-  maxAttachmentSourceBytes: number;
-  maxAttachmentTotalBytes: number;
-  maxAttachmentCount: number;
+  attachmentLimits: ClientLimitsDto;
   terminalMinCols: number;
   terminalMaxCols: number;
   terminalMinRows: number;
@@ -55,7 +57,6 @@ export interface ClientConstants {
   defaultAppUrl: string;
   defaultModelId: string;
   defaultThinkingLevel: ThinkingLevel;
-  imageAttachmentExtensions: string[];
   imageViewerExtensions: string[];
   videoExtensions: string[];
   audioExtensions: string[];
@@ -211,19 +212,26 @@ export function approvalOptionsForCommand(workspaceName: string): ApprovalOption
   return wasmApprovalOptions(workspaceName) as ApprovalOption[];
 }
 
+export function classifyAttachmentModality(
+  name: string,
+  mime?: string | null,
+): AttachmentModality | null {
+  return (wasmClassifyAttachmentModality(name, mime ?? null) as AttachmentModality | null) ?? null;
+}
+
 export function validateAttachments(
   existingPaths: string[],
   existingTotalBytes: number,
   candidates: AttachmentCandidate[],
   limits: ClientLimitsDto,
-  supportsVision: boolean,
+  modalities: ModelModalitiesDto,
 ): AttachmentValidationResult {
   return wasmValidateAttachments(
     existingPaths,
     existingTotalBytes,
     candidates,
     limits,
-    supportsVision,
+    modalities,
   ) as AttachmentValidationResult;
 }
 

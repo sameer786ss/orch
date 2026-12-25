@@ -346,6 +346,38 @@ export function basenameOfPath(path) {
 }
 
 /**
+ * @param {string} name
+ * @param {string | null} [mime]
+ * @returns {any}
+ */
+export function classifyAttachmentModality(name, mime) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(mime) ? 0 : passStringToWasm0(mime, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        wasm.classifyAttachmentModality(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeFromExternrefTable0(r1);
+        }
+        return takeFromExternrefTable0(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {string} file_path
  * @param {string | null | undefined} mime
  * @param {boolean} is_binary
@@ -742,13 +774,13 @@ export function toRelativeWorkspacePath(file_path, workspace_root) {
  * @param {number} existing_total_bytes
  * @param {any} candidates
  * @param {any} limits
- * @param {boolean} supports_vision
+ * @param {any} modalities
  * @returns {any}
  */
-export function validateAttachments(existing_paths, existing_total_bytes, candidates, limits, supports_vision) {
+export function validateAttachments(existing_paths, existing_total_bytes, candidates, limits, modalities) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.validateAttachments(retptr, existing_paths, existing_total_bytes, candidates, limits, supports_vision);
+        wasm.validateAttachments(retptr, existing_paths, existing_total_bytes, candidates, limits, modalities);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

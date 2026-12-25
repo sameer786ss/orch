@@ -5,21 +5,25 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use dashmap::DashMap;
 use orch_protocol::{
-    AUDIO_EXTENSIONS, BINARY_EXTENSIONS, DirEntryDto, FileSearchMatchDto, IMAGE_VIEWER_EXTENSIONS,
-    MARKDOWN_EXTENSIONS, MAX_SEARCH_RESULTS, OrchError, OrchResult, PDF_EXTENSIONS, SKIP_DIRS,
-    VIDEO_EXTENSIONS, code_mime_type, file_ext, is_text_extension, new_id,
+    AUDIO_EXTENSIONS, AttachmentModality, BINARY_EXTENSIONS, DirEntryDto, FileSearchMatchDto,
+    IMAGE_VIEWER_EXTENSIONS, MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_SOURCE_BYTES, MAX_SEARCH_RESULTS,
+    MAX_TEXT_FILE_BYTES, ModelModalitiesDto, OrchError, OrchResult, PDF_EXTENSIONS, SKIP_DIRS,
+    VIDEO_EXTENSIONS, canonical_mime_essence, classify_attachment_modality, classify_viewer_kind,
+    code_mime_type, file_ext, is_text_extension, new_id,
 };
 use tokio::sync::watch;
 use url::{Host, Url};
 
-use crate::types::{BgCommandState, CommandStatusResult, FileEditSpec, TextSlice};
+use crate::types::{BgCommandState, CommandStatusResult, FileEditSpec, TextSlice, ViewFileResult};
 
 /// Bytes of command output kept from the start and from the end of the stream.
 const OUTPUT_HEAD_BYTES: usize = 8 * 1024;
 const OUTPUT_TAIL_BYTES: usize = 24 * 1024;
-pub const MAX_VISION_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_VIEW_MEDIA_BYTES: usize = MAX_ATTACHMENT_SOURCE_BYTES;
 const MAX_VIEW_LINE_CHARS: usize = 2_000;
 const DEFAULT_VIEW_LINES: usize = 400;
 const BG_COMMAND_RETENTION: Duration = Duration::from_secs(15 * 60);
@@ -451,6 +455,58 @@ pub fn slice_text_lines(raw_text: &str, start_line: Option<usize>, end_line: Opt
         end_line: end.max(start.saturating_sub(1)),
         total_lines,
         truncated: end_line.is_none() && end < total_lines,
+    }
+}
+
+/// Converts raw bounded workspace bytes into a text, multimodal media (image/PDF), or binary result.
+#[must_use]
+pub fn build_view_file_result(
+    rel_path: String,
+    bytes: &[u8],
+    size_bytes: usize,
+    start_line: Option<usize>,
+    end_line: Option<usize>,
+    modalities: ModelModalitiesDto,
+) -> ViewFileResult {
+    let mime = detect_mime_type(&rel_path, bytes);
+    let essence = canonical_mime_essence(&mime);
+    let tool_modality = match classify_attachment_modality(&rel_path, &essence) {
+        Some(AttachmentModality::Image) if modalities.image => Some(AttachmentModality::Image),
+        Some(AttachmentModality::File) if modalities.file => Some(AttachmentModality::File),
+        _ => None,
+    };
+    if let Some(modality) = tool_modality
+        && size_bytes <= MAX_VIEW_MEDIA_BYTES
+        && bytes.len() == size_bytes
+    {
+        let data_url = format!("data:{essence};base64,{}", BASE64.encode(bytes));
+        return ViewFileResult::Media {
+            path: rel_path,
+            mime: essence,
+            modality,
+            data_url,
+            size_bytes,
+        };
+    }
+
+    let text_bytes = &bytes[..bytes.len().min(MAX_TEXT_FILE_BYTES)];
+    if is_binary_file(&rel_path, &mime, text_bytes, size_bytes) {
+        return ViewFileResult::Binary {
+            viewer_kind: classify_viewer_kind(&rel_path, Some(&mime), true),
+            path: rel_path,
+            mime,
+            size_bytes,
+        };
+    }
+
+    let slice = slice_text_lines(&String::from_utf8_lossy(text_bytes), start_line, end_line);
+    ViewFileResult::Text {
+        path: rel_path,
+        content: slice.content,
+        start_line: slice.start_line,
+        end_line: slice.end_line,
+        total_lines: slice.total_lines,
+        truncated: slice.truncated || size_bytes > MAX_TEXT_FILE_BYTES,
     }
 }
 

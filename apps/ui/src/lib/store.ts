@@ -90,6 +90,10 @@ interface ChatState {
   appliedSeq: number;
   promptTokens: number;
   cachedTokens: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCachedTokens: number;
   contextWindow: number;
   selectedModelId: string | null;
   thinkingLevel: ThinkingLevel;
@@ -127,6 +131,10 @@ const INITIAL_STATE: ChatState = {
   appliedSeq: 0,
   promptTokens: 0,
   cachedTokens: 0,
+  totalInputTokens: 0,
+  totalOutputTokens: 0,
+  totalReasoningTokens: 0,
+  totalCachedTokens: 0,
   contextWindow: 0,
   selectedModelId: null,
   thinkingLevel: getClientConstants().defaultThinkingLevel as ThinkingLevel,
@@ -168,6 +176,10 @@ export const useChatStore = create(
         s.appliedSeq = 0;
         s.promptTokens = 0;
         s.cachedTokens = 0;
+        s.totalInputTokens = 0;
+        s.totalOutputTokens = 0;
+        s.totalReasoningTokens = 0;
+        s.totalCachedTokens = 0;
         s.contextWindow = 0;
         s.loadingThread = false;
         s.sending = false;
@@ -218,6 +230,10 @@ export const useChatStore = create(
           s.appliedSeq = data.snapshotSeq;
           s.promptTokens = data.thread.lastPromptTokens;
           s.cachedTokens = data.thread.lastCachedTokens ?? 0;
+          s.totalInputTokens = data.thread.totalInputTokens ?? 0;
+          s.totalOutputTokens = data.thread.totalOutputTokens ?? 0;
+          s.totalReasoningTokens = data.thread.totalReasoningTokens ?? 0;
+          s.totalCachedTokens = data.thread.totalCachedTokens ?? 0;
           s.contextWindow = resolveModelContextWindow(data.thread.modelId);
           s.selectedModelId = data.thread.modelId;
           s.thinkingLevel = data.thread.thinkingLevel;
@@ -495,6 +511,10 @@ export const useChatStore = create(
             s.thread = ev.thread;
             s.promptTokens = ev.thread.lastPromptTokens;
             s.cachedTokens = ev.thread.lastCachedTokens ?? 0;
+            s.totalInputTokens = ev.thread.totalInputTokens ?? 0;
+            s.totalOutputTokens = ev.thread.totalOutputTokens ?? 0;
+            s.totalReasoningTokens = ev.thread.totalReasoningTokens ?? 0;
+            s.totalCachedTokens = ev.thread.totalCachedTokens ?? 0;
             if (pendingModelPatches === 0) {
               s.selectedModelId = ev.thread.modelId;
               s.contextWindow = resolveModelContextWindow(ev.thread.modelId);
@@ -595,6 +615,10 @@ export const useChatStore = create(
           case "usage_updated": {
             s.promptTokens = ev.promptTokens;
             s.cachedTokens = ev.cachedTokens ?? 0;
+            s.totalInputTokens = ev.totalInputTokens ?? 0;
+            s.totalOutputTokens = ev.totalOutputTokens ?? 0;
+            s.totalReasoningTokens = ev.totalReasoningTokens ?? 0;
+            s.totalCachedTokens = ev.totalCachedTokens ?? 0;
             s.contextWindow = ev.contextWindow;
             break;
           }

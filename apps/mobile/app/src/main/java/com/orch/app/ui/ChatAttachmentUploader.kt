@@ -5,14 +5,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
-import com.orch.app.data.extractFileExtension
 import com.orch.app.data.resolveFileMime
 import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import uniffi.orch_client.ClientException
+import uniffi.orch_client.clientClassifyAttachmentModality
 import uniffi.orch_protocol.AttachmentInputDto
+import uniffi.orch_protocol.AttachmentModality
 import uniffi.orch_protocol.ClientLimitsDto
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -22,13 +23,15 @@ data class PendingAttachment(
     val name: String,
     val mime: String,
     val size: Long,
-    val isImage: Boolean
-)
+    val modality: AttachmentModality?,
+) {
+    val isImage: Boolean get() = modality == AttachmentModality.IMAGE
+}
 
 class ChatAttachmentUploader(
     private val resolver: ContentResolver,
 ) {
-    fun describe(uri: Uri, activeLimits: ClientLimitsDto): PendingAttachment? = runCatching {
+    fun describe(uri: Uri): PendingAttachment? = runCatching {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -41,10 +44,9 @@ class ChatAttachmentUploader(
         }
         if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
-        val ext = extractFileExtension(name)
         val mime = resolveFileMime(name, resolver.getType(uri)).lowercase(Locale.ROOT)
-        val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
-        PendingAttachment(uri, name, mime, size.coerceAtLeast(0L), isImage)
+        val modality = clientClassifyAttachmentModality(name, mime)
+        PendingAttachment(uri, name, mime, size.coerceAtLeast(0L), modality)
     }.onFailure { err ->
         Sentry.captureException(err) { scope ->
             scope.setTag("orch.area", "attachments")
@@ -62,12 +64,17 @@ class ChatAttachmentUploader(
             val out = ArrayList<AttachmentInputDto>(items.size)
             val buffer = ByteArray(BUFFER_BYTES)
             for (item in items) {
-                if (item.size > activeLimits.maxAttachmentFileBytes) {
+                val maxItemBytes = if (item.modality == AttachmentModality.TEXT) {
+                    activeLimits.maxTextAttachmentBytes
+                } else {
+                    activeLimits.maxAttachmentFileBytes
+                }
+                if (item.size > maxItemBytes) {
                     throw ClientException.Api(413, "PAYLOAD_TOO_LARGE", "${item.name} exceeds the file size limit.")
                 }
                 val input = resolver.openInputStream(item.uri)
                     ?: throw ClientException.InvalidInput("Unable to read ${item.name}.")
-                val cappedSize = item.size.coerceIn(0L, activeLimits.maxAttachmentFileBytes)
+                val cappedSize = item.size.coerceIn(0L, maxItemBytes)
                 val estimatedOut = if (cappedSize > 0L) {
                     ((cappedSize + 2L) / 3L * 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 } else {
@@ -82,7 +89,7 @@ class ChatAttachmentUploader(
                             val read = src.read(buffer)
                             if (read <= 0) break
                             fileBytes += read
-                            if (fileBytes > activeLimits.maxAttachmentFileBytes) {
+                            if (fileBytes > maxItemBytes) {
                                 throw ClientException.Api(413, "PAYLOAD_TOO_LARGE", "${item.name} exceeds the file size limit.")
                             }
                             totalBytes += read
@@ -93,7 +100,7 @@ class ChatAttachmentUploader(
                         }
                     }
                 }
-                val mimeType = resolveFileMime(item.name, resolver.getType(item.uri))
+                val mimeType = item.mime.ifBlank { resolveFileMime(item.name, resolver.getType(item.uri)) }
                 val base64 = bos.toString(Charsets.US_ASCII.name())
                 out += AttachmentInputDto(
                     name = item.name,

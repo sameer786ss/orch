@@ -40,6 +40,10 @@ pub struct StoredThreadRecord {
     pub task_status: Option<ThreadStatusDto>,
     pub last_prompt_tokens: i64,
     pub last_cached_tokens: i64,
+    pub total_input_tokens: i64,
+    pub total_output_tokens: i64,
+    pub total_reasoning_tokens: i64,
+    pub total_cached_tokens: i64,
     pub summary: Option<String>,
     pub summary_up_to_seq: i64,
     pub created_at: String,
@@ -61,6 +65,10 @@ impl StoredThreadRecord {
             task_status: self.task_status.clone(),
             last_prompt_tokens: self.last_prompt_tokens,
             last_cached_tokens: self.last_cached_tokens,
+            total_input_tokens: self.total_input_tokens,
+            total_output_tokens: self.total_output_tokens,
+            total_reasoning_tokens: self.total_reasoning_tokens,
+            total_cached_tokens: self.total_cached_tokens,
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
         }
@@ -82,6 +90,14 @@ pub struct StoredPushEndpoint {
     pub web_subscription: Option<Value>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThreadUsageDelta {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub reasoning_tokens: i64,
+    pub cached_tokens: i64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ThreadPatch {
     pub title: Option<String>,
@@ -90,6 +106,7 @@ pub struct ThreadPatch {
     pub thinking_level: Option<ThinkingLevel>,
     pub last_prompt_tokens: Option<i64>,
     pub last_cached_tokens: Option<i64>,
+    pub usage_delta: Option<ThreadUsageDelta>,
     /// New compacted summary and the last LLM message seq it covers.
     pub summary: Option<(String, i64)>,
     pub task_status: Option<Option<ThreadStatusDto>>,

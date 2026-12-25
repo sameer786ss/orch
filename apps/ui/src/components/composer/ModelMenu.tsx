@@ -1,9 +1,16 @@
-import type { ThinkingLevel } from "@orch/api-client";
+import type { ModelModalitiesDto, ThinkingLevel } from "@orch/api-client";
 import { useChatStore, useSelectedModel } from "../../lib/store";
 import { formatTokens, titleCase } from "../../lib/utils";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
+
+function formatModalities(m: ModelModalitiesDto): string {
+  const parts: string[] = [];
+  if (m.image) parts.push("images");
+  if (m.file) parts.push("PDFs");
+  return parts.length > 0 ? ` · ${parts.join(", ")}` : "";
+}
 
 export function ModelMenu() {
   const { models, selectedModel: selected } = useSelectedModel();
@@ -32,7 +39,7 @@ export function ModelMenu() {
             <span className="row-label">{model.name}</span>
             <span className="row-meta">
               {model.contextWindow ? formatTokens(model.contextWindow) : ""}
-              {model.vision ? " · images" : ""}
+              {formatModalities(model.modalities)}
             </span>
           </MenuItem>
         ))}

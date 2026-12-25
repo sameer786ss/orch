@@ -140,6 +140,22 @@ pub struct DesktopAuthTokens {
     pub user: AuthUserDto,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[schema(as = ModelModalities)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelModalitiesDto {
+    pub image: bool,
+    pub file: bool,
+}
+
+impl ModelModalitiesDto {
+    #[must_use]
+    pub const fn any_media(self) -> bool {
+        self.image || self.file
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ModelOption)]
@@ -149,7 +165,8 @@ pub struct ModelOptionDto {
     pub provider: String,
     pub name: String,
     pub reasoning: bool,
-    pub vision: bool,
+    pub modalities: ModelModalitiesDto,
+    pub structured_outputs: bool,
     pub context_window: i64,
     pub max_tokens: i64,
     pub thinking_levels: Vec<ThinkingLevel>,
@@ -162,8 +179,11 @@ pub struct ModelOptionDto {
 pub struct ClientLimitsDto {
     pub max_attachment_total_bytes: i64,
     pub max_attachment_file_bytes: i64,
+    pub max_text_attachment_bytes: i64,
     pub max_attachment_count: i64,
     pub image_extensions: Vec<String>,
+    pub file_extensions: Vec<String>,
+    pub text_extensions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -675,6 +695,14 @@ pub struct ThreadSummaryDto {
     pub last_prompt_tokens: i64,
     #[serde(default)]
     pub last_cached_tokens: i64,
+    #[serde(default)]
+    pub total_input_tokens: i64,
+    #[serde(default)]
+    pub total_output_tokens: i64,
+    #[serde(default)]
+    pub total_reasoning_tokens: i64,
+    #[serde(default)]
+    pub total_cached_tokens: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1032,14 +1060,16 @@ pub struct ComposioConnectResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[schema(as = GatewayChatCompletionsRequest)]
-pub struct GatewayChatCompletionsRequestDto {
+#[schema(as = GatewayResponsesRequest)]
+pub struct GatewayResponsesRequestDto {
     pub model: String,
-    pub messages: Vec<Map<String, Value>>,
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     #[serde(default)]
     pub stream: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<i64>,
+    pub max_output_tokens: Option<i64>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -1122,6 +1152,14 @@ pub enum UserEventPayload {
         prompt_tokens: i64,
         #[serde(default)]
         cached_tokens: i64,
+        #[serde(default)]
+        total_input_tokens: i64,
+        #[serde(default)]
+        total_output_tokens: i64,
+        #[serde(default)]
+        total_reasoning_tokens: i64,
+        #[serde(default)]
+        total_cached_tokens: i64,
         context_window: i64,
     },
     #[serde(rename_all = "camelCase")]

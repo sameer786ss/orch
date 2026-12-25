@@ -530,9 +530,16 @@ internal fun SheetsHost(
             }.collectAsStateWithLifecycle(
                 initialValue = vm.chat.value.let { it.workspaceUri.isNotBlank() && !it.loading && !it.loadFailed }
             )
+            val modalities by remember(vm) {
+                vm.modelUi.map { ui ->
+                    ui.models.firstOrNull { it.id == ui.selectedModelId }?.modalities
+                        ?: vm.chatController.selectedModalities()
+                }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.chatController.selectedModalities())
             AttachmentSheet(
                 connectedConnectors = connected,
                 toolsEnabled = toolsEnabled,
+                modalities = modalities,
                 onPickImages = onPickImages,
                 onPickFiles = onPickFiles,
                 onMentionFile = onMentionFile,

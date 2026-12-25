@@ -2,8 +2,9 @@ use std::future::Future;
 
 use orch_exec::{ExecBackend, FileEditSpec, ViewFileResult, format_dir_listing};
 use orch_protocol::{
-    ComposioExecuteResponseDto, ComposioMetaToolsResponseDto, MAX_TOOL_DIR_ENTRIES, OrchError,
-    OrchResult, TaskStepDto, TaskStepStatus, ThreadStatusDto, WebSearchArgsDto, WebSearchResponseDto,
+    AttachmentModality, ComposioExecuteResponseDto, ComposioMetaToolsResponseDto,
+    MAX_TOOL_DIR_ENTRIES, ModelModalitiesDto, OrchError, OrchResult, TaskStepDto, TaskStepStatus,
+    ThreadStatusDto, WebSearchArgsDto, WebSearchResponseDto,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -278,7 +279,9 @@ pub fn apply_status_update(
 fn fn_tool(name: &str, description: &str, parameters: Value) -> Value {
     json!({
         "type": "function",
-        "function": { "name": name, "description": description, "parameters": parameters }
+        "name": name,
+        "description": description,
+        "parameters": parameters
     })
 }
 
@@ -289,7 +292,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
     vec![
         fn_tool(
             "view_file",
-            "Read the contents of a workspace file without requiring user approval. Returns 1-based line-numbered text (or attaches image bytes directly for vision-capable models when given an image file). Always call this before editing an existing file or citing symbols, types, line numbers, or logic. Prefer targeted startLine/endLine windows on large files rather than reading huge files repeatedly, and prefer view_file over shell commands like cat, head, tail, or sed.",
+            "Read the contents of a workspace file without requiring user approval. Returns 1-based line-numbered text (or attaches supported image/PDF media directly for multimodal models). Always call this before editing an existing file or citing symbols, types, line numbers, or logic. Prefer targeted startLine/endLine windows on large files rather than reading huge files repeatedly, and prefer view_file over shell commands like cat, head, tail, or sed.",
             json!({
                 "type": "object",
                 "properties": {
@@ -615,21 +618,29 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// Converts Composio meta-tools to OpenAI function tools; returns `(name, definition)` pairs sorted deterministically.
+/// Converts Composio meta-tools to OpenRouter Responses API function tools; returns `(name, definition)` pairs sorted deterministically.
 #[must_use]
 pub fn normalize_composio_tools(raw_tools: &[Map<String, Value>]) -> Vec<(String, Value)> {
     let mut normalized: Vec<(String, Value)> = raw_tools
         .iter()
         .filter_map(|t| {
             if t.get("type").and_then(Value::as_str) == Some("function")
-                && let Some(name) = t
-                    .get("function")
-                    .and_then(|f| f.get("name"))
+                && let Some(func) = t.get("function").and_then(Value::as_object)
+                && let Some(name) = func
+                    .get("name")
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             {
-                return Some((name.to_string(), Value::Object(t.clone())));
+                let description = func
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or(name);
+                let params = func
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+                return Some((name.to_string(), fn_tool(name, description, params)));
             }
             let name = t
                 .get("slug")
@@ -666,32 +677,42 @@ pub fn parse_tool_call_arguments(raw: &str) -> OrchResult<Map<String, Value>> {
     }
 }
 
-pub struct ImageAttachment {
+pub struct MediaAttachment {
     pub path: String,
+    pub mime: String,
+    pub modality: AttachmentModality,
     pub data_url: String,
 }
 
-/// Runs a workspace tool. Returns the tool result content and an optional image for vision models.
+/// Runs a workspace tool. Returns the tool result content and optional multimodal media for the model.
 pub async fn execute_workspace_tool(
     exec: &ExecBackend,
     tool_name: &str,
     args: &Map<String, Value>,
-    allow_vision: bool,
-) -> OrchResult<(Value, Option<ImageAttachment>)> {
+    modalities: ModelModalitiesDto,
+) -> OrchResult<(Value, Option<MediaAttachment>)> {
     match tool_name {
         "view_file" => {
             let a: ViewFileArgs = parse_args(tool_name, args)?;
             let res = exec
-                .view_file(&a.path, a.start_line, a.end_line, allow_vision)
+                .view_file(&a.path, a.start_line, a.end_line, modalities)
                 .await?;
-            let image = match &res {
-                ViewFileResult::Image { path, data_url, .. } => Some(ImageAttachment {
+            let media = match &res {
+                ViewFileResult::Media {
+                    path,
+                    mime,
+                    modality,
+                    data_url,
+                    ..
+                } => Some(MediaAttachment {
                     path: path.clone(),
+                    mime: mime.clone(),
+                    modality: *modality,
                     data_url: data_url.clone(),
                 }),
                 _ => None,
             };
-            Ok((serialize(&res)?, image))
+            Ok((serialize(&res)?, media))
         }
         "write_file" => {
             let a: WriteFileArgs = parse_args(tool_name, args)?;

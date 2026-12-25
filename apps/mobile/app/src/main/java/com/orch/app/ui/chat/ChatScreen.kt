@@ -183,7 +183,7 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    if (contextRatio > 0f || chat.compacting) {
+                    if (contextRatio > 0f || chat.totalInputTokens > 0L || chat.compacting) {
                         OrchIconGroup {
                             OrchIconGroupItem(
                                 contentDescription = "Context usage",
@@ -316,6 +316,10 @@ fun ChatScreen(
         UsageSheet(
             promptTokens = chat.promptTokens,
             cachedTokens = chat.cachedTokens,
+            totalInputTokens = chat.totalInputTokens,
+            totalOutputTokens = chat.totalOutputTokens,
+            totalReasoningTokens = chat.totalReasoningTokens,
+            totalCachedTokens = chat.totalCachedTokens,
             contextWindow = contextWindow,
             ratio = contextRatio,
             compacting = chat.compacting,

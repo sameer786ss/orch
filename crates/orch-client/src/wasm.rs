@@ -1,6 +1,6 @@
 use orch_protocol::{
-    ClientLimitsDto, DirEntryDto, FileSearchMatchDto, RunInfoDto, ThreadSnapshotResponseDto,
-    TimelineBlockDto, UserEventDto,
+    ClientLimitsDto, DirEntryDto, FileSearchMatchDto, ModelModalitiesDto, RunInfoDto,
+    ThreadSnapshotResponseDto, TimelineBlockDto, UserEventDto,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -8,7 +8,7 @@ use serde_wasm_bindgen::{Serializer, from_value};
 use wasm_bindgen::prelude::*;
 
 use crate::approvals::approval_options_for_command;
-use crate::attachments::validate_attachments;
+use crate::attachments::{client_classify_attachment_modality, validate_attachments};
 use crate::files::{
     WorkspaceFileIndex, client_classify_viewer_kind, client_normalize_workspace_path,
     client_resolve_file_mime, client_to_relative_workspace_path, merge_files_and_content,
@@ -117,17 +117,26 @@ pub fn wasm_approval_options_for_command(workspace_name: &str) -> Result<JsValue
     to_js(&approval_options_for_command(workspace_name))
 }
 
+#[wasm_bindgen(js_name = classifyAttachmentModality)]
+pub fn wasm_classify_attachment_modality(
+    name: &str,
+    mime: Option<String>,
+) -> Result<JsValue, JsValue> {
+    to_js(&client_classify_attachment_modality(name, mime))
+}
+
 #[wasm_bindgen(js_name = validateAttachments)]
 pub fn wasm_validate_attachments(
     existing_paths: JsValue,
     existing_total_bytes: f64,
     candidates: JsValue,
     limits: JsValue,
-    supports_vision: bool,
+    modalities: JsValue,
 ) -> Result<JsValue, JsValue> {
     let existing: Vec<String> = parse_js(existing_paths)?;
     let parsed_candidates: Vec<ClientAttachmentCandidate> = parse_js(candidates)?;
     let parsed_limits: ClientLimitsDto = parse_js(limits)?;
+    let parsed_modalities: ModelModalitiesDto = parse_js(modalities)?;
     let res = validate_attachments(
         existing,
         if existing_total_bytes.is_finite() {
@@ -137,7 +146,7 @@ pub fn wasm_validate_attachments(
         },
         parsed_candidates,
         parsed_limits,
-        supports_vision,
+        parsed_modalities,
     );
     to_js(&res)
 }

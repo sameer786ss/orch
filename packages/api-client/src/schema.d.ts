@@ -228,22 +228,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/gateway/chat/completions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["gatewayChatCompletions"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/gateway/composio/connect": {
         parameters: {
             query?: never;
@@ -318,6 +302,22 @@ export interface paths {
         get: operations["composioToolkits"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gateway/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["gatewayResponses"];
         delete?: never;
         options?: never;
         head?: never;
@@ -608,6 +608,7 @@ export interface components {
             spentUsd: number;
         };
         ClientLimits: {
+            fileExtensions: string[];
             imageExtensions: string[];
             /** Format: int64 */
             maxAttachmentCount: number;
@@ -615,6 +616,9 @@ export interface components {
             maxAttachmentFileBytes: number;
             /** Format: int64 */
             maxAttachmentTotalBytes: number;
+            /** Format: int64 */
+            maxTextAttachmentBytes: number;
+            textExtensions: string[];
         };
         /** @enum {string} */
         CompactionStatus: "running" | "completed" | "failed";
@@ -699,12 +703,11 @@ export interface components {
             matches: components["schemas"]["FileSearchMatch"][];
             truncated: boolean;
         };
-        GatewayChatCompletionsRequest: {
+        GatewayResponsesRequest: {
+            input: unknown;
+            instructions?: string | null;
             /** Format: int64 */
-            max_tokens?: number | null;
-            messages: {
-                [key: string]: unknown;
-            }[];
+            max_output_tokens?: number | null;
             model: string;
             stream?: boolean;
         } & {
@@ -742,17 +745,22 @@ export interface components {
         };
         /** @enum {string} */
         InteractionStatus: "pending" | "resolved" | "expired";
+        ModelModalities: {
+            file: boolean;
+            image: boolean;
+        };
         ModelOption: {
             /** Format: int64 */
             contextWindow: number;
             id: string;
             /** Format: int64 */
             maxTokens: number;
+            modalities: components["schemas"]["ModelModalities"];
             name: string;
             provider: string;
             reasoning: boolean;
+            structuredOutputs: boolean;
             thinkingLevels: components["schemas"]["ThinkingLevel"][];
-            vision: boolean;
         };
         OkResponse: {
             ok: boolean;
@@ -856,6 +864,14 @@ export interface components {
             taskStatus?: components["schemas"]["ThreadStatus"] | null;
             thinkingLevel: components["schemas"]["ThinkingLevel"];
             title: string;
+            /** Format: int64 */
+            totalCachedTokens?: number;
+            /** Format: int64 */
+            totalInputTokens?: number;
+            /** Format: int64 */
+            totalOutputTokens?: number;
+            /** Format: int64 */
+            totalReasoningTokens?: number;
             updatedAt: string;
             workspaceLabel: string;
             workspaceUri: string;
@@ -1014,6 +1030,14 @@ export interface components {
             /** Format: int64 */
             promptTokens: number;
             threadId: string;
+            /** Format: int64 */
+            totalCachedTokens?: number;
+            /** Format: int64 */
+            totalInputTokens?: number;
+            /** Format: int64 */
+            totalOutputTokens?: number;
+            /** Format: int64 */
+            totalReasoningTokens?: number;
             /** @enum {string} */
             type: "usage_updated";
         } | {
@@ -1644,66 +1668,6 @@ export interface operations {
             };
         };
     };
-    gatewayChatCompletions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GatewayChatCompletionsRequest"];
-            };
-        };
-        responses: {
-            /** @description OpenAI-compatible chat completion JSON or SSE stream */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     composioConnect: {
         parameters: {
             query?: never;
@@ -1851,6 +1815,66 @@ export interface operations {
             };
             /** @description API error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    gatewayResponses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GatewayResponsesRequest"];
+            };
+        };
+        responses: {
+            /** @description OpenRouter Responses API JSON or SSE stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

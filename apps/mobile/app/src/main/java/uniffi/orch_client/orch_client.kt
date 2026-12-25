@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.orch_protocol.ApprovalDecision
 import uniffi.orch_protocol.AttachmentInputDto
+import uniffi.orch_protocol.AttachmentModality
 import uniffi.orch_protocol.AuthExchangeResponseDto
 import uniffi.orch_protocol.AuthUserDto
 import uniffi.orch_protocol.BootstrapResponseDto
@@ -50,6 +51,7 @@ import uniffi.orch_protocol.ComposioToolkitDto
 import uniffi.orch_protocol.DirEntryDto
 import uniffi.orch_protocol.FfiConverterTypeApprovalDecision
 import uniffi.orch_protocol.FfiConverterTypeAttachmentInputDto
+import uniffi.orch_protocol.FfiConverterTypeAttachmentModality
 import uniffi.orch_protocol.FfiConverterTypeAuthExchangeResponseDto
 import uniffi.orch_protocol.FfiConverterTypeAuthUserDto
 import uniffi.orch_protocol.FfiConverterTypeBootstrapResponseDto
@@ -63,6 +65,7 @@ import uniffi.orch_protocol.FfiConverterTypeFileListResponseDto
 import uniffi.orch_protocol.FfiConverterTypeFileSearchMatchDto
 import uniffi.orch_protocol.FfiConverterTypeFileSearchResponseDto
 import uniffi.orch_protocol.FfiConverterTypeInteractionDto
+import uniffi.orch_protocol.FfiConverterTypeModelModalitiesDto
 import uniffi.orch_protocol.FfiConverterTypeModelOptionDto
 import uniffi.orch_protocol.FfiConverterTypeRunInfoDto
 import uniffi.orch_protocol.FfiConverterTypeStartRunResponseDto
@@ -82,6 +85,7 @@ import uniffi.orch_protocol.FileListResponseDto
 import uniffi.orch_protocol.FileSearchMatchDto
 import uniffi.orch_protocol.FileSearchResponseDto
 import uniffi.orch_protocol.InteractionDto
+import uniffi.orch_protocol.ModelModalitiesDto
 import uniffi.orch_protocol.ModelOptionDto
 import uniffi.orch_protocol.RunInfoDto
 import uniffi.orch_protocol.StartRunResponseDto
@@ -98,6 +102,7 @@ import uniffi.orch_protocol.WorkedItemDto
 import uniffi.orch_protocol.WorkspaceRefDto
 import uniffi.orch_protocol.RustBuffer as RustBufferApprovalDecision
 import uniffi.orch_protocol.RustBuffer as RustBufferAttachmentInputDto
+import uniffi.orch_protocol.RustBuffer as RustBufferAttachmentModality
 import uniffi.orch_protocol.RustBuffer as RustBufferAuthExchangeResponseDto
 import uniffi.orch_protocol.RustBuffer as RustBufferAuthUserDto
 import uniffi.orch_protocol.RustBuffer as RustBufferBootstrapResponseDto
@@ -111,6 +116,7 @@ import uniffi.orch_protocol.RustBuffer as RustBufferFileListResponseDto
 import uniffi.orch_protocol.RustBuffer as RustBufferFileSearchMatchDto
 import uniffi.orch_protocol.RustBuffer as RustBufferFileSearchResponseDto
 import uniffi.orch_protocol.RustBuffer as RustBufferInteractionDto
+import uniffi.orch_protocol.RustBuffer as RustBufferModelModalitiesDto
 import uniffi.orch_protocol.RustBuffer as RustBufferModelOptionDto
 import uniffi.orch_protocol.RustBuffer as RustBufferRunInfoDto
 import uniffi.orch_protocol.RustBuffer as RustBufferStartRunResponseDto
@@ -947,6 +953,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_orch_client_checksum_func_approval_options_for_command(
     ): Int
+    external fun uniffi_orch_client_checksum_func_client_classify_attachment_modality(
+    ): Int
     external fun uniffi_orch_client_checksum_func_normalize_attachment_name(
     ): Int
     external fun uniffi_orch_client_checksum_func_validate_attachments(
@@ -1321,9 +1329,11 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_orch_client_fn_func_approval_options_for_command(`workspaceName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_orch_client_fn_func_client_classify_attachment_modality(`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_orch_client_fn_func_normalize_attachment_name(`path`: RustBuffer.ByValue,`displayName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_orch_client_fn_func_validate_attachments(`existingPaths`: RustBuffer.ByValue,`existingTotalBytes`: Long,`candidates`: RustBuffer.ByValue,`limits`: RustBufferClientLimitsDto.ByValue,`supportsVision`: Byte,uniffi_out_err: Pointer, 
+    external fun uniffi_orch_client_fn_func_validate_attachments(`existingPaths`: RustBuffer.ByValue,`existingTotalBytes`: Long,`candidates`: RustBuffer.ByValue,`limits`: RustBufferClientLimitsDto.ByValue,`modalities`: RustBufferModelModalitiesDto.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_orch_client_fn_func_client_classify_viewer_kind(`filePath`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`isBinary`: Byte,uniffi_out_err: Pointer, 
     ): RustBufferViewerKind.ByValue
@@ -1487,10 +1497,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_orch_client_checksum_func_approval_options_for_command() and 0xFFFF) != 49186) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_orch_client_checksum_func_client_classify_attachment_modality() and 0xFFFF) != 44407) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_orch_client_checksum_func_normalize_attachment_name() and 0xFFFF) != 58306) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_orch_client_checksum_func_validate_attachments() and 0xFFFF) != 39383) {
+    if ((lib.uniffi_orch_client_checksum_func_validate_attachments() and 0xFFFF) != 27353) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_orch_client_checksum_func_client_classify_viewer_kind() and 0xFFFF) != 16927) {
@@ -5237,11 +5250,7 @@ data class ClientConstants (
     , 
     var `compactionThresholdPct`: kotlin.Long
     , 
-    var `maxAttachmentSourceBytes`: kotlin.Long
-    , 
-    var `maxAttachmentTotalBytes`: kotlin.Long
-    , 
-    var `maxAttachmentCount`: kotlin.Long
+    var `attachmentLimits`: ClientLimitsDto
     , 
     var `terminalMinCols`: kotlin.Int
     , 
@@ -5272,8 +5281,6 @@ data class ClientConstants (
     var `defaultModelId`: kotlin.String
     , 
     var `defaultThinkingLevel`: ThinkingLevel
-    , 
-    var `imageAttachmentExtensions`: List<kotlin.String>
     , 
     var `imageViewerExtensions`: List<kotlin.String>
     , 
@@ -5308,9 +5315,7 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
         return ClientConstants(
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
-            FfiConverterLong.read(buf),
+            FfiConverterTypeClientLimitsDto.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
@@ -5333,7 +5338,6 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
-            FfiConverterSequenceString.read(buf),
             FfiConverterSequenceTypeModelOptionDto.read(buf),
         )
     }
@@ -5341,9 +5345,7 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
     override fun allocationSize(value: ClientConstants) = (
             FfiConverterString.allocationSize(value.`orchVersion`) +
             FfiConverterLong.allocationSize(value.`compactionThresholdPct`) +
-            FfiConverterLong.allocationSize(value.`maxAttachmentSourceBytes`) +
-            FfiConverterLong.allocationSize(value.`maxAttachmentTotalBytes`) +
-            FfiConverterLong.allocationSize(value.`maxAttachmentCount`) +
+            FfiConverterTypeClientLimitsDto.allocationSize(value.`attachmentLimits`) +
             FfiConverterInt.allocationSize(value.`terminalMinCols`) +
             FfiConverterInt.allocationSize(value.`terminalMaxCols`) +
             FfiConverterInt.allocationSize(value.`terminalMinRows`) +
@@ -5359,7 +5361,6 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
             FfiConverterString.allocationSize(value.`defaultAppUrl`) +
             FfiConverterString.allocationSize(value.`defaultModelId`) +
             FfiConverterTypeThinkingLevel.allocationSize(value.`defaultThinkingLevel`) +
-            FfiConverterSequenceString.allocationSize(value.`imageAttachmentExtensions`) +
             FfiConverterSequenceString.allocationSize(value.`imageViewerExtensions`) +
             FfiConverterSequenceString.allocationSize(value.`videoExtensions`) +
             FfiConverterSequenceString.allocationSize(value.`audioExtensions`) +
@@ -5373,9 +5374,7 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
     override fun write(value: ClientConstants, buf: ByteBuffer) {
             FfiConverterString.write(value.`orchVersion`, buf)
             FfiConverterLong.write(value.`compactionThresholdPct`, buf)
-            FfiConverterLong.write(value.`maxAttachmentSourceBytes`, buf)
-            FfiConverterLong.write(value.`maxAttachmentTotalBytes`, buf)
-            FfiConverterLong.write(value.`maxAttachmentCount`, buf)
+            FfiConverterTypeClientLimitsDto.write(value.`attachmentLimits`, buf)
             FfiConverterInt.write(value.`terminalMinCols`, buf)
             FfiConverterInt.write(value.`terminalMaxCols`, buf)
             FfiConverterInt.write(value.`terminalMinRows`, buf)
@@ -5391,7 +5390,6 @@ public object FfiConverterTypeClientConstants: FfiConverterRustBuffer<ClientCons
             FfiConverterString.write(value.`defaultAppUrl`, buf)
             FfiConverterString.write(value.`defaultModelId`, buf)
             FfiConverterTypeThinkingLevel.write(value.`defaultThinkingLevel`, buf)
-            FfiConverterSequenceString.write(value.`imageAttachmentExtensions`, buf)
             FfiConverterSequenceString.write(value.`imageViewerExtensions`, buf)
             FfiConverterSequenceString.write(value.`videoExtensions`, buf)
             FfiConverterSequenceString.write(value.`audioExtensions`, buf)
@@ -6515,6 +6513,38 @@ public object FfiConverterOptionalTypeApprovalDecision: FfiConverterRustBuffer<A
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAttachmentModality: FfiConverterRustBuffer<AttachmentModality?> {
+    override fun read(buf: ByteBuffer): AttachmentModality? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAttachmentModality.read(buf)
+    }
+
+    override fun allocationSize(value: AttachmentModality?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAttachmentModality.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AttachmentModality?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAttachmentModality.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeThinkingLevel: FfiConverterRustBuffer<ThinkingLevel?> {
     override fun read(buf: ByteBuffer): ThinkingLevel? {
         if (buf.get().toInt() == 0) {
@@ -7025,6 +7055,10 @@ public object FfiConverterSequenceTypeWorkedItemDto: FfiConverterRustBuffer<List
 
 
 
+
+
+
+
  fun `approvalOptionsForCommand`(`workspaceName`: kotlin.String): List<ClientApprovalOption> {
             return FfiConverterSequenceTypeClientApprovalOption.lift(
     uniffiRustCall() { _status ->
@@ -7032,6 +7066,18 @@ public object FfiConverterSequenceTypeWorkedItemDto: FfiConverterRustBuffer<List
     
         
         FfiConverterString.lower(`workspaceName`),_status)
+}
+    )
+    }
+    
+ fun `clientClassifyAttachmentModality`(`name`: kotlin.String, `mime`: kotlin.String?): AttachmentModality? {
+            return FfiConverterOptionalTypeAttachmentModality.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_orch_client_fn_func_client_classify_attachment_modality(
+    
+        
+        FfiConverterString.lower(`name`),
+        FfiConverterOptionalString.lower(`mime`),_status)
 }
     )
     }
@@ -7048,7 +7094,7 @@ public object FfiConverterSequenceTypeWorkedItemDto: FfiConverterRustBuffer<List
     )
     }
     
- fun `validateAttachments`(`existingPaths`: List<kotlin.String>, `existingTotalBytes`: kotlin.Long, `candidates`: List<ClientAttachmentCandidate>, `limits`: ClientLimitsDto, `supportsVision`: kotlin.Boolean): ClientAttachmentValidation {
+ fun `validateAttachments`(`existingPaths`: List<kotlin.String>, `existingTotalBytes`: kotlin.Long, `candidates`: List<ClientAttachmentCandidate>, `limits`: ClientLimitsDto, `modalities`: ModelModalitiesDto): ClientAttachmentValidation {
             return FfiConverterTypeClientAttachmentValidation.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_orch_client_fn_func_validate_attachments(
@@ -7058,7 +7104,7 @@ public object FfiConverterSequenceTypeWorkedItemDto: FfiConverterRustBuffer<List
         FfiConverterLong.lower(`existingTotalBytes`),
         FfiConverterSequenceTypeClientAttachmentCandidate.lower(`candidates`),
         FfiConverterTypeClientLimitsDto.lower(`limits`),
-        FfiConverterBoolean.lower(`supportsVision`),_status)
+        FfiConverterTypeModelModalitiesDto.lower(`modalities`),_status)
 }
     )
     }

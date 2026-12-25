@@ -1,21 +1,39 @@
 use std::collections::HashSet;
 
 use orch_protocol::{
-    ClientLimitsDto, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_SOURCE_BYTES,
-    MAX_ATTACHMENT_TOTAL_BYTES, basename_of_path, file_ext, resolve_file_mime,
+    AttachmentModality, ClientLimitsDto, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_SOURCE_BYTES,
+    MAX_ATTACHMENT_TOTAL_BYTES, MAX_TEXT_FILE_BYTES, ModelModalitiesDto, basename_of_path,
+    canonical_mime_essence, check_attachment_modality_for_model, classify_attachment_modality,
+    resolve_file_mime,
 };
 
 use crate::models::{ClientAttachmentCandidate, ClientAttachmentValidation};
 
-fn is_image_attachment(name: &str, mime: &str, limits: &ClientLimitsDto) -> bool {
-    let ext = file_ext(name);
-    let lower_mime = mime.to_ascii_lowercase();
-    lower_mime.starts_with("image/")
-        || (!ext.is_empty()
-            && limits
-                .image_extensions
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(&ext)))
+fn push_unique_error(errors: &mut Vec<String>, message: impl Into<String>) {
+    let msg = message.into();
+    if !errors.contains(&msg) {
+        errors.push(msg);
+    }
+}
+
+fn format_byte_limit(bytes: i64) -> String {
+    if bytes >= 1024 * 1024 && bytes % (1024 * 1024) == 0 {
+        format!("{}MB", bytes / (1024 * 1024))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{}KB", (bytes / 1024).max(1))
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
+#[must_use]
+pub fn client_classify_attachment_modality(
+    name: &str,
+    mime: Option<String>,
+) -> Option<AttachmentModality> {
+    let resolved = resolve_file_mime(name, mime.as_deref().filter(|s| !s.trim().is_empty()));
+    classify_attachment_modality(name, &resolved)
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
@@ -25,7 +43,7 @@ pub fn validate_attachments(
     existing_total_bytes: i64,
     candidates: Vec<ClientAttachmentCandidate>,
     limits: ClientLimitsDto,
-    supports_vision: bool,
+    modalities: ModelModalitiesDto,
 ) -> ClientAttachmentValidation {
     let max_count = if limits.max_attachment_count > 0 {
         limits.max_attachment_count as usize
@@ -36,6 +54,11 @@ pub fn validate_attachments(
         limits.max_attachment_file_bytes
     } else {
         MAX_ATTACHMENT_SOURCE_BYTES as i64
+    };
+    let max_text = if limits.max_text_attachment_bytes > 0 {
+        limits.max_text_attachment_bytes
+    } else {
+        MAX_TEXT_FILE_BYTES as i64
     };
     let max_total = if limits.max_attachment_total_bytes > 0 {
         limits.max_attachment_total_bytes
@@ -49,8 +72,6 @@ pub fn validate_attachments(
     let mut rejected_ids = Vec::new();
     let mut errors = Vec::new();
     let mut total_bytes = existing_total_bytes.max(0);
-    let mut vision_rejected = false;
-    let mut size_rejected = false;
     let mut total_rejected = false;
     let mut count_rejected = false;
 
@@ -64,15 +85,33 @@ pub fn validate_attachments(
             rejected_ids.push(item.id);
             continue;
         }
-        let mime =
-            resolve_file_mime(&item.name, (!item.mime.is_empty()).then_some(item.mime.as_str()));
-        if !supports_vision && is_image_attachment(&item.name, &mime, &limits) {
-            vision_rejected = true;
-            rejected_ids.push(item.id);
-            continue;
-        }
-        if item.size_bytes > max_file {
-            size_rejected = true;
+        let resolved = resolve_file_mime(
+            &item.name,
+            (!item.mime.trim().is_empty()).then_some(item.mime.as_str()),
+        );
+        let mime = canonical_mime_essence(&resolved);
+        let modality = match check_attachment_modality_for_model(&item.name, &mime, modalities) {
+            Ok(modality) => modality,
+            Err(msg) => {
+                push_unique_error(&mut errors, msg);
+                rejected_ids.push(item.id);
+                continue;
+            }
+        };
+        let max_item_bytes = match modality {
+            AttachmentModality::Text => max_text,
+            _ => max_file,
+        };
+        if item.size_bytes > max_item_bytes {
+            let label = if modality == AttachmentModality::Text {
+                "Text files"
+            } else {
+                "Files"
+            };
+            push_unique_error(
+                &mut errors,
+                format!("{label} must be smaller than {}.", format_byte_limit(max_item_bytes)),
+            );
             rejected_ids.push(item.id);
             continue;
         }
@@ -93,19 +132,17 @@ pub fn validate_attachments(
         accepted_ids.push(item.id);
     }
 
-    if vision_rejected {
-        errors.push("The selected model does not support images.".to_string());
-    }
     if count_rejected {
-        errors.push(format!("Maximum {max_count} attachments allowed."));
-    }
-    if size_rejected {
-        let max_mb = max_file / (1024 * 1024);
-        errors.push(format!("Files must be smaller than {max_mb}MB."));
+        push_unique_error(&mut errors, format!("Maximum {max_count} attachments allowed."));
     }
     if total_rejected {
-        let max_mb = max_total / (1024 * 1024);
-        errors.push(format!("Total attachment size must stay under {max_mb}MB."));
+        push_unique_error(
+            &mut errors,
+            format!(
+                "Total attachment size must stay under {}.",
+                format_byte_limit(max_total)
+            ),
+        );
     }
 
     ClientAttachmentValidation {

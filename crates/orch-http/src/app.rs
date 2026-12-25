@@ -19,15 +19,14 @@ use orch_harness::{
     UserEventHub,
 };
 use orch_protocol::{
-    AuthUserDto, BootstrapResponseDto, BudgetStatusDto, ClientLimitsDto, CreateThreadRequestDto,
+    AuthUserDto, BootstrapResponseDto, BudgetStatusDto, CreateThreadRequestDto,
     FileContentResponseDto, FileListResponseDto, FileSearchResponseDto, HealthResponseDto,
-    HealthStatus, IMAGE_ATTACHMENT_EXTENSIONS, InteractionDto, MAX_ATTACHMENT_COUNT,
-    MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_DIR_ENTRIES, ORCH_VERSION,
-    OkResponseDto, OrchError, OrchResult, RegisterWorkspaceRequestDto,
-    RespondInteractionRequestDto, STREAM_KEEPALIVE_SECS, SendPromptRequestDto,
-    StartRunResponseDto, SteerRunRequestDto, ThreadSnapshotResponseDto, ThreadSummaryDto,
-    ToolPolicyDto, UpdateThreadRequestDto, UserEventPayload, WarmWorkspaceRequest,
-    WorkspaceRefDto, build_openapi_document, to_model_option_dtos,
+    HealthStatus, InteractionDto, MAX_DIR_ENTRIES, ORCH_VERSION, OkResponseDto, OrchError,
+    OrchResult, RegisterWorkspaceRequestDto, RespondInteractionRequestDto, STREAM_KEEPALIVE_SECS,
+    SendPromptRequestDto, StartRunResponseDto, SteerRunRequestDto, ThreadSnapshotResponseDto,
+    ThreadSummaryDto, ToolPolicyDto, UpdateThreadRequestDto, UserEventPayload,
+    WarmWorkspaceRequest, WorkspaceRefDto, build_openapi_document, client_limits_dto,
+    to_model_option_dtos,
 };
 use orch_storage::{StoredWorkspaceRecord, UpsertWorkspaceInput, is_default_workspace};
 use sentry::integrations::tower::{NewSentryLayer, SentryHttpLayer};
@@ -305,12 +304,7 @@ async fn bootstrap<A: OrchHttpHost>(
     let (threads, workspaces) = tokio::try_join!(storage.list_threads(&user.id), storage.list_workspaces(&user.id))?;
     Ok(Json(BootstrapResponseDto {
         models: to_model_option_dtos(),
-        limits: ClientLimitsDto {
-            max_attachment_total_bytes: MAX_ATTACHMENT_TOTAL_BYTES as i64,
-            max_attachment_file_bytes: MAX_ATTACHMENT_SOURCE_BYTES as i64,
-            max_attachment_count: MAX_ATTACHMENT_COUNT as i64,
-            image_extensions: IMAGE_ATTACHMENT_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
-        },
+        limits: client_limits_dto(),
         threads: threads.iter().map(|t| t.to_summary_dto()).collect(),
         workspaces: workspaces.into_iter().map(StoredWorkspaceRecord::into_ref_dto).collect(),
         vapid_public_key: app.vapid_public_key().map(ToOwned::to_owned),

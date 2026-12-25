@@ -4525,6 +4525,7 @@ dependencies = [
 name = "orch-harness"
 version = "2.0.0"
 dependencies = [
+ "base64 0.23.1",
  "dashmap",
  "eventsource-stream",
  "futures-util",

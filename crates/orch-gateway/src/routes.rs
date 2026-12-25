@@ -7,9 +7,8 @@ use orch_protocol::{
     AuthExchangeRequest, AuthExchangeResponseDto, AuthHandoffRequest, AuthHandoffResponse,
     AuthSessionResponseDto, AuthUserDto, ComposioConnectRequestDto, ComposioConnectResponseDto,
     ComposioExecuteResponseDto, ComposioMetaExecuteRequestDto, ComposioMetaToolsResponseDto,
-    ComposioToolkitsResponseDto, GatewayChatCompletionsRequestDto, OkResponseDto, OrchError,
-    OrchResult, PushRegisterRequestDto, TranscribeTokenResponseDto, WebSearchArgsDto,
-    WebSearchResponseDto,
+    ComposioToolkitsResponseDto, GatewayResponsesRequestDto, OkResponseDto, OrchError, OrchResult,
+    PushRegisterRequestDto, TranscribeTokenResponseDto, WebSearchArgsDto, WebSearchResponseDto,
 };
 
 use crate::auth::{CloudAuthService, SESSION_COOKIE_DOMAIN, SESSION_COOKIE_MAX_AGE_SECS, SESSION_COOKIE_NAME};
@@ -45,7 +44,7 @@ pub fn gateway_authed_router(state: GatewayModuleState) -> Router {
         .route("/v1/gateway/composio/meta-execute", post(composio_meta_execute))
         .route("/v1/gateway/composio/connect", post(composio_connect))
         .route("/v1/gateway/composio/connections/{id}", delete(composio_disconnect))
-        .route("/v1/gateway/chat/completions", post(chat_completions))
+        .route("/v1/gateway/responses", post(responses))
         .with_state(state)
 }
 
@@ -192,10 +191,10 @@ async fn composio_disconnect(
     Ok(Json(OkResponseDto::default()))
 }
 
-async fn chat_completions(
+async fn responses(
     State(state): State<GatewayModuleState>,
     Extension(user): Extension<AuthUserDto>,
-    Json(body): Json<GatewayChatCompletionsRequestDto>,
+    Json(body): Json<GatewayResponsesRequestDto>,
 ) -> OrchResult<Response> {
-    state.gateways.proxy_chat_completions(&user.id, body).await
+    state.gateways.proxy_responses(&user.id, body).await
 }

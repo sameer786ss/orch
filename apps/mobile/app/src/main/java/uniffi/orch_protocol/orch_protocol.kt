@@ -1591,9 +1591,15 @@ data class ClientLimitsDto (
     , 
     var `maxAttachmentFileBytes`: kotlin.Long
     , 
+    var `maxTextAttachmentBytes`: kotlin.Long
+    , 
     var `maxAttachmentCount`: kotlin.Long
     , 
     var `imageExtensions`: List<kotlin.String>
+    , 
+    var `fileExtensions`: List<kotlin.String>
+    , 
+    var `textExtensions`: List<kotlin.String>
     
 ){
     
@@ -1613,6 +1619,9 @@ public object FfiConverterTypeClientLimitsDto: FfiConverterRustBuffer<ClientLimi
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
         )
     }
@@ -1620,15 +1629,21 @@ public object FfiConverterTypeClientLimitsDto: FfiConverterRustBuffer<ClientLimi
     override fun allocationSize(value: ClientLimitsDto) = (
             FfiConverterLong.allocationSize(value.`maxAttachmentTotalBytes`) +
             FfiConverterLong.allocationSize(value.`maxAttachmentFileBytes`) +
+            FfiConverterLong.allocationSize(value.`maxTextAttachmentBytes`) +
             FfiConverterLong.allocationSize(value.`maxAttachmentCount`) +
-            FfiConverterSequenceString.allocationSize(value.`imageExtensions`)
+            FfiConverterSequenceString.allocationSize(value.`imageExtensions`) +
+            FfiConverterSequenceString.allocationSize(value.`fileExtensions`) +
+            FfiConverterSequenceString.allocationSize(value.`textExtensions`)
     )
 
     override fun write(value: ClientLimitsDto, buf: ByteBuffer) {
             FfiConverterLong.write(value.`maxAttachmentTotalBytes`, buf)
             FfiConverterLong.write(value.`maxAttachmentFileBytes`, buf)
+            FfiConverterLong.write(value.`maxTextAttachmentBytes`, buf)
             FfiConverterLong.write(value.`maxAttachmentCount`, buf)
             FfiConverterSequenceString.write(value.`imageExtensions`, buf)
+            FfiConverterSequenceString.write(value.`fileExtensions`, buf)
+            FfiConverterSequenceString.write(value.`textExtensions`, buf)
     }
 }
 
@@ -2248,6 +2263,44 @@ public object FfiConverterTypeInteractionDto: FfiConverterRustBuffer<Interaction
 
 
 
+data class ModelModalitiesDto (
+    var `image`: kotlin.Boolean
+    , 
+    var `file`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeModelModalitiesDto: FfiConverterRustBuffer<ModelModalitiesDto> {
+    override fun read(buf: ByteBuffer): ModelModalitiesDto {
+        return ModelModalitiesDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ModelModalitiesDto) = (
+            FfiConverterBoolean.allocationSize(value.`image`) +
+            FfiConverterBoolean.allocationSize(value.`file`)
+    )
+
+    override fun write(value: ModelModalitiesDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`image`, buf)
+            FfiConverterBoolean.write(value.`file`, buf)
+    }
+}
+
+
+
 data class ModelOptionDto (
     var `id`: kotlin.String
     , 
@@ -2257,7 +2310,9 @@ data class ModelOptionDto (
     , 
     var `reasoning`: kotlin.Boolean
     , 
-    var `vision`: kotlin.Boolean
+    var `modalities`: ModelModalitiesDto
+    , 
+    var `structuredOutputs`: kotlin.Boolean
     , 
     var `contextWindow`: kotlin.Long
     , 
@@ -2284,6 +2339,7 @@ public object FfiConverterTypeModelOptionDto: FfiConverterRustBuffer<ModelOption
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeModelModalitiesDto.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
@@ -2296,7 +2352,8 @@ public object FfiConverterTypeModelOptionDto: FfiConverterRustBuffer<ModelOption
             FfiConverterString.allocationSize(value.`provider`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterBoolean.allocationSize(value.`reasoning`) +
-            FfiConverterBoolean.allocationSize(value.`vision`) +
+            FfiConverterTypeModelModalitiesDto.allocationSize(value.`modalities`) +
+            FfiConverterBoolean.allocationSize(value.`structuredOutputs`) +
             FfiConverterLong.allocationSize(value.`contextWindow`) +
             FfiConverterLong.allocationSize(value.`maxTokens`) +
             FfiConverterSequenceTypeThinkingLevel.allocationSize(value.`thinkingLevels`)
@@ -2307,7 +2364,8 @@ public object FfiConverterTypeModelOptionDto: FfiConverterRustBuffer<ModelOption
             FfiConverterString.write(value.`provider`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterBoolean.write(value.`reasoning`, buf)
-            FfiConverterBoolean.write(value.`vision`, buf)
+            FfiConverterTypeModelModalitiesDto.write(value.`modalities`, buf)
+            FfiConverterBoolean.write(value.`structuredOutputs`, buf)
             FfiConverterLong.write(value.`contextWindow`, buf)
             FfiConverterLong.write(value.`maxTokens`, buf)
             FfiConverterSequenceTypeThinkingLevel.write(value.`thinkingLevels`, buf)
@@ -2865,6 +2923,14 @@ data class ThreadSummaryDto (
     , 
     var `lastCachedTokens`: kotlin.Long
     , 
+    var `totalInputTokens`: kotlin.Long
+    , 
+    var `totalOutputTokens`: kotlin.Long
+    , 
+    var `totalReasoningTokens`: kotlin.Long
+    , 
+    var `totalCachedTokens`: kotlin.Long
+    , 
     var `createdAt`: kotlin.String
     , 
     var `updatedAt`: kotlin.String
@@ -2895,6 +2961,10 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeThreadStatusDto.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
         )
@@ -2912,6 +2982,10 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeThreadStatusDto.allocationSize(value.`taskStatus`) +
             FfiConverterLong.allocationSize(value.`lastPromptTokens`) +
             FfiConverterLong.allocationSize(value.`lastCachedTokens`) +
+            FfiConverterLong.allocationSize(value.`totalInputTokens`) +
+            FfiConverterLong.allocationSize(value.`totalOutputTokens`) +
+            FfiConverterLong.allocationSize(value.`totalReasoningTokens`) +
+            FfiConverterLong.allocationSize(value.`totalCachedTokens`) +
             FfiConverterString.allocationSize(value.`createdAt`) +
             FfiConverterString.allocationSize(value.`updatedAt`)
     )
@@ -2928,6 +3002,10 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeThreadStatusDto.write(value.`taskStatus`, buf)
             FfiConverterLong.write(value.`lastPromptTokens`, buf)
             FfiConverterLong.write(value.`lastCachedTokens`, buf)
+            FfiConverterLong.write(value.`totalInputTokens`, buf)
+            FfiConverterLong.write(value.`totalOutputTokens`, buf)
+            FfiConverterLong.write(value.`totalReasoningTokens`, buf)
+            FfiConverterLong.write(value.`totalCachedTokens`, buf)
             FfiConverterString.write(value.`createdAt`, buf)
             FfiConverterString.write(value.`updatedAt`, buf)
     }
@@ -3635,6 +3713,41 @@ public object FfiConverterTypeApprovalDecision: FfiConverterRustBuffer<ApprovalD
     override fun allocationSize(value: ApprovalDecision) = 4UL
 
     override fun write(value: ApprovalDecision, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class AttachmentModality {
+    
+    TEXT,
+    IMAGE,
+    FILE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAttachmentModality: FfiConverterRustBuffer<AttachmentModality> {
+    override fun read(buf: ByteBuffer) = try {
+        AttachmentModality.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: AttachmentModality) = 4UL
+
+    override fun write(value: AttachmentModality, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -4479,6 +4592,10 @@ sealed class UserEventPayload {
         val `threadId`: kotlin.String, 
         val `promptTokens`: kotlin.Long, 
         val `cachedTokens`: kotlin.Long, 
+        val `totalInputTokens`: kotlin.Long, 
+        val `totalOutputTokens`: kotlin.Long, 
+        val `totalReasoningTokens`: kotlin.Long, 
+        val `totalCachedTokens`: kotlin.Long, 
         val `contextWindow`: kotlin.Long) : UserEventPayload()
         
     {
@@ -4634,6 +4751,10 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 FfiConverterLong.read(buf),
                 FfiConverterLong.read(buf),
                 FfiConverterLong.read(buf),
+                FfiConverterLong.read(buf),
+                FfiConverterLong.read(buf),
+                FfiConverterLong.read(buf),
+                FfiConverterLong.read(buf),
                 )
             15 -> UserEventPayload.CompactionStarted(
                 FfiConverterString.read(buf),
@@ -4782,6 +4903,10 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 + FfiConverterString.allocationSize(value.`threadId`)
                 + FfiConverterLong.allocationSize(value.`promptTokens`)
                 + FfiConverterLong.allocationSize(value.`cachedTokens`)
+                + FfiConverterLong.allocationSize(value.`totalInputTokens`)
+                + FfiConverterLong.allocationSize(value.`totalOutputTokens`)
+                + FfiConverterLong.allocationSize(value.`totalReasoningTokens`)
+                + FfiConverterLong.allocationSize(value.`totalCachedTokens`)
                 + FfiConverterLong.allocationSize(value.`contextWindow`)
             )
         }
@@ -4937,6 +5062,10 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 FfiConverterString.write(value.`threadId`, buf)
                 FfiConverterLong.write(value.`promptTokens`, buf)
                 FfiConverterLong.write(value.`cachedTokens`, buf)
+                FfiConverterLong.write(value.`totalInputTokens`, buf)
+                FfiConverterLong.write(value.`totalOutputTokens`, buf)
+                FfiConverterLong.write(value.`totalReasoningTokens`, buf)
+                FfiConverterLong.write(value.`totalCachedTokens`, buf)
                 FfiConverterLong.write(value.`contextWindow`, buf)
                 Unit
             }

@@ -15,7 +15,7 @@ use orch_protocol::{
     CLOUD_DEFAULT_WORKSPACE, CLOUD_WORKSPACE_ROOT, COMMAND_FOREGROUND_TIMEOUT_MS, DirEntryDto,
     E2B_IDLE_PAUSE_SECS, E2B_SANDBOX_SAFETY_TIMEOUT_SECS, FileContentResponseDto,
     MAX_ATTACHMENT_SOURCE_BYTES, MAX_DIR_ENTRIES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES,
-    OrchError, OrchResult, SKIP_DIRS, classify_viewer_kind, is_vision_mime,
+    ModelModalitiesDto, OrchError, OrchResult, SKIP_DIRS, classify_viewer_kind,
 };
 use orch_storage::{Storage, UpsertWorkspaceInput};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -25,9 +25,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::FileWrittenCallback;
 use crate::shared::{
-    BgCommandRegistry, MAX_VISION_IMAGE_BYTES, apply_exact_replacement, apply_multi_replacements,
-    build_grep_args, detect_mime_type, is_binary_file, merge_file_and_content_search,
-    parse_grep_output, resolve_command_status, slice_text_lines, sort_dir_entries,
+    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_exact_replacement, apply_multi_replacements,
+    build_grep_args, build_view_file_result, detect_mime_type, is_binary_file,
+    merge_file_and_content_search, parse_grep_output, resolve_command_status, sort_dir_entries,
     validate_git_repo_url,
 };
 use crate::types::{
@@ -1179,44 +1179,22 @@ impl E2bExecDriver {
         file_path: &str,
         start_line: Option<usize>,
         end_line: Option<usize>,
-        allow_vision: bool,
+        modalities: ModelModalitiesDto,
     ) -> OrchResult<ViewFileResult> {
         let target = confine_path(file_path)?;
         let sb = self.sandbox().await?;
         let read = sb
-            .read_file_bounded(&target, MAX_TEXT_FILE_BYTES.max(MAX_VISION_IMAGE_BYTES))
+            .read_file_bounded(&target, MAX_TEXT_FILE_BYTES.max(MAX_VIEW_MEDIA_BYTES))
             .await;
         let (bytes, size_bytes) = self.checked(&sb, read)?;
-        let rel_path = to_rel_path(&target);
-        let mime = detect_mime_type(&rel_path, &bytes);
-
-        if allow_vision && is_vision_mime(&mime) && size_bytes <= MAX_VISION_IMAGE_BYTES {
-            let data_url = format!("data:{mime};base64,{}", BASE64.encode(&bytes));
-            return Ok(ViewFileResult::Image {
-                path: rel_path,
-                mime,
-                data_url,
-                size_bytes,
-            });
-        }
-        let text_bytes = &bytes[..bytes.len().min(MAX_TEXT_FILE_BYTES)];
-        if is_binary_file(&rel_path, &mime, text_bytes, size_bytes) {
-            return Ok(ViewFileResult::Binary {
-                viewer_kind: classify_viewer_kind(&rel_path, Some(&mime), true),
-                path: rel_path,
-                mime,
-                size_bytes,
-            });
-        }
-        let slice = slice_text_lines(&String::from_utf8_lossy(text_bytes), start_line, end_line);
-        Ok(ViewFileResult::Text {
-            path: rel_path,
-            content: slice.content,
-            start_line: slice.start_line,
-            end_line: slice.end_line,
-            total_lines: slice.total_lines,
-            truncated: slice.truncated || size_bytes > MAX_TEXT_FILE_BYTES,
-        })
+        Ok(build_view_file_result(
+            to_rel_path(&target),
+            &bytes,
+            size_bytes,
+            start_line,
+            end_line,
+            modalities,
+        ))
     }
 
     async fn write_confined(&self, target: &str, content: &str) -> OrchResult<String> {

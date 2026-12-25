@@ -1,4 +1,4 @@
-use orch_protocol::{DirEntryDto, FileSearchMatchDto, ViewerKind};
+use orch_protocol::{AttachmentModality, DirEntryDto, FileSearchMatchDto, ViewerKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -14,9 +14,11 @@ pub enum ViewFileResult {
         truncated: bool,
     },
     #[serde(rename_all = "camelCase")]
-    Image {
+    Media {
         path: String,
         mime: String,
+        #[serde(skip)]
+        modality: AttachmentModality,
         #[serde(skip)]
         data_url: String,
         size_bytes: usize,

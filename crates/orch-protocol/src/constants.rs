@@ -1,4 +1,6 @@
-use crate::schemas::{ModelOptionDto, ThinkingLevel};
+use serde::{Deserialize, Serialize};
+
+use crate::schemas::{ClientLimitsDto, ModelModalitiesDto, ModelOptionDto, ThinkingLevel};
 
 pub const ORCH_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -62,20 +64,102 @@ pub const DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel::Medium;
 
 pub const IMAGE_ATTACHMENT_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 pub const VISION_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif"];
+pub const FILE_ATTACHMENT_MIME_TYPES: &[&str] = &["application/pdf"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentModality {
+    Text,
+    Image,
+    File,
+}
+
+#[must_use]
+pub fn canonical_mime_essence(mime_type: &str) -> String {
+    let raw = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match raw.as_str() {
+        "image/jpg" => "image/jpeg".to_string(),
+        _ => raw,
+    }
+}
 
 #[must_use]
 pub fn is_vision_mime(mime_type: &str) -> bool {
-    let essence = mime_type.split(';').next().unwrap_or("").trim();
-    VISION_MIME_TYPES
-        .iter()
-        .any(|m| m.eq_ignore_ascii_case(essence))
+    let essence = canonical_mime_essence(mime_type);
+    VISION_MIME_TYPES.contains(&essence.as_str())
+}
+
+#[must_use]
+pub fn is_pdf_mime(mime_type: &str) -> bool {
+    let essence = canonical_mime_essence(mime_type);
+    FILE_ATTACHMENT_MIME_TYPES.contains(&essence.as_str())
+}
+
+#[must_use]
+pub fn is_text_attachment_mime(mime_type: &str) -> bool {
+    let essence = canonical_mime_essence(mime_type);
+    essence.starts_with("text/")
+        || matches!(
+            essence.as_str(),
+            "application/json"
+                | "application/yaml"
+                | "application/toml"
+                | "application/xml"
+                | "application/sql"
+                | "application/graphql"
+                | "application/x-ndjson"
+                | "image/svg+xml"
+        )
+}
+
+#[must_use]
+pub fn classify_attachment_modality(name: &str, mime_type: &str) -> Option<AttachmentModality> {
+    let resolved = crate::view::resolve_file_mime(
+        name,
+        (!mime_type.trim().is_empty()).then_some(mime_type),
+    );
+    if is_vision_mime(&resolved) {
+        return Some(AttachmentModality::Image);
+    }
+    if is_pdf_mime(&resolved) {
+        return Some(AttachmentModality::File);
+    }
+    if is_text_attachment_mime(&resolved) {
+        return Some(AttachmentModality::Text);
+    }
+    None
+}
+
+pub fn check_attachment_modality_for_model(
+    name: &str,
+    mime_type: &str,
+    modalities: ModelModalitiesDto,
+) -> Result<AttachmentModality, &'static str> {
+    match classify_attachment_modality(name, mime_type) {
+        Some(AttachmentModality::Text) => Ok(AttachmentModality::Text),
+        Some(AttachmentModality::Image) => modalities
+            .image
+            .then_some(AttachmentModality::Image)
+            .ok_or("The selected model does not support image attachments."),
+        Some(AttachmentModality::File) => modalities
+            .file
+            .then_some(AttachmentModality::File)
+            .ok_or("The selected model does not support PDF/file attachments."),
+        None => Err("Unsupported attachment type."),
+    }
 }
 
 pub const IMAGE_VIEWER_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg",
 ];
 
-pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mov", "avi", "mkv", "m4v"];
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mov", "avi", "mkv", "m4v", "mpeg", "mpg"];
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "opus"];
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "mdx"];
 pub const PDF_EXTENSIONS: &[&str] = &["pdf"];
@@ -313,7 +397,8 @@ pub struct StaticModelDefinition {
     pub provider: &'static str,
     pub name: &'static str,
     pub reasoning: bool,
-    pub vision: bool,
+    pub modalities: ModelModalitiesDto,
+    pub structured_outputs: bool,
     pub context_window: i64,
     pub max_tokens: i64,
     pub thinking_levels: &'static [ThinkingLevel],
@@ -327,8 +412,12 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         provider: "nvidia",
         name: "Nemotron 3.5 Super VL 120B",
         reasoning: true,
-        vision: true,
-        context_window: 1_000_000,
+        modalities: ModelModalitiesDto {
+            image: true,
+            file: false,
+        },
+        structured_outputs: true,
+        context_window: 1_048_576,
         max_tokens: 32_768,
         thinking_levels: THINKING_LEVELS,
         cost_input_micro_per_m: 1_000_000,
@@ -339,7 +428,11 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         provider: "google-vertex",
         name: "Muse Ember 1.1",
         reasoning: true,
-        vision: true,
+        modalities: ModelModalitiesDto {
+            image: true,
+            file: true,
+        },
+        structured_outputs: true,
         context_window: 1_048_576,
         max_tokens: 32_768,
         thinking_levels: THINKING_LEVELS,
@@ -369,12 +462,36 @@ pub fn to_model_option_dtos() -> Vec<ModelOptionDto> {
             provider: m.provider.to_string(),
             name: m.name.to_string(),
             reasoning: m.reasoning,
-            vision: m.vision,
+            modalities: m.modalities,
+            structured_outputs: m.structured_outputs,
             context_window: m.context_window,
             max_tokens: m.max_tokens,
             thinking_levels: m.thinking_levels.to_vec(),
         })
         .collect()
+}
+
+#[must_use]
+pub fn all_text_attachment_extensions() -> Vec<String> {
+    MARKDOWN_EXTENSIONS
+        .iter()
+        .copied()
+        .chain(CODE_MIME_TYPES.iter().map(|(ext, _)| *ext))
+        .map(str::to_string)
+        .collect()
+}
+
+#[must_use]
+pub fn client_limits_dto() -> ClientLimitsDto {
+    ClientLimitsDto {
+        max_attachment_total_bytes: MAX_ATTACHMENT_TOTAL_BYTES as i64,
+        max_attachment_file_bytes: MAX_ATTACHMENT_SOURCE_BYTES as i64,
+        max_text_attachment_bytes: MAX_TEXT_FILE_BYTES as i64,
+        max_attachment_count: MAX_ATTACHMENT_COUNT as i64,
+        image_extensions: IMAGE_ATTACHMENT_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        file_extensions: PDF_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        text_extensions: all_text_attachment_extensions(),
+    }
 }
 
 #[must_use]

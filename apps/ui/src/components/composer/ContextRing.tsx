@@ -12,11 +12,19 @@ export function ContextRing({
   contextWindow,
   promptTokens,
   cachedTokens,
+  totalInputTokens,
+  totalOutputTokens,
+  totalReasoningTokens,
+  totalCachedTokens,
   compacting,
 }: {
   contextWindow: number;
   promptTokens: number;
   cachedTokens: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCachedTokens: number;
   compacting: boolean;
 }) {
   const compactionThresholdPct = getClientConstants().compactionThresholdPct;
@@ -25,6 +33,9 @@ export function ContextRing({
   const showSettings = useSettings((s) => s.show);
   const pct = Math.min(100, Math.max(0, Math.round((promptTokens / contextWindow) * 100)));
   const cachedPct = promptTokens > 0 ? Math.min(100, Math.max(0, Math.round((cachedTokens / promptTokens) * 100))) : 0;
+  const totalCachedPct = totalInputTokens > 0
+    ? Math.min(100, Math.max(0, Math.round((totalCachedTokens / totalInputTokens) * 100)))
+    : 0;
   const level = meterLevel(pct, 65, compactionThresholdPct);
   const spentPct = budget && budget.limitUsd > 0 ? (budget.spentUsd / budget.limitUsd) * 100 : 0;
 
@@ -53,6 +64,22 @@ export function ContextRing({
                 : `${promptTokens > 0 ? `${cachedPct}% cached · ` : ""}Compacts automatically at ${compactionThresholdPct}%.`}
             </p>
           </div>
+          {(totalInputTokens > 0 || totalOutputTokens > 0) && (
+            <div className="usage-pop-sec">
+              <div className="usage-pop-head">
+                <b>Conversation</b>
+                {totalInputTokens > 0 && <span>{totalCachedPct}% cached</span>}
+              </div>
+              <div className="usage-pop-grid">
+                <span>Input</span>
+                <b>{formatTokens(totalInputTokens)}</b>
+                <span>Output</span>
+                <b>{formatTokens(totalOutputTokens)}</b>
+                <span>Reasoning</span>
+                <b>{formatTokens(totalReasoningTokens)}</b>
+              </div>
+            </div>
+          )}
           {budget && (
             <div className="usage-pop-sec">
               <div className="usage-pop-head">

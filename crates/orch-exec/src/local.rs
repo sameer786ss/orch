@@ -5,16 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ignore::overrides::OverrideBuilder;
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use orch_protocol::{
     COMMAND_FOREGROUND_TIMEOUT_MS, DirEntryDto, FileContentResponseDto, FileSearchMatchDto,
-    MAX_ATTACHMENT_SOURCE_BYTES, MAX_DIR_ENTRIES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES, OrchError,
-    OrchResult,
-    SKIP_DIRS, SafeRelPath, classify_viewer_kind, is_vision_mime,
+    MAX_ATTACHMENT_SOURCE_BYTES, MAX_DIR_ENTRIES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES,
+    ModelModalitiesDto, OrchError, OrchResult, SKIP_DIRS, SafeRelPath, classify_viewer_kind,
 };
 use regex::{Regex, RegexBuilder};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,9 +20,9 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::FileWrittenCallback;
 use crate::shared::{
-    BgCommandRegistry, MAX_VISION_IMAGE_BYTES, apply_exact_replacement, apply_multi_replacements,
-    detect_mime_type, exit_code_of, is_binary_buffer, is_binary_file, lock,
-    merge_file_and_content_search, resolve_command_status, slice_text_lines, sort_dir_entries,
+    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_exact_replacement, apply_multi_replacements,
+    build_view_file_result, detect_mime_type, exit_code_of, is_binary_buffer, is_binary_file, lock,
+    merge_file_and_content_search, resolve_command_status, sort_dir_entries,
 };
 use crate::types::{
     CommandStatusResult, FileEditSpec, ListDirResult, ReadFileBytesResult, RunCommandResult,
@@ -214,43 +211,19 @@ impl LocalExecDriver {
         file_path: &str,
         start_line: Option<usize>,
         end_line: Option<usize>,
-        allow_vision: bool,
+        modalities: ModelModalitiesDto,
     ) -> OrchResult<ViewFileResult> {
         let (full_path, rel) = self.resolve(file_path).await?;
         let size_bytes = Self::regular_file_size(&full_path, file_path).await?;
-        let bytes = read_bounded(&full_path, MAX_TEXT_FILE_BYTES.max(MAX_VISION_IMAGE_BYTES)).await?;
-        let rel_path = rel.as_str().to_string();
-        let mime = detect_mime_type(&rel_path, &bytes);
-
-        if allow_vision && is_vision_mime(&mime) && size_bytes <= MAX_VISION_IMAGE_BYTES {
-            let data_url = format!("data:{mime};base64,{}", BASE64.encode(&bytes));
-            return Ok(ViewFileResult::Image {
-                path: rel_path,
-                mime,
-                data_url,
-                size_bytes,
-            });
-        }
-
-        let text_bytes = &bytes[..bytes.len().min(MAX_TEXT_FILE_BYTES)];
-        if is_binary_file(&rel_path, &mime, text_bytes, size_bytes) {
-            return Ok(ViewFileResult::Binary {
-                viewer_kind: classify_viewer_kind(&rel_path, Some(&mime), true),
-                path: rel_path,
-                mime,
-                size_bytes,
-            });
-        }
-
-        let slice = slice_text_lines(&String::from_utf8_lossy(text_bytes), start_line, end_line);
-        Ok(ViewFileResult::Text {
-            path: rel_path,
-            content: slice.content,
-            start_line: slice.start_line,
-            end_line: slice.end_line,
-            total_lines: slice.total_lines,
-            truncated: slice.truncated || size_bytes > MAX_TEXT_FILE_BYTES,
-        })
+        let bytes = read_bounded(&full_path, MAX_TEXT_FILE_BYTES.max(MAX_VIEW_MEDIA_BYTES)).await?;
+        Ok(build_view_file_result(
+            rel.as_str().to_string(),
+            &bytes,
+            size_bytes,
+            start_line,
+            end_line,
+            modalities,
+        ))
     }
 
     /// Writes through a temporary sibling and renames, so a crash never leaves a half-written file.

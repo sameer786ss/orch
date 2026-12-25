@@ -30,11 +30,13 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
+import uniffi.orch_protocol.ModelModalitiesDto
 
 @Composable
 fun AttachmentSheet(
     connectedConnectors: List<String>,
     toolsEnabled: Boolean,
+    modalities: ModelModalitiesDto,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
     onMentionFile: () -> Unit,
@@ -54,7 +56,12 @@ fun AttachmentSheet(
                     .fillMaxWidth()
                     .padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 8.dp, bottom = 14.dp)
             ) {
-                SourceTarget(glyph = Symbols.PhotoLibrary, label = "Photos", onClick = { actions.finish(onPickImages) })
+                SourceTarget(
+                    glyph = Symbols.PhotoLibrary,
+                    label = "Photos",
+                    enabled = modalities.image,
+                    onClick = { actions.finish(onPickImages) }
+                )
                 SourceTarget(glyph = Symbols.Description, label = stringResource(R.string.files), onClick = { actions.finish(onPickFiles) })
                 SourceTarget(glyph = Symbols.AlternateEmail, label = "Mention file", onClick = { actions.finish(onMentionFile) })
             }
@@ -129,7 +136,12 @@ private fun connectorSummary(names: List<String>): String? = when {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RowScope.SourceTarget(glyph: String, label: String, onClick: () -> Unit) {
+private fun RowScope.SourceTarget(
+    glyph: String,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -138,6 +150,7 @@ private fun RowScope.SourceTarget(glyph: String, label: String, onClick: () -> U
     ) {
         FilledTonalIconButton(
             onClick = onClick,
+            enabled = enabled,
             shapes = IconButtonDefaults.shapes(),
             modifier = Modifier.size(64.dp)
         ) {
@@ -146,7 +159,7 @@ private fun RowScope.SourceTarget(glyph: String, label: String, onClick: () -> U
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurface,
+            color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.clearAndSetSemantics {}
         )

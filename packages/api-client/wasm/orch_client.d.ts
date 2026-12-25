@@ -32,6 +32,8 @@ export function approvalOptionsForCommand(workspace_name: string): any;
 
 export function basenameOfPath(path: string): string;
 
+export function classifyAttachmentModality(name: string, mime?: string | null): any;
+
 export function classifyViewerKind(file_path: string, mime: string | null | undefined, is_binary: boolean): string;
 
 export function fileExt(path: string): string;
@@ -62,7 +64,7 @@ export function searchFileNames(paths: any, query: string, limit: number): any;
 
 export function toRelativeWorkspacePath(file_path: string, workspace_root?: string | null): string;
 
-export function validateAttachments(existing_paths: any, existing_total_bytes: number, candidates: any, limits: any, supports_vision: boolean): any;
+export function validateAttachments(existing_paths: any, existing_total_bytes: number, candidates: any, limits: any, modalities: any): any;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -72,6 +74,7 @@ export interface InitOutput {
     readonly __wbg_wasmworkspacefileindex_free: (a: number, b: number) => void;
     readonly approvalOptionsForCommand: (a: number, b: number, c: number) => void;
     readonly basenameOfPath: (a: number, b: number, c: number) => void;
+    readonly classifyAttachmentModality: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly classifyViewerKind: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly fileExt: (a: number, b: number, c: number) => void;
     readonly formatBudgetResetDate: (a: number, b: number, c: number) => void;
@@ -87,7 +90,7 @@ export interface InitOutput {
     readonly resolveFileMime: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly searchFileNames: (a: number, b: any, c: number, d: number, e: number) => void;
     readonly toRelativeWorkspacePath: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly validateAttachments: (a: number, b: any, c: number, d: any, e: any, f: number) => void;
+    readonly validateAttachments: (a: number, b: any, c: number, d: any, e: any, f: any) => void;
     readonly wasmtimelineengine_activeRun: (a: number, b: number) => void;
     readonly wasmtimelineengine_appendOptimisticRun: (a: number, b: number, c: any, d: any) => void;
     readonly wasmtimelineengine_applyEvent: (a: number, b: number, c: any) => void;

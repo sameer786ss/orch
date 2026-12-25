@@ -36,20 +36,23 @@ export function Composer({ home }: { home: boolean }) {
   const pendingInteractions = useChatStore((s) => s.pendingInteractions);
   const promptTokens = useChatStore((s) => s.promptTokens);
   const cachedTokens = useChatStore((s) => s.cachedTokens);
+  const totalInputTokens = useChatStore((s) => s.totalInputTokens);
+  const totalOutputTokens = useChatStore((s) => s.totalOutputTokens);
+  const totalReasoningTokens = useChatStore((s) => s.totalReasoningTokens);
+  const totalCachedTokens = useChatStore((s) => s.totalCachedTokens);
   const eventContextWindow = useChatStore((s) => s.contextWindow);
   const compacting = useChatStore((s) => s.compacting);
   const { selectedModel } = useSelectedModel();
   const { workspacePath } = useCurrentWorkspace();
   const { data: connectors = [] } = useConnectorsQuery();
   const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
-  const imagesSupported = selectedModel?.vision ?? false;
+  const modalities = selectedModel?.modalities ?? { image: false, file: false };
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
 
   const { attachments, setAttachments, removeAttachment, clearAttachments, pickFiles } = useComposerAttachments({
-    modelSupportsImages: imagesSupported,
-    modelName: selectedModel?.name,
+    modalities,
     setNotice,
   });
 
@@ -222,24 +225,28 @@ export function Composer({ home }: { home: boolean }) {
               </MenuTrigger>
             </Tooltip>
             <MenuContent align="start" side="top">
-              <MenuItem disabled={!imagesSupported} onSelect={() => imagesSupported && void pickFiles(true)}>
+              <MenuItem disabled={!modalities.image} onSelect={() => modalities.image && void pickFiles("image")}>
                 <Icon name="image" />
                 <span className="row-label">Image</span>
-                {!imagesSupported && <span className="row-meta">Not supported by model</span>}
+                {!modalities.image && <span className="row-meta">Not supported by model</span>}
               </MenuItem>
-              <MenuItem onSelect={() => void pickFiles(false)}>
+              <MenuItem onSelect={() => void pickFiles("file")}>
                 <Icon name="file" />
-                <span className="row-label">File</span>
+                <span className="row-label">{modalities.file ? "PDF or text file" : "Text file"}</span>
               </MenuItem>
             </MenuContent>
           </Menu>
           <ModelMenu />
           <span className="grow" />
-          {(promptTokens > 0 || compacting) && Boolean(contextWindow) && (
+          {(promptTokens > 0 || totalInputTokens > 0 || compacting) && Boolean(contextWindow) && (
             <ContextRing
               contextWindow={contextWindow!}
               promptTokens={promptTokens}
               cachedTokens={cachedTokens}
+              totalInputTokens={totalInputTokens}
+              totalOutputTokens={totalOutputTokens}
+              totalReasoningTokens={totalReasoningTokens}
+              totalCachedTokens={totalCachedTokens}
               compacting={compacting}
             />
           )}

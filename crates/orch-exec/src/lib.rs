@@ -6,7 +6,7 @@ pub mod watcher;
 
 use std::sync::Arc;
 
-use orch_protocol::{CLOUD_WORKSPACE_ROOT, FileContentResponseDto, OrchResult};
+use orch_protocol::{CLOUD_WORKSPACE_ROOT, FileContentResponseDto, ModelModalitiesDto, OrchResult};
 
 pub use e2b::{
     CloudE2bConfig, CloudE2bManager, E2bExecDriver, E2bPtySession, E2bSandboxHandle, SandboxPin,
@@ -55,9 +55,9 @@ impl ExecBackend {
         file_path: &str,
         start_line: Option<usize>,
         end_line: Option<usize>,
-        allow_vision: bool,
+        modalities: ModelModalitiesDto,
     ) -> OrchResult<ViewFileResult> {
-        dispatch!(self, d => d.view_file(file_path, start_line, end_line, allow_vision))
+        dispatch!(self, d => d.view_file(file_path, start_line, end_line, modalities))
     }
 
     pub async fn write_file(&self, file_path: &str, content: &str) -> OrchResult<WriteFileResult> {

@@ -429,13 +429,23 @@ fun OrchApp(
         onSheetChange = { sheet = it },
         onPickImages = {
             sheet = Sheet.None
-            pickerOwner = vm.chat.value.conversationKey
-            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            if (vm.chatController.selectedModalities().image) {
+                pickerOwner = vm.chat.value.conversationKey
+                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
         },
         onPickFiles = {
             sheet = Sheet.None
             pickerOwner = vm.chat.value.conversationKey
-            filePicker.launch(arrayOf("*/*"))
+            val modalities = vm.chatController.selectedModalities()
+            val mimeFilters = buildList {
+                if (modalities.file) add("application/pdf")
+                add("text/*")
+                add("application/json")
+                add("application/xml")
+                add("application/octet-stream")
+            }.toTypedArray()
+            filePicker.launch(mimeFilters)
         },
         onMentionFile = {
             sheet = Sheet.None

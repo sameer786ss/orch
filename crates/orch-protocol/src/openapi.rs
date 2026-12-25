@@ -13,9 +13,9 @@ use crate::schemas::{
     ComposioMetaExecuteRequestDto, ComposioMetaToolsResponseDto, ComposioToolkitDto,
     ComposioToolkitsResponseDto, CreateThreadRequestDto, DirEntryDto, FileContentResponseDto,
     FileListResponseDto, FileSearchMatchDto, FileSearchResponseDto,
-    GatewayChatCompletionsRequestDto, HealthResponseDto, HealthStatus, InteractionDto,
-    InteractionKind, InteractionStatus, ModelOptionDto, OkResponseDto, PushPlatform,
-    PushRegisterRequestDto, PushSubscriptionKeys, RegisterWorkspaceRequestDto,
+    GatewayResponsesRequestDto, HealthResponseDto, HealthStatus, InteractionDto,
+    InteractionKind, InteractionStatus, ModelModalitiesDto, ModelOptionDto, OkResponseDto,
+    PushPlatform, PushRegisterRequestDto, PushSubscriptionKeys, RegisterWorkspaceRequestDto,
     RespondInteractionRequestDto, RunInfoDto, RunStatus, SendPromptRequestDto,
     StartRunResponseDto, SteerRunRequestDto, TaskStepDto, TaskStepStatus,
     TerminalClientFrameDto, TerminalServerFrameDto, ThinkingLevel, ThreadSnapshotResponseDto,
@@ -525,19 +525,19 @@ fn doc_composio_disconnect() {}
 
 #[utoipa::path(
     post,
-    path = "/v1/gateway/chat/completions",
-    operation_id = "gatewayChatCompletions",
+    path = "/v1/gateway/responses",
+    operation_id = "gatewayResponses",
     tag = "Gateway",
-    request_body = GatewayChatCompletionsRequestDto,
+    request_body = GatewayResponsesRequestDto,
     responses(
-        (status = 200, description = "OpenAI-compatible chat completion JSON or SSE stream", body = serde_json::Value),
+        (status = 200, description = "OpenRouter Responses API JSON or SSE stream", body = serde_json::Value),
         (status = 400, description = "API error", body = ApiErrorDto),
         (status = 401, description = "API error", body = ApiErrorDto),
         (status = 429, description = "API error", body = ApiErrorDto),
         (status = 502, description = "API error", body = ApiErrorDto),
     )
 )]
-fn doc_gateway_chat_completions() {}
+fn doc_gateway_responses() {}
 
 #[utoipa::path(
     get,
@@ -613,7 +613,7 @@ fn doc_openapi() {}
         doc_composio_meta_execute,
         doc_composio_connect,
         doc_composio_disconnect,
-        doc_gateway_chat_completions,
+        doc_gateway_responses,
         doc_open_terminal,
     ),
     components(schemas(
@@ -628,6 +628,7 @@ fn doc_openapi() {}
         AuthExchangeRequest,
         AuthExchangeResponseDto,
         AuthSessionResponseDto,
+        ModelModalitiesDto,
         ModelOptionDto,
         ClientLimitsDto,
         BudgetStatusDto,
@@ -686,7 +687,7 @@ fn doc_openapi() {}
         ComposioExecuteResponseDto,
         ComposioConnectRequestDto,
         ComposioConnectResponseDto,
-        GatewayChatCompletionsRequestDto,
+        GatewayResponsesRequestDto,
         UserEventDto,
         UserEventPayload,
     ))

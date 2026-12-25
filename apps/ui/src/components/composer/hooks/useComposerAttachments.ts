@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { basenameOfPath, fileExt, validateAttachments } from "@orch/api-client/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ModelModalitiesDto } from "@orch/api-client";
+import { basenameOfPath, getClientConstants, validateAttachments } from "@orch/api-client/core";
 import {
   pickAttachmentFiles,
   revokeAttachmentPreviews,
@@ -8,17 +9,17 @@ import {
 } from "../../../lib/files";
 import { useBootstrapQuery } from "../../../lib/workspaces";
 
+export type AttachmentPickerKind = "image" | "file";
+
 export function useComposerAttachments({
-  modelSupportsImages,
+  modalities,
   setNotice,
 }: {
-  modelSupportsImages: boolean;
-  modelName?: string;
+  modalities: ModelModalitiesDto;
   setNotice: (notice: string | null) => void;
 }) {
   const { data: bootstrap } = useBootstrapQuery();
-  const limits = bootstrap?.limits ?? null;
-  const imageExts = new Set(limits?.imageExtensions ?? []);
+  const limits = bootstrap?.limits ?? getClientConstants().attachmentLimits;
   const [attachments, setAttachments] = useState<PlatformAttachmentInput[]>([]);
   const attachmentsRef = useRef<PlatformAttachmentInput[]>([]);
 
@@ -32,67 +33,60 @@ export function useComposerAttachments({
     };
   }, []);
 
-  const addAttachments = (items: PlatformAttachmentInput[]) => {
-    if (items.length === 0) return;
-    if (!limits) {
-      revokeAttachmentPreviews(items);
-      setNotice("Attachment limits are not loaded yet.");
-      return;
-    }
+  const addAttachments = useCallback(
+    (items: PlatformAttachmentInput[]) => {
+      if (items.length === 0) return;
 
-    const previous = attachmentsRef.current;
-    const validation = validateAttachments(
-      previous.map((a) => a.path),
-      previous.reduce((acc, a) => acc + a.sizeBytes, 0),
-      items.map((item, idx) => ({
-        id: `${idx}:${item.path}`,
-        name: item.name || basenameOfPath(item.path),
-        sizeBytes: item.sizeBytes,
-        mime: item.isImage ? "image/png" : "",
-        path: item.path,
-      })),
-      limits,
-      modelSupportsImages,
-    );
-
-    const acceptedSet = new Set(validation.acceptedIds);
-    const accepted: PlatformAttachmentInput[] = [];
-    const rejected: PlatformAttachmentInput[] = [];
-
-    items.forEach((item, idx) => {
-      const id = `${idx}:${item.path}`;
-      if (acceptedSet.has(id)) {
-        const ext = fileExt(item.name);
-        accepted.push({
-          ...item,
+      const previous = attachmentsRef.current;
+      const validation = validateAttachments(
+        previous.map((a) => a.path),
+        previous.reduce((acc, a) => acc + a.sizeBytes, 0),
+        items.map((item, idx) => ({
+          id: `${idx}:${item.path}`,
           name: item.name || basenameOfPath(item.path),
-          isImage: item.isImage || imageExts.has(ext),
-        });
-      } else {
-        rejected.push(item);
+          sizeBytes: item.sizeBytes,
+          mime: item.mime,
+          path: item.path,
+        })),
+        limits,
+        modalities,
+      );
+
+      const acceptedSet = new Set(validation.acceptedIds);
+      const accepted: PlatformAttachmentInput[] = [];
+      const rejected: PlatformAttachmentInput[] = [];
+
+      items.forEach((item, idx) => {
+        const id = `${idx}:${item.path}`;
+        if (acceptedSet.has(id)) {
+          accepted.push({
+            ...item,
+            name: item.name || basenameOfPath(item.path),
+          });
+        } else {
+          rejected.push(item);
+        }
+      });
+
+      revokeAttachmentPreviews(rejected);
+      if (accepted.length > 0) {
+        const next = [...previous, ...accepted];
+        attachmentsRef.current = next;
+        setAttachments(next);
       }
-    });
+      setNotice(validation.errorMessage ?? null);
+    },
+    [limits, modalities, setNotice],
+  );
 
-    revokeAttachmentPreviews(rejected);
-    if (accepted.length > 0) {
-      const next = [...previous, ...accepted];
-      attachmentsRef.current = next;
-      setAttachments(next);
-    }
-    setNotice(validation.errorMessage ?? null);
-  };
+  useEffect(() => subscribeAttachmentDrop(addAttachments), [addAttachments]);
 
-  useEffect(() => subscribeAttachmentDrop(addAttachments, imageExts), [addAttachments, imageExts]);
-
-  const pickFiles = async (imagesOnly: boolean) => {
-    if (!limits) {
-      setNotice("Attachment limits are not loaded yet.");
-      return;
-    }
-    const selected = await pickAttachmentFiles({
-      imagesOnly,
-      imageExts: [...imageExts],
-    });
+  const pickFiles = async (kind: AttachmentPickerKind) => {
+    const acceptExtensions =
+      kind === "image"
+        ? limits.imageExtensions
+        : [...(modalities.file ? limits.fileExtensions : []), ...limits.textExtensions];
+    const selected = await pickAttachmentFiles(acceptExtensions);
     if (selected.length === 0) return;
     addAttachments(selected);
   };
