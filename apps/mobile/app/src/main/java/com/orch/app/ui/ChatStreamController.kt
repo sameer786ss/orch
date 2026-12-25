@@ -7,7 +7,7 @@ import com.orch.app.chat.TimelineProjector
 import com.orch.app.chat.TimelineRows
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.TimelineBlock
@@ -302,7 +302,10 @@ class ChatStreamController(
                         loadingThreadId = null
                         pendingLoadEvents.clear()
                     }
-                    OrchSentry.captureError(err, area = "chat", action = "open_thread")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "chat")
+                        scope.setTag("orch.action", "open_thread")
+                    }
                     updateChat {
                         if (it.threadId != cleanId) return@updateChat it
                         it.copy(
@@ -409,7 +412,10 @@ class ChatStreamController(
                     accepted
                 },
                 onFailure = { err ->
-                    OrchSentry.captureError(err, area = "chat", action = "send")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "chat")
+                        scope.setTag("orch.action", "send")
+                    }
                     val stillOnSameThread = chat.value.conversationKey == startConversationKey &&
                         (chat.value.threadId == targetThreadId || (expectedThreadId == null && chat.value.threadId == null))
                     if (stillOnSameThread) {

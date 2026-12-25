@@ -23,7 +23,7 @@ const cspHeader = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  isDev ? "connect-src 'self' https://*.sentry.io ws: wss:" : "connect-src 'self' https://*.sentry.io",
+  isDev ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -39,7 +39,7 @@ const signinCspHeader = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.sentry.io https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net${isDev ? ' http://localhost:* ws: wss:' : ''}`,
+  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net${isDev ? ' http://localhost:* ws: wss:' : ''}`,
   "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://recaptcha.google.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -69,13 +69,6 @@ const config: NextConfig = {
   poweredByHeader: false,
   compress: true,
   reactStrictMode: true,
-  env: {
-    NEXT_PUBLIC_SENTRY_DSN: (
-      process.env.NEXT_PUBLIC_SENTRY_DSN ??
-      process.env.SENTRY_DSN ??
-      ''
-    ).trim(),
-  },
   transpilePackages: ['@orch/api-client'],
   turbopack: {
     root: monorepoRoot,

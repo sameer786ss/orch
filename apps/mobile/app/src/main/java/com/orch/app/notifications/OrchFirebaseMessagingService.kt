@@ -19,7 +19,7 @@ import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
 import com.orch.app.data.AuthManager
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.model.PushPlatform
 import com.orch.app.protocol.model.PushRegisterRequest
@@ -56,7 +56,10 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     )
                 }
             }.onFailure { err ->
-                OrchSentry.captureError(err, area = "notifications", action = "register_new_token")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "notifications")
+                    scope.setTag("orch.action", "register_new_token")
+                }
             }
         }
     }
@@ -79,7 +82,10 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 runCatching {
                     OrchJson.decodeFromString(ListSerializer(ProgressStep.serializer()), raw)
                 }.onFailure { err ->
-                    OrchSentry.captureError(err, area = "notifications", action = "decode_progress")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "notifications")
+                        scope.setTag("orch.action", "decode_progress")
+                    }
                 }.getOrNull()
             }.orEmpty()
             if (steps.isEmpty()) {
@@ -180,7 +186,10 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     runCatching {
                         OrchJson.decodeFromString(ListSerializer(String.serializer()), raw)
                     }.onFailure { err ->
-                        OrchSentry.captureError(err, area = "notifications", action = "decode_options")
+                        Sentry.captureException(err) { scope ->
+                            scope.setTag("orch.area", "notifications")
+                            scope.setTag("orch.action", "decode_options")
+                        }
                     }.getOrNull()
                 }?.mapNotNull { it.trim().takeIf(String::isNotEmpty) } ?: emptyList()
 

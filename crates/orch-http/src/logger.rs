@@ -1,8 +1,9 @@
+use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer};
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::prelude::*;
 
-/// JSON logs filtered by `RUST_LOG` (default `info`), with errors forwarded to Sentry.
+/// JSON logs filtered by `RUST_LOG` (default `info`), with WARN breadcrumbs and ERROR events forwarded to Sentry.
 pub fn init_tracing() {
     let filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::INFO.into())
@@ -15,6 +16,7 @@ pub fn init_tracing() {
                 .with_target(true)
                 .with_current_span(false),
         )
-        .with(sentry::integrations::tracing::layer())
+        .with(BreadcrumbLayer::new().with_filter(filter_fn(|meta| *meta.level() == LevelFilter::WARN)))
+        .with(ErrorLayer::new().with_filter(LevelFilter::ERROR))
         .init();
 }

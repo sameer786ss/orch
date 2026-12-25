@@ -1,7 +1,7 @@
 package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.runCatchingSuspend
@@ -98,7 +98,10 @@ class SessionsController(
                 refreshing = false
                 mutatedDuringRefresh.clear()
                 deletedTombstones.clear()
-                OrchSentry.captureError(err, area = "sessions", action = "refresh")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "sessions")
+                    scope.setTag("orch.action", "refresh")
+                }
                 workspaceState.update { state ->
                     state.copy(
                         sessionSync = SyncState.Failed,

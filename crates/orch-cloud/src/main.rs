@@ -511,15 +511,12 @@ fn main() -> ExitCode {
         }
     };
     // Initialized before the runtime so panics on any worker thread are captured.
-    let _sentry = sentry::init((
-        config.sentry_dsn.as_str(),
-        {
-            let mut opts = sentry::ClientOptions::default();
-            opts.release = Some(format!("orch-cloud@{ORCH_VERSION}").into());
-            opts.environment = Some(SENTRY_ENVIRONMENT.into());
-            opts
-        },
-    ));
+    let _sentry = sentry::init(
+        sentry::ClientOptions::new()
+            .dsn(config.sentry_dsn.as_str())
+            .release(format!("orch-cloud@{ORCH_VERSION}"))
+            .environment(SENTRY_ENVIRONMENT),
+    );
     init_tracing();
 
     let runtime = match tokio::runtime::Runtime::new() {

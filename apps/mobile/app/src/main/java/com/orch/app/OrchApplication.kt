@@ -19,11 +19,17 @@ import coil3.size.Dimension
 import coil3.svg.SvgDecoder
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchNetwork
+import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runInterruptible
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 
 class OrchApplication : Application(), SingletonImageLoader.Factory {
@@ -31,23 +37,43 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         ensureFirebaseApp(this)
         ensureNotificationChannels()
-        SentryAndroid.init(this) { options ->
-            options.dsn = BuildConfig.SENTRY_DSN
-            options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
-            options.environment = if (BuildConfig.DEBUG) "development" else "production"
-            options.logs.isEnabled = true
-            options.isEnableAutoSessionTracking = true
-            options.isAnrEnabled = true
-            options.isEnableNdk = true
-            options.isAttachStacktrace = true
-            options.isAttachViewHierarchy = BuildConfig.DEBUG
-            options.isAttachScreenshot = BuildConfig.DEBUG
-            options.isEnableUserInteractionTracing = true
-            options.isEnableTimeToFullDisplayTracing = true
-            options.isEnableFramesTracking = true
-            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.2
-            options.setTracePropagationTargets(listOf(OrchNetwork.cloudApiHost))
-            options.maxBreadcrumbs = 100
+        if (!BuildConfig.DEBUG) {
+            SentryAndroid.init(this) { options ->
+                options.dsn = BuildConfig.SENTRY_DSN
+                options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+                options.environment = "production"
+                options.isEnableAutoSessionTracking = true
+                options.isAnrEnabled = true
+                options.isEnableNdk = false
+                options.isTombstoneEnabled = true
+                options.isAttachStacktrace = true
+                options.maxBreadcrumbs = 100
+                options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
+                    val throwable = event.throwable
+                    if (throwable != null && generateSequence(throwable) { it.cause }.any {
+                            it is CancellationException ||
+                                it is UnknownHostException ||
+                                it is SocketTimeoutException ||
+                                it is ConnectException
+                        }
+                    ) {
+                        return@BeforeSendCallback null
+                    }
+                    val apiErr = throwable?.let { t ->
+                        generateSequence(t) { it.cause }.filterIsInstance<OrchApiException>().firstOrNull()
+                    }
+                    if (apiErr != null) {
+                        if (apiErr.statusCode in 400..499) {
+                            return@BeforeSendCallback null
+                        }
+                        event.setTag("orch.error_code", apiErr.code)
+                        if (apiErr.statusCode > 0) {
+                            event.setTag("http.status_code", apiErr.statusCode.toString())
+                        }
+                    }
+                    event
+                }
+            }
         }
     }
 

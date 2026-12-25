@@ -7,7 +7,7 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.normalizeWorkspacePath
@@ -134,7 +134,10 @@ class WorkspaceController(
             runCatchingSuspend { core.api.listWorkspaces() }
                 .onSuccess { applyWorkspaces(it) }
                 .onFailure { err ->
-                    OrchSentry.captureError(err, area = "workspace", action = "refresh_workspaces")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "workspace")
+                        scope.setTag("orch.action", "refresh_workspaces")
+                    }
                     workspaceState.update { it.copy(workspaceSync = SyncState.Failed) }
                 }
         }
@@ -216,7 +219,10 @@ class WorkspaceController(
                 onStartNewChat(created.workspaceUri, created.label)
                 onSuccess()
             }.onFailure { error ->
-                OrchSentry.captureError(error, area = "workspace", action = "create_workspace")
+                Sentry.captureException(error) { scope ->
+                    scope.setTag("orch.area", "workspace")
+                    scope.setTag("orch.action", "create_workspace")
+                }
                 workspaceState.update {
                     it.copy(workspaceBusy = false, workspaceError = error.toApiError().message)
                 }
@@ -271,7 +277,10 @@ class WorkspaceController(
                     applyWorkspaceDeleted(targetUri)
                 }
                 .onFailure { error ->
-                    OrchSentry.captureError(error, area = "workspace", action = "delete_workspace")
+                    Sentry.captureException(error) { scope ->
+                        scope.setTag("orch.area", "workspace")
+                        scope.setTag("orch.action", "delete_workspace")
+                    }
                     workspaceState.update { it.copy(deletingWorkspaceUri = null) }
                     emitNotice(error.toApiError().message)
                 }
@@ -335,7 +344,10 @@ class WorkspaceController(
                     requested.copy(treeEntries = entries, treeTruncated = truncated, loading = false)
                 }
             }.getOrElse { err ->
-                OrchSentry.captureError(err, area = "files", action = "browse")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "files")
+                    scope.setTag("orch.action", "browse")
+                }
                 pending.copy(loading = false, error = err.toApiError().message)
             }
             ensureActive()
@@ -412,12 +424,12 @@ class WorkspaceController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                OrchSentry.captureError(
-                    failure,
-                    area = "artifact",
-                    action = "open_file",
-                    extras = mapOf("workspace" to workspace, "path" to path)
-                )
+                Sentry.captureException(failure) { scope ->
+                    scope.setTag("orch.area", "artifact")
+                    scope.setTag("orch.action", "open_file")
+                    scope.setExtra("workspace", workspace)
+                    scope.setExtra("path", path)
+                }
                 ArtifactState.Failed(name, subtitle, failure.toApiError().message)
             }
             artifactUi.update { it.copy(state = state) }
@@ -448,12 +460,11 @@ class WorkspaceController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                OrchSentry.captureError(
-                    failure,
-                    area = "artifact",
-                    action = "save_artifact",
-                    extras = mapOf("path" to path)
-                )
+                Sentry.captureException(failure) { scope ->
+                    scope.setTag("orch.area", "artifact")
+                    scope.setTag("orch.action", "save_artifact")
+                    scope.setExtra("path", path)
+                }
                 failure.toApiError().message
             } finally {
                 artifactUi.update { it.copy(saving = false) }

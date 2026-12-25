@@ -53,7 +53,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
-import com.orch.app.data.OrchSentry
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
 import com.orch.app.ui.chat.ComposerRequest
 import com.orch.app.ui.home.HomeTab
 import com.orch.app.ui.home.LaunchAction
@@ -136,7 +137,10 @@ fun OrchApp(
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
         { url ->
             runCatching { onLaunchOAuth(url) }.onFailure {
-                OrchSentry.captureError(it, area = "oauth", action = "open_browser")
+                Sentry.captureException(it) { scope ->
+                    scope.setTag("orch.area", "oauth")
+                    scope.setTag("orch.action", "open_browser")
+                }
                 vm.emitNotice("Unable to open browser.")
             }
         }
@@ -232,10 +236,14 @@ fun OrchApp(
 
     val routeName = currentDestination?.route?.substringAfterLast('.')?.substringBefore('/') ?: "none"
     LaunchedEffect(routeName, tab, sheet) {
-        OrchSentry.addBreadcrumb(
-            category = "navigation",
-            message = "View changed",
-            data = mapOf("route" to routeName, "tab" to tab.name, "sheet" to sheet.name)
+        Sentry.addBreadcrumb(
+            Breadcrumb().apply {
+                category = "navigation"
+                message = "View changed"
+                setData("route", routeName)
+                setData("tab", tab.name)
+                setData("sheet", sheet.name)
+            }
         )
     }
     LaunchedEffect(vm) { vm.notices.collect { snackbar.showSnackbar(it) } }

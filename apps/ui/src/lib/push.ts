@@ -1,4 +1,4 @@
-import { captureSentryError } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { api, errorMessage } from "./transport";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -70,15 +70,17 @@ export async function registerWebPush(
       },
     });
     if (error) {
-      captureSentryError(new Error(errorMessage(error), { cause: error }), {
-        area: "push",
-        action: "register",
+      Sentry.captureException(new Error(errorMessage(error), { cause: error }), {
         level: "warning",
+        tags: { area: "push", action: "register" },
       });
     }
     return permission;
   } catch (err) {
-    captureSentryError(err, { area: "push", action: "register", level: "warning" });
+    Sentry.captureException(err, {
+      level: "warning",
+      tags: { area: "push", action: "register" },
+    });
     return typeof Notification !== "undefined" ? Notification.permission : null;
   }
 }

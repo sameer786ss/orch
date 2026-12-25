@@ -21,7 +21,7 @@ import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { registerAuthResetHandler } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
-import { addSentryBreadcrumb, captureSentryError } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { api, errorMessage } from "./transport";
 import { getActiveWorkspace, useBootstrapQuery, useWorkspaceSelection } from "./workspaces";
 
@@ -229,7 +229,7 @@ export const useChatStore = create(
       } catch (e) {
         if (ac.signal.aborted || myEpoch !== chatEpoch || get().currentThreadId !== cleanId) return;
         const msg = errorMessage(e);
-        captureSentryError(e, { area: "chat", action: "select_thread" });
+        Sentry.captureException(e, { tags: { area: "chat", action: "select_thread" } });
         set((s) => {
           s.loadingThread = false;
           s.error = msg;
@@ -294,7 +294,7 @@ export const useChatStore = create(
         }
 
         if (isRunActive(activeRun)) {
-          addSentryBreadcrumb("chat", "steer active run", { threadId: activeThreadId });
+          Sentry.addBreadcrumb({ category: "chat", message: "steer active run", data: { threadId: activeThreadId } });
           const { error, response } = await api.POST("/v1/threads/{id}/steer", {
             params: { path: { id: activeThreadId } },
             body: { text: trimmed, attachments },
@@ -316,7 +316,7 @@ export const useChatStore = create(
         }
 
         const seqBeforeRun = get().appliedSeq;
-        addSentryBreadcrumb("chat", "start run", { threadId: activeThreadId });
+        Sentry.addBreadcrumb({ category: "chat", message: "start run", data: { threadId: activeThreadId } });
         const { data, error } = await api.POST("/v1/threads/{id}/runs", {
           params: { path: { id: activeThreadId } },
           body: {
@@ -341,7 +341,7 @@ export const useChatStore = create(
         });
       } catch (e) {
         const msg = errorMessage(e);
-        captureSentryError(e, { area: "chat", action: "send" });
+        Sentry.captureException(e, { tags: { area: "chat", action: "send" } });
         set((s) => {
           s.sending = false;
           if (
@@ -359,7 +359,7 @@ export const useChatStore = create(
       const runId = get().activeRun?.id;
       if (!runId) return;
       try {
-        addSentryBreadcrumb("chat", "cancel run", { runId });
+        Sentry.addBreadcrumb({ category: "chat", message: "cancel run", data: { runId } });
         const { error } = await api.POST("/v1/runs/{id}/cancel", {
           params: { path: { id: runId } },
         });

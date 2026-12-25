@@ -1,10 +1,10 @@
+import * as Sentry from "@sentry/react";
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useAuthStore } from "./lib/auth";
 import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
 import { lazyWithReload } from "./lib/lazy";
 import { runtime } from "./lib/runtime";
-import { Sentry } from "./lib/sentry";
 import { useUpdaterStore } from "./lib/updater";
 import { Button } from "./components/ui/Button";
 import { CenterSpinner } from "./components/ui/Shimmer";

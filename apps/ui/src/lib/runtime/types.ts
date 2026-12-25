@@ -53,9 +53,6 @@ export interface AppRuntime {
   readonly showWindowBrand: boolean;
   readonly defaultScratchPath: string;
   readonly signInSubtitle: string;
-  readonly sentryRelease: string;
-  readonly sentryPlatform: "web" | "desktop";
-  readonly sentryRuntime: "browser" | "tauri-webview";
   initWindowChrome: () => void;
   setWindowTheme: (theme: "system" | "dark" | "light") => void;
   revealWindow: () => void;

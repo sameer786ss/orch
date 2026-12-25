@@ -12,7 +12,7 @@ import type {
   TauriUpdaterPayload,
   TauriWindowStatePayload,
 } from "../../vite-env";
-import { captureSentryError, captureSentryMessage } from "../sentry";
+import * as Sentry from "@sentry/react";
 import { errorMessage } from "../utils";
 import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
 
@@ -43,7 +43,7 @@ function listenTauri<T>(event: string, handler: (payload: T) => void): () => voi
       }
     })
     .catch((err) => {
-      captureSentryError(err, { area: "desktop", action: `listen_${event}` });
+      Sentry.captureException(err, { tags: { area: "desktop", action: `listen_${event}` } });
     });
 
   return () => {
@@ -145,9 +145,6 @@ export function createDesktopRuntime(): AppRuntime {
     defaultScratchPath: LOCAL_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer on the desktop. Sign in to plan, build and ship.",
-    sentryRelease: `orch-desktop@${__ORCH_APP_VERSION__}`,
-    sentryPlatform: "desktop",
-    sentryRuntime: "tauri-webview",
 
     initWindowChrome() {
       const root = document.documentElement;
@@ -317,10 +314,9 @@ export function createDesktopRuntime(): AppRuntime {
         unsubAuthError?.();
 
         unsubAuthError = listenTauri<string>("orch:auth-error", (message) => {
-          captureSentryMessage(message, {
-            area: "auth",
-            action: "desktop_loopback_error",
+          Sentry.captureMessage(message, {
             level: "error",
+            tags: { area: "auth", action: "desktop_loopback_error" },
           });
           callbacks.onAuthError(message);
         });
@@ -330,7 +326,7 @@ export function createDesktopRuntime(): AppRuntime {
             callbacks.onSessionRevoked();
           } else {
             void callbacks.onAuthenticated(tokens.user).catch((err) => {
-              captureSentryError(err, { area: "auth", action: "desktop_finalize_user" });
+              Sentry.captureException(err, { tags: { area: "auth", action: "desktop_finalize_user" } });
               callbacks.onAuthError(errorMessage(err));
             });
           }
@@ -349,14 +345,14 @@ export function createDesktopRuntime(): AppRuntime {
                 }
                 active = refreshed;
               } catch (err) {
-                captureSentryError(err, { area: "auth", action: "desktop_refresh_init" });
+                Sentry.captureException(err, { tags: { area: "auth", action: "desktop_refresh_init" } });
               }
             }
             await callbacks.onAuthenticated(active.user);
             return;
           }
         } catch (e) {
-          captureSentryError(e, { area: "auth", action: "desktop_initialize" });
+          Sentry.captureException(e, { tags: { area: "auth", action: "desktop_initialize" } });
           callbacks.onSignedOut(errorMessage(e));
           return;
         }

@@ -5,8 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchSentry
 import com.orch.app.data.normalizeWorkspacePath
+import io.sentry.Sentry
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
@@ -229,12 +229,11 @@ class SandboxTerminal(private val core: CoreBridge) {
                     }
                 }
                 if (valid) {
-                    OrchSentry.captureError(
-                        err,
-                        area = "terminal",
-                        action = "connect",
-                        extras = mapOf("workspace" to workspace)
-                    )
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "terminal")
+                        scope.setTag("orch.action", "connect")
+                        scope.setExtra("workspace", workspace)
+                    }
                     synchronized(emulatorLock) { runCatching { emulator.close() } }
                 }
             }

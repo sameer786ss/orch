@@ -30,10 +30,8 @@ android {
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
 
-    val sentryDsn = (
-      providers.environmentVariable("SENTRY_MOBILE_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
-        ?: providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    ) ?: error("SENTRY_MOBILE_DSN or SENTRY_DSN is not set")
+    val sentryDsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("SENTRY_DSN is not set")
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     val firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim()?.takeIf { it.isNotEmpty() }
       ?: error("FIREBASE_API_KEY is not set")
@@ -96,10 +94,7 @@ sentry {
   val hasSentryAuth = providers.environmentVariable("SENTRY_AUTH_TOKEN").orNull?.isNotBlank() == true
   ignoredBuildTypes.set(setOf("debug"))
   org.set(providers.environmentVariable("SENTRY_ORG"))
-  projectName.set(
-    providers.environmentVariable("SENTRY_MOBILE_PROJECT")
-      .orElse(providers.environmentVariable("SENTRY_PROJECT")),
-  )
+  projectName.set(providers.environmentVariable("SENTRY_PROJECT"))
   authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
   uploadNativeSymbols.set(hasSentryAuth)
   includeSourceContext.set(hasSentryAuth)
@@ -108,7 +103,7 @@ sentry {
     enabled.set(false)
   }
   tracingInstrumentation {
-    enabled.set(true)
+    enabled.set(false)
   }
   telemetry.set(false)
 }
@@ -185,7 +180,6 @@ dependencies {
   implementation(platform(libs.sentry.bom))
   implementation(libs.sentry.android)
   implementation(libs.sentry.okhttp)
-  implementation(libs.sentry.compose.android)
   implementation(libs.androidx.activity.compose)
   // Upgrades transitive fragment >= 1.3.0 required by androidx.activity InvalidFragmentVersionForActivityResult lint check
   implementation(libs.androidx.fragment)

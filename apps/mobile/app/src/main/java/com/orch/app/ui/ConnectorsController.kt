@@ -2,7 +2,7 @@ package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.model.ComposioConnectRequest
 import com.orch.app.protocol.model.ComposioToolkit
@@ -87,7 +87,10 @@ class ConnectorsController(
                 .onFailure { error ->
                     loadingActive = false
                     disconnectedDuringLoad.clear()
-                    OrchSentry.captureError(error, area = "connectors", action = "load")
+                    Sentry.captureException(error) { scope ->
+                        scope.setTag("orch.area", "connectors")
+                        scope.setTag("orch.action", "load")
+                    }
                     connectors.update { it.copy(loading = false, error = error.toApiError().message) }
                 }
         }

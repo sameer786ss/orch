@@ -1,22 +1,11 @@
 'use client'
 
-import { useEffect } from 'react'
-import { captureWebError } from '@/lib/sentry'
-
 export default function GlobalError({
-  error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
-  useEffect(() => {
-    captureWebError(error, {
-      area: 'web',
-      action: 'global_error_boundary',
-      extra: { digest: error.digest },
-    })
-  }, [error])
 
   return (
     <html lang="en">

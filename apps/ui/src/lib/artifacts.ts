@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler } from "./authReset";
 import { clearMediaUrlCache } from "./images";
-import { addSentryBreadcrumb } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { newId } from "./transport";
 import { toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
 import { getActiveWorkspace } from "./workspaces";
@@ -75,7 +75,7 @@ export const useArtifactsStore = create(
       if (!cleanPath || cleanPath === ".") return;
       const kind = resolveArtifactKind(cleanPath);
       const ext = fileExt(cleanPath) || "none";
-      addSentryBreadcrumb("ui", `open artifact ${kind}`, { ext });
+      Sentry.addBreadcrumb({ category: "ui", message: `open artifact ${kind}`, data: { ext } });
       set((s) => {
         const existing = s.tabs.find(
           (t) => t.kind === kind && t.path === cleanPath,
@@ -97,7 +97,7 @@ export const useArtifactsStore = create(
     },
 
     openTerminal: () => {
-      addSentryBreadcrumb("ui", "open artifact terminal");
+      Sentry.addBreadcrumb({ category: "ui", message: "open artifact terminal" });
       set((s) => {
         const id = `terminal:${newId()}`;
         s.tabs.push({ id, kind: "terminal", label: "Terminal" });

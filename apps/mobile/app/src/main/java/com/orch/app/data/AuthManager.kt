@@ -17,6 +17,9 @@ import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
+import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +128,12 @@ class AuthManager private constructor(context: Context) {
             _error.value = null
             _signingIn.value = true
             scope.async {
-                OrchSentry.addBreadcrumb("auth", "Starting mobile OAuth sign-in")
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "auth"
+                        message = "Starting mobile OAuth sign-in"
+                    }
+                )
                 val pkce = generatePkce()
                 val attempt = PendingPkce(
                     codeVerifier = pkce.codeVerifier,
@@ -161,7 +169,10 @@ class AuthManager private constructor(context: Context) {
             deferred.cancel()
             throw ce
         } catch (err: Throwable) {
-            OrchSentry.captureError(err, area = "auth", action = "start_sign_in")
+            Sentry.captureException(err) { scope ->
+                scope.setTag("orch.area", "auth")
+                scope.setTag("orch.action", "start_sign_in")
+            }
             synchronized(stateLock) {
                 if (authJob === deferred) {
                     authJob = null
@@ -193,7 +204,12 @@ class AuthManager private constructor(context: Context) {
     }
 
     fun handleAuthCallback(uri: Uri) {
-        OrchSentry.addBreadcrumb("auth", "Received mobile auth tab callback")
+        Sentry.addBreadcrumb(
+            Breadcrumb().apply {
+                category = "auth"
+                message = "Received mobile auth tab callback"
+            }
+        )
         val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
         val code = uri.getQueryParameter("code")
         val state = uri.getQueryParameter("state")
@@ -205,21 +221,23 @@ class AuthManager private constructor(context: Context) {
             job = scope.launch {
                 val attempt = consumePendingPkce()
                 if (attempt == null || state.isNullOrBlank() || state != attempt.state) {
-                    OrchSentry.captureMessage(
-                        message = "Mobile sign-in PKCE verification failed",
-                        area = "auth",
-                        action = "callback_pkce_mismatch",
-                        extras = mapOf(
-                            "hasAttempt" to (attempt != null),
-                            "hasCode" to !code.isNullOrBlank(),
-                            "stateMatches" to (state != null && state == attempt?.state)
-                        )
-                    )
+                    Sentry.captureMessage("Mobile sign-in PKCE verification failed") { scope ->
+                        scope.level = SentryLevel.WARNING
+                        scope.setTag("orch.area", "auth")
+                        scope.setTag("orch.action", "callback_pkce_mismatch")
+                        scope.setExtra("hasAttempt", (attempt != null).toString())
+                        scope.setExtra("hasCode", (!code.isNullOrBlank()).toString())
+                        scope.setExtra("stateMatches", (state != null && state == attempt?.state).toString())
+                    }
                     finishCallbackFailure("Sign-in verification failed. Please try again.", job)
                     return@launch
                 }
                 if (!err.isNullOrBlank()) {
-                    OrchSentry.captureMessage("OAuth callback returned error", area = "auth", action = "callback_error")
+                    Sentry.captureMessage("OAuth callback returned error") { scope ->
+                        scope.level = SentryLevel.WARNING
+                        scope.setTag("orch.area", "auth")
+                        scope.setTag("orch.action", "callback_error")
+                    }
                     finishCallbackFailure(err, job)
                     return@launch
                 }
@@ -262,7 +280,10 @@ class AuthManager private constructor(context: Context) {
                     if (signedInFirebase && _user.value == null && !_signingIn.value) {
                         firebaseAuth.signOut()
                     }
-                    OrchSentry.captureError(failure, area = "auth", action = "exchange_auth")
+                    Sentry.captureException(failure) { scope ->
+                        scope.setTag("orch.area", "auth")
+                        scope.setTag("orch.action", "exchange_auth")
+                    }
                     finishCallbackFailure(failure.toApiError().message, job)
                 }
             }
@@ -292,7 +313,10 @@ class AuthManager private constructor(context: Context) {
         } catch (err: OrchApiException) {
             throw err
         } catch (err: FirebaseAuthException) {
-            OrchSentry.captureError(err, area = "auth", action = "get_id_token")
+            Sentry.captureException(err) { scope ->
+                scope.setTag("orch.area", "auth")
+                scope.setTag("orch.action", "get_id_token")
+            }
             throw apiError(401, "Authentication expired. Please sign in again.", OrchErrorCodes.UNAUTHENTICATED)
         }
     }
@@ -320,7 +344,10 @@ class AuthManager private constructor(context: Context) {
                     }
                     return@withLock
                 }
-                OrchSentry.captureError(err, area = "auth", action = "sync_profile")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "auth")
+                    scope.setTag("orch.action", "sync_profile")
+                }
             }.getOrNull() ?: return
             val fetched = AuthUser(
                 id = fetchedDto.id,

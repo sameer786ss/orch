@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.data.extractFileExtension
 import com.orch.app.protocol.OrchJson
 import com.orch.app.ui.theme.OfficeExcel
@@ -56,7 +56,10 @@ private object SymbolIconRegistry {
                     val raw = appContext.assets.open("symbols/index.json").bufferedReader().use { it.readText() }
                     OrchJson.decodeFromString<SymbolIconIndex>(raw)
                 }.onFailure { err ->
-                    OrchSentry.captureError(err, area = "icons", action = "load_symbol_index")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "icons")
+                        scope.setTag("orch.action", "load_symbol_index")
+                    }
                 }.getOrDefault(SymbolIconIndex())
             }.also { cached = it }
         }

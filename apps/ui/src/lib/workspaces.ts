@@ -12,7 +12,7 @@ import { useAuthStore } from "./auth";
 import { registerAuthResetHandler } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
-import { addSentryBreadcrumb, captureSentryError } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { api, errorMessage } from "./transport";
 
 export function isDefaultWorkspace(workspaceUri?: string | null): boolean {
@@ -180,10 +180,13 @@ export function useCurrentWorkspace() {
 export async function warmWorkspace(workspaceUri: string): Promise<void> {
   if (!workspaceUri) return;
   try {
-    addSentryBreadcrumb("workspace", "warm workspace", { workspaceUri });
+    Sentry.addBreadcrumb({ category: "workspace", message: "warm workspace", data: { workspaceUri } });
     await api.POST("/v1/workspaces/warm", { body: { workspaceUri } });
   } catch (e) {
-    captureSentryError(e, { area: "workspace", action: "warm", level: "warning" });
+    Sentry.captureException(e, {
+      level: "warning",
+      tags: { area: "workspace", action: "warm" },
+    });
   }
 }
 

@@ -33,6 +33,21 @@ jobs:
       - name: Build release orch-cloud binary
         run: cargo build --locked --profile server --bin orch-cloud
 
+      - name: Extract and upload debug symbols to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_CLOUD_PROJECT }}
+        run: |
+          set -euo pipefail
+          test -x target/server/orch-cloud
+          objcopy --only-keep-debug target/server/orch-cloud target/server/orch-cloud.debug
+          objcopy --strip-debug --strip-unneeded target/server/orch-cloud
+          objcopy --add-gnu-debuglink=target/server/orch-cloud.debug target/server/orch-cloud
+          if [ -n "${SENTRY_AUTH_TOKEN:-}" ] && [ -n "${SENTRY_ORG:-}" ] && [ -n "${SENTRY_PROJECT:-}" ]; then
+            npx --yes @sentry/cli debug-files upload --include-sources target/server/orch-cloud.debug
+          fi
+
       - name: Assemble ultra-lean deployment bundle
         run: |
           set -euo pipefail

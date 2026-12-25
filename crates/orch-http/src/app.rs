@@ -30,6 +30,7 @@ use orch_protocol::{
     WorkspaceRefDto, build_openapi_document, to_model_option_dtos,
 };
 use orch_storage::{StoredWorkspaceRecord, UpsertWorkspaceInput, is_default_workspace};
+use sentry::integrations::tower::{NewSentryLayer, SentryHttpLayer};
 use serde::Deserialize;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio_util::sync::CancellationToken;
@@ -158,6 +159,8 @@ pub fn create_orch_http_router<A: OrchHttpHost>(
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(middleware::from_fn_with_state(app, report_errors::<A>))
         .layer(cors_layer(allowed_origins))
+        .layer(SentryHttpLayer::new())
+        .layer(NewSentryLayer::<Request>::new_from_top())
         .layer(TraceLayer::new_for_http())
 }
 
@@ -174,8 +177,6 @@ fn cors_layer(allowed_origins: &[&str]) -> CorsLayer {
             header::CONTENT_TYPE,
             header::ACCEPT,
             HeaderName::from_static("last-event-id"),
-            HeaderName::from_static("sentry-trace"),
-            HeaderName::from_static("baggage"),
         ])
         .allow_methods([
             Method::GET,

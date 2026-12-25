@@ -1,9 +1,9 @@
+import * as Sentry from "@sentry/react";
 import { Suspense, useEffect, useState } from "react";
 import { basenameOfPath, fileExt } from "@orch/api-client";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { lazyWithReload } from "../../lib/lazy";
-import { Sentry } from "../../lib/sentry";
 import { FileIcon } from "../common/FileIcon";
 import { usePalette } from "../shell/shellStore";
 import { Button, IconButton } from "../ui/Button";

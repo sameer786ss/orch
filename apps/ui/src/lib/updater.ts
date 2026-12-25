@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { runtime, type UpdaterStatusSnapshot } from "./runtime";
-import { captureSentryMessage } from "./sentry";
+import * as Sentry from "@sentry/react";
 
 interface UpdaterActions {
   start: () => Promise<void>;
@@ -21,10 +21,9 @@ export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((s
     impl.subscribe((snap) => {
       if (snap.status === "failed" && snap.error && snap.error !== lastReportedError) {
         lastReportedError = snap.error;
-        captureSentryMessage(snap.error, {
-          area: "updater",
-          action: "status_error",
+        Sentry.captureMessage(snap.error, {
           level: "error",
+          tags: { area: "updater", action: "status_error" },
           extra: { version: snap.version },
         });
       }

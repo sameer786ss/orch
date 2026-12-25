@@ -39,6 +39,8 @@ import com.orch.app.protocol.model.TranscribeTokenResponse
 import com.orch.app.protocol.model.UpdateThreadRequest
 import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.protocol.runCatchingSuspend
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -757,7 +759,10 @@ class CoreBridge(val authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                OrchSentry.captureError(err, area = "dictation", action = "ws_write")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "dictation")
+                    scope.setTag("orch.action", "ws_write")
+                }
                 onEvent(DictationEvent.Error(err.message ?: "Dictation stream disconnected"))
                 emitStoppedOnce()
                 readJob.cancel()
@@ -771,7 +776,10 @@ class CoreBridge(val authManager: AuthManager) {
                         val obj = try {
                             OrchJson.decodeFromString(JsonObject.serializer(), frame.text)
                         } catch (e: SerializationException) {
-                            OrchSentry.captureError(e, area = "dictation", action = "ws_decode")
+                            Sentry.captureException(e) { scope ->
+                                scope.setTag("orch.area", "dictation")
+                                scope.setTag("orch.action", "ws_decode")
+                            }
                             return@consumeEach
                         }
                         when (obj.str("type")) {
@@ -795,7 +803,10 @@ class CoreBridge(val authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                OrchSentry.captureError(t, area = "dictation", action = "ws_read")
+                Sentry.captureException(t) { scope ->
+                    scope.setTag("orch.area", "dictation")
+                    scope.setTag("orch.action", "ws_read")
+                }
                 onEvent(DictationEvent.Error(t.message ?: "Dictation stream disconnected"))
             } finally {
                 synchronized(dictationLock) {
@@ -921,12 +932,11 @@ class CoreBridge(val authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                OrchSentry.captureError(
-                    err,
-                    area = "terminal",
-                    action = "ws_write",
-                    extras = mapOf("workspace" to normWorkspace)
-                )
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "terminal")
+                    scope.setTag("orch.action", "ws_write")
+                    scope.setExtra("workspace", normWorkspace)
+                }
             }
         }
         lateinit var conn: TerminalConnection
@@ -941,7 +951,11 @@ class CoreBridge(val authManager: AuthManager) {
                             val ctrl = try {
                                 OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.text)
                             } catch (e: SerializationException) {
-                                OrchSentry.captureError(e, area = "terminal", action = "ws_decode", extras = mapOf("workspace" to normWorkspace))
+                                Sentry.captureException(e) { scope ->
+                                    scope.setTag("orch.area", "terminal")
+                                    scope.setTag("orch.action", "ws_decode")
+                                    scope.setExtra("workspace", normWorkspace)
+                                }
                                 onError("Malformed terminal frame")
                                 return@consumeEach
                             }
@@ -951,12 +965,12 @@ class CoreBridge(val authManager: AuthManager) {
                                     session.close(1000, "Exited")
                                 }
                                 is TerminalServerFrame.Error -> {
-                                    OrchSentry.captureMessage(
-                                        message = ctrl.message,
-                                        area = "terminal",
-                                        action = "server_error",
-                                        extras = mapOf("workspace" to normWorkspace)
-                                    )
+                                    Sentry.captureMessage(ctrl.message) { scope ->
+                                        scope.level = SentryLevel.WARNING
+                                        scope.setTag("orch.area", "terminal")
+                                        scope.setTag("orch.action", "server_error")
+                                        scope.setExtra("workspace", normWorkspace)
+                                    }
                                     onError(ctrl.message)
                                 }
                             }
@@ -966,12 +980,11 @@ class CoreBridge(val authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                OrchSentry.captureError(
-                    t,
-                    area = "terminal",
-                    action = "ws_read",
-                    extras = mapOf("workspace" to normWorkspace)
-                )
+                Sentry.captureException(t) { scope ->
+                    scope.setTag("orch.area", "terminal")
+                    scope.setTag("orch.action", "ws_read")
+                    scope.setExtra("workspace", normWorkspace)
+                }
                 onError(t.message ?: "Terminal connection lost")
             } finally {
                 outgoing.close()
@@ -1055,19 +1068,21 @@ class CoreBridge(val authManager: AuthManager) {
                             if (err is OrchApiException && err.statusCode == 401) {
                                 authRejected = true
                             }
-                            OrchSentry.addBreadcrumb(
-                                category = "sse.user_events",
-                                message = "User event stream error",
-                                data = mapOf("consecutiveErrors" to consecutiveErrors, "authRejected" to authRejected),
-                                level = SentryLevel.WARNING
+                            Sentry.addBreadcrumb(
+                                Breadcrumb().apply {
+                                    category = "sse.user_events"
+                                    message = "User event stream error"
+                                    level = SentryLevel.WARNING
+                                    setData("consecutiveErrors", consecutiveErrors.toString())
+                                    setData("authRejected", authRejected.toString())
+                                }
                             )
                             if (!authRejected && (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)) {
-                                OrchSentry.captureError(
-                                    err,
-                                    area = "sse",
-                                    action = "user_events",
-                                    extras = mapOf("consecutiveErrors" to consecutiveErrors)
-                                )
+                                Sentry.captureException(err) { scope ->
+                                    scope.setTag("orch.area", "sse")
+                                    scope.setTag("orch.action", "user_events")
+                                    scope.setExtra("consecutiveErrors", consecutiveErrors.toString())
+                                }
                             }
                         }
                         .collect { ev ->

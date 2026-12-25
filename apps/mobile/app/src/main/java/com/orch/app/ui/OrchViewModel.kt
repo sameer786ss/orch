@@ -11,7 +11,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchSentry
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
 import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.UserEvent
@@ -125,7 +126,10 @@ class OrchViewModel(
     }
 
     private fun report(error: Throwable) {
-        OrchSentry.captureError(error, area = "app", action = "operation")
+        Sentry.captureException(error) { scope ->
+            scope.setTag("orch.area", "app")
+            scope.setTag("orch.action", "operation")
+        }
         emitNotice(error.toApiError().message)
     }
 
@@ -176,7 +180,10 @@ class OrchViewModel(
                         authManager.signOut(err.message)
                         return@onFailure
                     }
-                    OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "bootstrap")
+                        scope.setTag("orch.action", "bootstrap_all")
+                    }
                     workspaceState.value = workspaceState.value.copy(
                         workspaceSync = SyncState.Failed,
                         sessionSync = SyncState.Failed,
@@ -208,7 +215,10 @@ class OrchViewModel(
             }.onSuccess {
                 pushRegistered = true
             }.onFailure { err ->
-                OrchSentry.captureError(err, area = "notifications", action = "register_push")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "notifications")
+                    scope.setTag("orch.action", "register_push")
+                }
             }
         }
     }
@@ -227,10 +237,12 @@ class OrchViewModel(
                 workspaceController.applyWorkspaceDeleted(event.workspaceUri)
             }
             is UserEvent.ResyncRequired -> {
-                OrchSentry.addBreadcrumb(
-                    category = "sse.user_events",
-                    message = "User event stream requested full resync",
-                    level = SentryLevel.WARNING
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "sse.user_events"
+                        message = "User event stream requested full resync"
+                        level = SentryLevel.WARNING
+                    }
                 )
                 core.clearLastEventId()
                 refreshAll()
@@ -251,7 +263,10 @@ class OrchViewModel(
                     }
                 }
                 .onFailure { err ->
-                    OrchSentry.captureError(err, area = "budget", action = "refresh")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "budget")
+                        scope.setTag("orch.action", "refresh")
+                    }
                     if (budgetEpoch == epoch) {
                         budget.value = budget.value.copy(loading = false, error = err.toApiError().message)
                     }
@@ -270,10 +285,12 @@ class OrchViewModel(
             ?: uri.getQueryParameter("connected_account_id")?.takeIf { it.isNotBlank() }
         val isSuccess = status in setOf("success", "connected", "active") ||
             (status.isBlank() && errorParam == null && connectedAccountId != null)
-        OrchSentry.addBreadcrumb(
-            category = "connectors",
-            message = "Handled Composio OAuth redirect",
-            data = mapOf("status" to status)
+        Sentry.addBreadcrumb(
+            Breadcrumb().apply {
+                category = "connectors"
+                message = "Handled Composio OAuth redirect"
+                setData("status", status)
+            }
         )
         if (isSuccess) {
             emitNotice("Connector connected")
@@ -284,12 +301,12 @@ class OrchViewModel(
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: errorParam
                 ?: "The connector sign-in was not completed."
-            OrchSentry.captureMessage(
-                message = detail,
-                area = "connectors",
-                action = "oauth_redirect_error",
-                extras = mapOf("status" to status)
-            )
+            Sentry.captureMessage(detail) { scope ->
+                scope.level = SentryLevel.WARNING
+                scope.setTag("orch.area", "connectors")
+                scope.setTag("orch.action", "oauth_redirect_error")
+                scope.setExtra("status", status)
+            }
             emitNotice(detail)
         }
     }

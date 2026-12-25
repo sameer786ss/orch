@@ -4,7 +4,8 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
+import io.sentry.SentryLevel
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -100,12 +101,12 @@ class VoicePromptRecorder {
                                             break
                                         }
                                     } else if (n < 0) {
-                                        OrchSentry.captureMessage(
-                                            message = "AudioRecord read failed with code $n",
-                                            area = "voice",
-                                            action = "audio_read_error",
-                                            extras = mapOf("code" to n)
-                                        )
+                                        Sentry.captureMessage("AudioRecord read failed with code $n") { scope ->
+                                            scope.level = SentryLevel.WARNING
+                                            scope.setTag("orch.area", "voice")
+                                            scope.setTag("orch.action", "audio_read_error")
+                                            scope.setExtra("code", n.toString())
+                                        }
                                         if (recording.compareAndSet(true, false)) {
                                             onError("Microphone recording was interrupted.")
                                         }
@@ -115,7 +116,10 @@ class VoicePromptRecorder {
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (t: Throwable) {
-                                OrchSentry.captureError(t, area = "voice", action = "capture_loop")
+                                Sentry.captureException(t) { scope ->
+                                    scope.setTag("orch.area", "voice")
+                                    scope.setTag("orch.action", "capture_loop")
+                                }
                                 if (recording.compareAndSet(true, false)) {
                                     runCatching { onError("Microphone recording was interrupted.") }
                                 }
@@ -151,7 +155,10 @@ class VoicePromptRecorder {
                 }
             }
         }.onFailure { err ->
-            OrchSentry.captureError(err, area = "voice", action = "recorder_start")
+            Sentry.captureException(err) { scope ->
+                scope.setTag("orch.area", "voice")
+                scope.setTag("orch.action", "recorder_start")
+            }
         }
     }
 

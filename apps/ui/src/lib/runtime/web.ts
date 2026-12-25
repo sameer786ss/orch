@@ -7,7 +7,7 @@ import {
   type TerminalClientFrameDto,
   type TerminalServerFrameDto,
 } from "@orch/api-client";
-import { captureSentryError } from "../sentry";
+import * as Sentry from "@sentry/react";
 import { errorMessage } from "../utils";
 import type { AppRuntime, RuntimeAppView } from "./types";
 
@@ -40,9 +40,6 @@ export function createWebRuntime(): AppRuntime {
     defaultScratchPath: CLOUD_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer in the cloud. Sign in to plan, build and ship.",
-    sentryRelease: `orch-web@${__ORCH_APP_VERSION__}`,
-    sentryPlatform: "web",
-    sentryRuntime: "browser",
 
     initWindowChrome() {},
 
@@ -255,7 +252,7 @@ export function createWebRuntime(): AppRuntime {
           }
           callbacks.onSignedOut(errorMessage(error ?? "Unable to verify session"));
         } catch (e) {
-          captureSentryError(e, { area: "auth", action: "web_initialize" });
+          Sentry.captureException(e, { tags: { area: "auth", action: "web_initialize" } });
           callbacks.onSignedOut(errorMessage(e));
         }
       },

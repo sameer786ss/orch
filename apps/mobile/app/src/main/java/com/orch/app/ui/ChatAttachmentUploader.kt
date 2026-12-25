@@ -5,7 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.data.extractFileExtension
 import com.orch.app.data.resolveFileMime
 import com.orch.app.protocol.apiError
@@ -45,7 +45,10 @@ class ChatAttachmentUploader(
         val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
         PendingAttachment(uri, name, size.coerceAtLeast(0L), isImage)
     }.onFailure { err ->
-        OrchSentry.captureError(err, area = "attachments", action = "describe")
+        Sentry.captureException(err) { scope ->
+            scope.setTag("orch.area", "attachments")
+            scope.setTag("orch.action", "describe")
+        }
     }.getOrNull()
 
     suspend fun encodeAll(

@@ -42,7 +42,6 @@ import {
   type RecaptchaVerifier,
   type User,
 } from '@/lib/firebase'
-import { addWebBreadcrumb, captureWebError, captureWebMessage } from '@/lib/sentry'
 
 type PlatformKind = 'web' | 'desktop' | 'mobile'
 type PlatformLabel = 'Orch Web' | 'Orch Desktop' | 'Orch Mobile'
@@ -121,7 +120,6 @@ export function SignInClient() {
   }, [])
 
   const completeHandoff = async (user: User) => {
-    addWebBreadcrumb('auth', 'Completing auth sign-in', { platform })
     const session = await buildSignedInSession(user)
 
     if (platformKind === 'web') {
@@ -148,7 +146,6 @@ export function SignInClient() {
     const target = `${redirectUri}${sep}code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`
     setCallbackUrl(target)
     setStep('done')
-    addWebBreadcrumb('auth', 'Redirecting back to client app', { platform })
     window.location.replace(target)
   }
 
@@ -174,32 +171,12 @@ export function SignInClient() {
   }
 
   useEffect(() => {
-    if (!hasValidRequest && (params.get('redirect_uri') || params.get('platform'))) {
-      captureWebMessage('Invalid sign-in request parameters', {
-        area: 'auth',
-        action: 'invalid_signin_request',
-        tags: { platform },
-        extra: {
-          hasRedirectUri: Boolean(redirectUri),
-          codeChallengeLen: codeChallenge.length,
-          stateLen: state.length,
-        },
-      })
-    }
-  }, [hasValidRequest, params, platform, redirectUri, codeChallenge.length, state.length])
-
-  useEffect(() => {
     if (!hasValidRequest || !redirectUri || platform !== 'Orch Mobile') return
     let active = true
     setBusy(true)
-    addWebBreadcrumb('auth', 'Checking mobile Google redirect result', { platform })
     void consumeGoogleRedirectResult()
       .then(async (result) => {
         if (!active || !result) return
-        addWebBreadcrumb('auth', 'Consumed mobile Google redirect result', {
-          platform,
-          hasLinkedPhone: result.hasLinkedPhone,
-        })
         if (result.hasLinkedPhone) {
           await completeHandoff(result.user)
           return
@@ -215,11 +192,6 @@ export function SignInClient() {
       })
       .catch(async (err) => {
         if (!active) return
-        captureWebError(err, {
-          area: 'auth',
-          action: 'google_redirect_consume',
-          tags: { platform },
-        })
         await signOutFirebase()
         setErrorMessage(formatAuthError(err))
         setStep('google')
@@ -239,14 +211,12 @@ export function SignInClient() {
     setErrorMessage(null)
     let redirecting = false
     try {
-      addWebBreadcrumb('auth', 'Starting Google sign-in', { platform })
       if (platform === 'Orch Mobile') {
         redirecting = true
         await signInWithGoogleRedirect()
         return
       }
       const { user, hasLinkedPhone } = await signInWithGoogleUser()
-      addWebBreadcrumb('auth', 'Google sign-in succeeded', { platform, hasLinkedPhone })
       if (hasLinkedPhone) {
         await completeHandoff(user)
         return
@@ -260,14 +230,6 @@ export function SignInClient() {
       setStep('phone')
     } catch (err) {
       redirecting = false
-      const errCode = (err as { code?: string } | null)?.code
-      if (errCode !== 'auth/popup-closed-by-user' && errCode !== 'auth/cancelled-popup-request') {
-        captureWebError(err, {
-          area: 'auth',
-          action: 'google_signin',
-          tags: { platform },
-        })
-      }
       await signOutFirebase()
       setErrorMessage(formatAuthError(err))
       setStep('google')
@@ -296,7 +258,6 @@ export function SignInClient() {
     const mountNode = document.createElement('div')
     container.replaceChildren(mountNode)
     try {
-      addWebBreadcrumb('auth', 'Sending phone link SMS code', { platform, countryIso })
       const verifier = createPhoneRecaptcha(mountNode)
       recaptchaRef.current = verifier
       const result = await sendPhoneLinkCode(pendingUser, normalized, verifier)
@@ -305,14 +266,6 @@ export function SignInClient() {
       setOtpInput('')
       setStep('otp')
     } catch (err) {
-      const errCode = (err as { code?: string } | null)?.code
-      if (errCode !== 'auth/invalid-phone-number') {
-        captureWebError(err, {
-          area: 'auth',
-          action: 'phone_send_code',
-          tags: { platform, countryIso },
-        })
-      }
       if (isCredentialAlreadyInUse(err)) {
         await resetAndDeletePending(pendingUser, formatAuthError(err))
       } else {
@@ -336,16 +289,10 @@ export function SignInClient() {
     setBusy(true)
     setErrorMessage(null)
     try {
-      addWebBreadcrumb('auth', 'Confirming phone OTP code', { platform })
       const linkedUser = await confirmPhoneLinkCode(confirmation, cleanedCode)
       try {
         await completeHandoff(linkedUser)
       } catch (handoffErr) {
-        captureWebError(handoffErr, {
-          area: 'auth',
-          action: 'post_phone_handoff',
-          tags: { platform },
-        })
         pendingAbandonTokenRef.current = null
         clearRecaptcha()
         setConfirmation(null)
@@ -358,14 +305,6 @@ export function SignInClient() {
         setErrorMessage(formatAuthError(handoffErr))
       }
     } catch (err) {
-      const errCode = (err as { code?: string } | null)?.code
-      if (errCode !== 'auth/invalid-verification-code' && errCode !== 'auth/code-expired') {
-        captureWebError(err, {
-          area: 'auth',
-          action: 'phone_verify_otp',
-          tags: { platform },
-        })
-      }
       if (isCredentialAlreadyInUse(err)) {
         await resetAndDeletePending(pendingUser, formatAuthError(err))
       } else {

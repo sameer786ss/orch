@@ -9,7 +9,7 @@ import { initSentry } from "./lib/sentry";
 import "./assets/fonts.css";
 import "./global.css";
 
-initSentry(runtime);
+initSentry();
 runtime.initWindowChrome();
 
 createRoot(document.getElementById("root")!, {

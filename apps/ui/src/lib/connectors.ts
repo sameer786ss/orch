@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
-import { addSentryBreadcrumb, captureSentryError, captureSentryMessage } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { api, errorMessage } from "./transport";
 
 export function connectorCategories(connector: ComposioToolkitDto): string[] {
@@ -21,7 +21,7 @@ export async function fetchConnectors(): Promise<ComposioToolkitDto[]> {
       new Error(errorMessage(res.error ?? "Failed to load connectors"), { cause: res.error }),
       { status: res.response.status },
     );
-    captureSentryError(err, { area: "connectors", action: "refresh" });
+    Sentry.captureException(err, { tags: { area: "connectors", action: "refresh" } });
     throw err;
   }
   return res.data.toolkits;
@@ -48,15 +48,14 @@ export async function handleConnectorsOAuthCallback(
     params.get("error")?.trim() ||
     "";
   const detail = params.get("message")?.trim() || errorParam;
-  addSentryBreadcrumb("connectors", "handle oauth callback", { status });
+  Sentry.addBreadcrumb({ category: "connectors", message: "handle oauth callback", data: { status } });
   await queryClient.refetchQueries({ queryKey: queryKeys.connectors });
   if (status === "failed" || status === "error" || status === "cancelled" || errorParam) {
     const msg = detail || "Connector authorization was not completed.";
     useConnectorErrorStore.getState().setError(msg);
-    captureSentryMessage(msg, {
-      area: "connectors",
-      action: "oauth_callback",
+    Sentry.captureMessage(msg, {
       level: "error",
+      tags: { area: "connectors", action: "oauth_callback" },
       extra: { status },
     });
     return msg;
@@ -78,19 +77,24 @@ export function useConnectorsQuery(opts?: { enabled?: boolean }) {
 export function useConnectToolkitMutation() {
   return useMutation({
     mutationFn: async (toolkitSlug: string) => {
-      addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
+      Sentry.addBreadcrumb({ category: "connectors", message: `connect ${toolkitSlug}` });
       const callbackUrl = await runtime.prepareConnectorCallbackUrl();
       const res = await api.POST("/v1/gateway/composio/connect", {
         body: { toolkit: toolkitSlug, callbackUrl },
       });
       if (res.error || !res.data) {
-        const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"), {
-          cause: res.error,
-        });
-        captureSentryError(err, {
-          area: "connectors",
-          action: "connect_toolkit",
-          status: res.response.status,
+        const err = Object.assign(
+          new Error(errorMessage(res.error ?? "Failed to start OAuth"), {
+            cause: res.error,
+          }),
+          { status: res.response.status },
+        );
+        Sentry.captureException(err, {
+          tags: {
+            area: "connectors",
+            action: "connect_toolkit",
+            "http.status_code": String(res.response.status),
+          },
           extra: { toolkitSlug },
         });
         throw err;
@@ -108,16 +112,20 @@ export function useConnectToolkitMutation() {
 export function useDisconnectToolkitMutation() {
   return useMutation({
     mutationFn: async (input: { slug: string; connectionId: string }) => {
-      addSentryBreadcrumb("connectors", `disconnect ${input.slug}`);
+      Sentry.addBreadcrumb({ category: "connectors", message: `disconnect ${input.slug}` });
       const res = await api.DELETE("/v1/gateway/composio/connections/{id}", {
         params: { path: { id: input.connectionId } },
       });
       if (res.error) {
-        const err = new Error(errorMessage(res.error), { cause: res.error });
-        captureSentryError(err, {
-          area: "connectors",
-          action: "disconnect_toolkit",
+        const err = Object.assign(new Error(errorMessage(res.error), { cause: res.error }), {
           status: res.response.status,
+        });
+        Sentry.captureException(err, {
+          tags: {
+            area: "connectors",
+            action: "disconnect_toolkit",
+            "http.status_code": String(res.response.status),
+          },
           extra: { toolkitSlug: input.slug },
         });
         throw err;

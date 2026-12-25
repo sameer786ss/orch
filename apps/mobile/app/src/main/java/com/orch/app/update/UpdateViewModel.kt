@@ -4,7 +4,7 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CancellationException
@@ -50,7 +50,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             runCatchingSuspend { updater.cleanStale() }.onFailure { err ->
-                OrchSentry.captureError(err, area = "update", action = "clean_stale")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "update")
+                    scope.setTag("orch.action", "clean_stale")
+                }
             }
         }
         checkForUpdate()
@@ -96,7 +99,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         checkJob = viewModelScope.launch {
             val info = runCatchingSuspend { updater.checkLatest() }
                 .onFailure { err ->
-                    OrchSentry.captureError(err, area = "update", action = "check_latest")
+                    Sentry.captureException(err) { scope ->
+                        scope.setTag("orch.area", "update")
+                        scope.setTag("orch.action", "check_latest")
+                    }
                 }
                 .getOrNull() ?: return@launch
             lastCheck = SystemClock.elapsedRealtime()
@@ -168,7 +174,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(file) } }
                 .onFailure {
-                    OrchSentry.captureError(it, area = "update", action = "install_start")
+                    Sentry.captureException(it) { scope ->
+                        scope.setTag("orch.area", "update")
+                        scope.setTag("orch.action", "install_start")
+                    }
                     snapshot.value = UpdateUiSnapshot(
                         state = UpdateState.Failed(
                             info,
@@ -202,7 +211,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            OrchSentry.captureError(failure, area = "update", action = "download")
+            Sentry.captureException(failure) { scope ->
+                scope.setTag("orch.area", "update")
+                scope.setTag("orch.action", "download")
+            }
             snapshot.value = UpdateUiSnapshot(
                 state = UpdateState.Failed(info, failure.toApiError().message),
                 hidden = false

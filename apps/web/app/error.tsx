@@ -1,28 +1,18 @@
 'use client'
 
-import { useEffect } from 'react'
 import Link from 'next/link'
 import { AlertCircle, RotateCcw } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card'
-import { captureWebError } from '@/lib/sentry'
 
 export default function RouteError({
-  error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
-  useEffect(() => {
-    captureWebError(error, {
-      area: 'web',
-      action: 'route_error_boundary',
-      extra: { digest: error.digest },
-    })
-  }, [error])
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:px-8">

@@ -1,7 +1,6 @@
 package com.orch.app.protocol
 
 import io.sentry.HttpStatusCodeRange
-import io.sentry.okhttp.SentryOkHttpEventListener
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -95,7 +94,6 @@ object OrchNetwork {
 
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .eventListener(SentryOkHttpEventListener())
             .addInterceptor(
                 SentryOkHttpInterceptor(
                     captureFailedRequests = true,

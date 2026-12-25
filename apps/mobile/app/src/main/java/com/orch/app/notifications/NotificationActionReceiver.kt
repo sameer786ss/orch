@@ -13,7 +13,7 @@ import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
 import com.orch.app.data.OrchRemoteApi
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.runCatchingSuspend
@@ -82,22 +82,20 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }.onFailure { err ->
                         if (err is OrchApiException && (err.statusCode == 404 || err.statusCode == 409)) {
                             manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
-                        } else if (err is OrchApiException && err.statusCode > 0) {
-                            OrchSentry.captureMessage(
-                                message = "Notification action failed with HTTP ${err.statusCode}",
-                                area = "notifications",
-                                action = "respond_action",
-                                extras = mapOf("statusCode" to err.statusCode)
-                            )
-                            postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
                         } else {
-                            OrchSentry.captureError(err, area = "notifications", action = "respond_action")
+                            Sentry.captureException(err) { scope ->
+                                scope.setTag("orch.area", "notifications")
+                                scope.setTag("orch.action", "respond_action")
+                            }
                             postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
                         }
                     }
                 }
             } catch (t: Throwable) {
-                OrchSentry.captureError(t, area = "notifications", action = "respond_action")
+                Sentry.captureException(t) { scope ->
+                    scope.setTag("orch.area", "notifications")
+                    scope.setTag("orch.action", "respond_action")
+                }
                 postFailure(appContext, manager, notificationTag, threadId, "Couldn't send response. Tap to open Orch.")
             } finally {
                 inFlight.remove(interactionId)

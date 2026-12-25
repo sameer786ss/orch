@@ -88,11 +88,6 @@ jobs:
             fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
           '
           pnpm --filter @orch/ui build
-          if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
-            npx --yes @sentry/cli sourcemaps inject apps/ui/dist
-            npx --yes @sentry/cli sourcemaps upload --release="orch-desktop@${RELEASE_VERSION}" apps/ui/dist
-          fi
-          find apps/ui/dist -name '*.map' -delete
         env:
           RELEASE_VERSION: ${{ inputs.version }}
 
@@ -103,7 +98,17 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
+          fi
           pnpm dlx @tauri-apps/cli@2.13.1 build --target "${{ matrix.target }}" ${{ matrix.bundle_args }} --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+          if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
+            shopt -s nullglob
+            DEBUG_FILES=("target/${{ matrix.target }}/release/"*.dSYM "target/${{ matrix.target }}/release/"*.pdb "target/${{ matrix.target }}/release/"*.exe)
+            if [ ${#DEBUG_FILES[@]} -gt 0 ]; then
+              npx --yes @sentry/cli debug-files upload --include-sources "${DEBUG_FILES[@]}"
+            fi
+          fi
 
       - name: Upload fixed-name release assets
         shell: bash

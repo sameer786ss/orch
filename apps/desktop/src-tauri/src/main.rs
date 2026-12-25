@@ -511,21 +511,28 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    // The DSN is baked in at build time, like FIREBASE_API_KEY.
-    let _sentry = option_env!("SENTRY_DSN").filter(|dsn| !dsn.trim().is_empty()).map(|dsn| {
-        sentry::init((
-            dsn,
-            {
-                let mut opts = sentry::ClientOptions::default();
-                opts.release = Some(format!("orch-desktop@{ORCH_VERSION}").into());
-                opts.environment = Some(if cfg!(debug_assertions) { "development" } else { "production" }.into());
-                opts
-            },
-        ))
-    });
+    // Initialized before the runtime/builder so native minidump crash reporting and panics work cleanly.
+    let _sentry = option_env!("SENTRY_DSN")
+        .map(str::trim)
+        .filter(|dsn| !dsn.is_empty())
+        .map(|dsn| {
+            let opts = sentry::ClientOptions::new()
+                .dsn(dsn)
+                .release(format!("orch-desktop@{ORCH_VERSION}"));
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            let opts = opts.add_integration(sentry::integrations::minidump::MinidumpIntegration::new());
+            sentry::init(opts)
+        });
     orch_http::init_tracing();
 
-    let builder = tauri::Builder::default()
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = tauri::Builder::default().on_web_content_process_terminate(|webview| {
+        sentry::capture_message("WebView content process terminated", sentry::Level::Error);
+        let _ = webview.reload();
+    });
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let builder = tauri::Builder::default();
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| focus_main_window(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

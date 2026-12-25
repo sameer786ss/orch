@@ -30,7 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTheme
@@ -69,7 +69,10 @@ fun OrchCopyButton(
                 copied = true
                 copyNonce += 1
             }.onFailure { err ->
-                OrchSentry.captureError(err, area = "ui", action = "copy_clipboard")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "ui")
+                    scope.setTag("orch.action", "copy_clipboard")
+                }
             }
         }
     }

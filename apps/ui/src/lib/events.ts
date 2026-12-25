@@ -4,7 +4,7 @@ import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
-import { addSentryBreadcrumb, captureSentryMessage } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { useChatStore } from "./store";
 import { errorMessage, subscribeUserEvents } from "./transport";
 import { applyWorkspaceDeleted, useWorkspaceSelection } from "./workspaces";
@@ -92,12 +92,12 @@ export function useCloudEvents() {
       }
 
       if (ev.type === "resync_required") {
-        addSentryBreadcrumb(
-          "sse.user_events",
-          "User event stream requested full resync",
-          { target: runtime.target },
-          "warning",
-        );
+        Sentry.addBreadcrumb({
+          category: "sse.user_events",
+          message: "User event stream requested full resync",
+          data: { target: runtime.target },
+          level: "warning",
+        });
         lastEventIdRef.current = undefined;
         void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap });
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
@@ -130,17 +130,16 @@ export function useCloudEvents() {
             break;
           }
           consecutiveFailures += 1;
-          addSentryBreadcrumb(
-            "sse.user_events",
-            "User event stream disconnected",
-            { target: runtime.target, attempt: consecutiveFailures },
-            "warning",
-          );
+          Sentry.addBreadcrumb({
+            category: "sse.user_events",
+            message: "User event stream disconnected",
+            data: { target: runtime.target, attempt: consecutiveFailures },
+            level: "warning",
+          });
           if (consecutiveFailures === STREAM_OUTAGE_REPORT_AFTER) {
-            captureSentryMessage("User event stream is down", {
-              area: "sse",
-              action: "user_events_stream",
+            Sentry.captureMessage("User event stream is down", {
               level: "error",
+              tags: { area: "sse", action: "user_events_stream" },
               extra: {
                 target: runtime.target,
                 consecutiveFailures,

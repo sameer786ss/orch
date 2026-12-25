@@ -5,7 +5,7 @@ import { registerAuthResetHandler, runAuthResetHandlers } from "./authReset";
 import { registerWebPush } from "./push";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
-import { setSentryUser } from "./sentry";
+import * as Sentry from "@sentry/react";
 import { api, errorMessage } from "./transport";
 import { toUserDisplay, type UserDisplay } from "./utils";
 
@@ -67,7 +67,11 @@ async function finalizeAuthenticatedUser(
 
   clearDesktopSignInWait();
   const display = toUserDisplay(user);
-  setSentryUser(display);
+  Sentry.setUser({
+    id: display.id,
+    email: display.email ?? undefined,
+    username: display.displayName,
+  });
   set((s) => {
     s.status = "signedIn";
     s.user = display;
@@ -121,7 +125,7 @@ export const useAuthStore = create(
       authEpoch += 1;
       inflightFinalize = null;
       clearDesktopSignInWait();
-      setSentryUser(null);
+      Sentry.setUser(null);
       resetAllUserStores();
       set((s) => {
         s.status = "signedOut";
@@ -194,7 +198,7 @@ export const useAuthStore = create(
       inflightFinalize = null;
       clearDesktopSignInWait();
       await runtime.auth.signOut();
-      setSentryUser(null);
+      Sentry.setUser(null);
       resetAllUserStores();
       set((s) => {
         s.status = "signedOut";

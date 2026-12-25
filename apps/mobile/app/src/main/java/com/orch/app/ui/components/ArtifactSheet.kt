@@ -67,7 +67,7 @@ import androidx.core.graphics.createBitmap
 import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
-import com.orch.app.data.OrchSentry
+import io.sentry.Sentry
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
@@ -126,7 +126,10 @@ fun ArtifactPanelContent(
                 launcher.launch(ready.name to ready.mime.ifBlank { DefaultMime })
             }.onFailure { err ->
                 saveTarget = null
-                OrchSentry.captureError(err, area = "ui", action = "artifact_create_document")
+                Sentry.captureException(err) { scope ->
+                    scope.setTag("orch.area", "ui")
+                    scope.setTag("orch.action", "artifact_create_document")
+                }
                 launchError = "Couldn't open the file picker."
             }
         }
@@ -430,11 +433,13 @@ private fun PdfViewer(
             throw ce
         } catch (se: SecurityException) {
             handle?.close()
-            OrchSentry.captureError(se, area = "ui", action = "open_pdf_security")
             PdfLoadState.Failed("This PDF is password protected. Download it to open it elsewhere.")
         } catch (err: Throwable) {
             handle?.close()
-            OrchSentry.captureError(err, area = "ui", action = "open_pdf")
+            Sentry.captureException(err) { scope ->
+                scope.setTag("orch.area", "ui")
+                scope.setTag("orch.action", "open_pdf")
+            }
             PdfLoadState.Failed("This PDF can't be displayed. Download it to open it elsewhere.")
         }
     }
@@ -512,7 +517,10 @@ private fun PdfPage(
         } catch (ce: CancellationException) {
             throw ce
         } catch (error: Exception) {
-            OrchSentry.captureError(error, area = "ui", action = "render_pdf_page")
+            Sentry.captureException(error) { scope ->
+                scope.setTag("orch.area", "ui")
+                scope.setTag("orch.action", "render_pdf_page")
+            }
             PageState.Failed
         }
     }
