@@ -849,6 +849,8 @@ export interface components {
             createdAt: string;
             id: string;
             /** Format: int64 */
+            lastCachedTokens?: number;
+            /** Format: int64 */
             lastPromptTokens: number;
             modelId: string;
             taskStatus?: components["schemas"]["ThreadStatus"] | null;
@@ -1006,6 +1008,8 @@ export interface components {
             type: "interaction_resolved";
         } | {
             /** Format: int64 */
+            cachedTokens?: number;
+            /** Format: int64 */
             contextWindow: number;
             /** Format: int64 */
             promptTokens: number;
@@ -1059,10 +1063,7 @@ export interface components {
             keys: components["schemas"]["PushSubscriptionKeys"];
         };
         WebSearchArgs: {
-            excludeDomains?: string[];
-            includeDomains?: string[];
             query: string;
-            topic?: components["schemas"]["WebSearchTopic"];
         };
         WebSearchResponse: {
             answer?: string | null;
@@ -1077,8 +1078,6 @@ export interface components {
             title: string;
             url: string;
         };
-        /** @enum {string} */
-        WebSearchTopic: "general" | "news" | "finance";
         WorkedItem: (components["schemas"]["WorkedThoughtItem"] & {
             /** @enum {string} */
             type: "thought";

@@ -11,6 +11,9 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use futures_util::Stream;
 use futures_util::stream::{BoxStream, StreamExt};
+use orch_harness::openrouter::{
+    OpenRouterMeta, OpenRouterUsage, completion_chars, parse_error_payload, provider_routing,
+};
 use orch_harness::{HarnessGatewayClient, UserEventHub};
 use orch_protocol::{
     ComposioConnectResponseDto, ComposioExecuteResponseDto, ComposioMetaToolsResponseDto,
@@ -118,41 +121,6 @@ fn composio_tool_name(tool: &Map<String, Value>) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Content length of an OpenAI chat chunk or response, used to estimate unreported usage.
-fn completion_chars(v: &Value) -> usize {
-    let Some(choices) = v.get("choices").and_then(Value::as_array) else {
-        return 0;
-    };
-    choices
-        .iter()
-        .filter_map(|c| c.get("delta").or_else(|| c.get("message")))
-        .map(|m| {
-            ["content", "reasoning_content", "reasoning"]
-                .iter()
-                .filter_map(|k| m.get(*k).and_then(Value::as_str))
-                .map(str::len)
-                .sum::<usize>()
-                + m.get("tool_calls")
-                    .and_then(Value::as_array)
-                    .map_or(0, |calls| {
-                        calls
-                            .iter()
-                            .filter_map(|c| c.pointer("/function/arguments").and_then(Value::as_str))
-                            .map(str::len)
-                            .sum()
-                    })
-        })
-        .sum()
-}
-
-fn usage_of(v: &Value) -> Option<(i64, i64)> {
-    let usage = v.get("usage").filter(|u| u.is_object())?;
-    Some((
-        usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0),
-        usage.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0),
-    ))
-}
-
 struct PendingCharge {
     gateways: CloudGateways,
     user_id: String,
@@ -165,7 +133,8 @@ struct PendingCharge {
 struct BillingStream {
     inner: BoxStream<'static, reqwest::Result<Bytes>>,
     line: Vec<u8>,
-    usage: Option<(i64, i64)>,
+    meta: OpenRouterMeta,
+    usage: Option<OpenRouterUsage>,
     streamed_chars: usize,
     charge: Option<PendingCharge>,
 }
@@ -177,13 +146,18 @@ impl BillingStream {
                 self.line.push(byte);
                 continue;
             }
-            if let Some(data) = self.line.strip_prefix(b"data:")
-                && let Ok(value) = serde_json::from_slice::<Value>(data.trim_ascii())
-            {
-                if let Some(usage) = usage_of(&value) {
-                    self.usage = Some(usage);
+            if let Some(data) = self.line.strip_prefix(b"data:") {
+                let trimmed = data.trim_ascii();
+                if !trimmed.is_empty()
+                    && trimmed != b"[DONE]"
+                    && let Ok(value) = serde_json::from_slice::<Value>(trimmed)
+                {
+                    self.meta.observe(&value);
+                    if let Some(usage) = OpenRouterUsage::from_value(&value) {
+                        self.usage = Some(usage);
+                    }
+                    self.streamed_chars += completion_chars(&value);
                 }
-                self.streamed_chars += completion_chars(&value);
             }
             self.line.clear();
         }
@@ -193,14 +167,31 @@ impl BillingStream {
         let Some(charge) = self.charge.take() else {
             return;
         };
-        let (input, output) = self.usage.unwrap_or((
-            charge.prompt_estimate,
-            estimate_tokens(self.streamed_chars),
-        ));
+        let (usage_metrics, estimated) = match self.usage {
+            Some(u) => (u, false),
+            None => {
+                let completion_tokens = estimate_tokens(self.streamed_chars);
+                (
+                    OpenRouterUsage {
+                        prompt_tokens: charge.prompt_estimate,
+                        completion_tokens,
+                        total_tokens: charge.prompt_estimate.saturating_add(completion_tokens),
+                        ..OpenRouterUsage::default()
+                    },
+                    true,
+                )
+            }
+        };
+        usage_metrics.log("proxy_stream", &charge.model_id, &self.meta, estimated);
         tokio::spawn(async move {
             charge
                 .gateways
-                .charge(&charge.user_id, &charge.model_id, input, output)
+                .charge(
+                    &charge.user_id,
+                    &charge.model_id,
+                    usage_metrics.prompt_tokens,
+                    usage_metrics.completion_tokens,
+                )
                 .await;
         });
     }
@@ -290,21 +281,13 @@ impl CloudGateways {
         if query.is_empty() {
             return Err(OrchError::bad_request("Search query must not be empty"));
         }
-        let mut payload = json!({
+        let payload = json!({
             "query": query,
             "search_depth": "basic",
             "max_results": MAX_WEB_SEARCH_RESULTS,
-            "topic": args.topic.as_str(),
+            "topic": "general",
             "include_answer": true,
         });
-        if let Some(obj) = payload.as_object_mut() {
-            if !args.include_domains.is_empty() {
-                obj.insert("include_domains".to_string(), json!(args.include_domains));
-            }
-            if !args.exclude_domains.is_empty() {
-                obj.insert("exclude_domains".to_string(), json!(args.exclude_domains));
-            }
-        }
         let resp = self
             .inner
             .http
@@ -737,15 +720,9 @@ impl CloudGateways {
         self.inner.budget.assert_available(user_id).await?;
 
         request.model.clone_from(&model_id);
-        request.extra.insert(
-            "provider".to_string(),
-            json!({ "only": [provider], "allow_fallbacks": false }),
-        );
-        if request.stream {
-            request
-                .extra
-                .insert("stream_options".to_string(), json!({ "include_usage": true }));
-        }
+        request
+            .extra
+            .insert("provider".to_string(), provider_routing(provider));
         let prompt_estimate = estimate_tokens(
             request
                 .messages
@@ -779,6 +756,7 @@ impl CloudGateways {
             let stream = BillingStream {
                 inner: upstream.bytes_stream().boxed(),
                 line: Vec::new(),
+                meta: OpenRouterMeta::default(),
                 usage: None,
                 streamed_chars: 0,
                 charge: Some(PendingCharge {
@@ -807,9 +785,33 @@ impl CloudGateways {
         if status.is_success() {
             let parsed: Value = serde_json::from_slice(&body)
                 .map_err(|e| OrchError::upstream(format!("Invalid upstream completion: {e}")))?;
-            let (input, output) = usage_of(&parsed)
-                .unwrap_or((prompt_estimate, estimate_tokens(completion_chars(&parsed))));
-            self.charge(user_id, &model_id, input, output).await;
+            if parse_error_payload(&parsed).is_none() {
+                let mut meta = OpenRouterMeta::default();
+                meta.observe(&parsed);
+                let (usage_metrics, estimated) = match OpenRouterUsage::from_value(&parsed) {
+                    Some(u) => (u, false),
+                    None => {
+                        let completion_tokens = estimate_tokens(completion_chars(&parsed));
+                        (
+                            OpenRouterUsage {
+                                prompt_tokens: prompt_estimate,
+                                completion_tokens,
+                                total_tokens: prompt_estimate.saturating_add(completion_tokens),
+                                ..OpenRouterUsage::default()
+                            },
+                            true,
+                        )
+                    }
+                };
+                usage_metrics.log("proxy", &model_id, &meta, estimated);
+                self.charge(
+                    user_id,
+                    &model_id,
+                    usage_metrics.prompt_tokens,
+                    usage_metrics.completion_tokens,
+                )
+                .await;
+            }
         }
         let mut resp = (status, body).into_response();
         resp.headers_mut().insert(header::CONTENT_TYPE, content_type);

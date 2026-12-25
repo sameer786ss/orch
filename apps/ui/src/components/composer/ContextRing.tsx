@@ -11,10 +11,12 @@ import { Tooltip } from "../ui/Tooltip";
 export function ContextRing({
   contextWindow,
   promptTokens,
+  cachedTokens,
   compacting,
 }: {
   contextWindow: number;
   promptTokens: number;
+  cachedTokens: number;
   compacting: boolean;
 }) {
   const compactionThresholdPct = getClientConstants().compactionThresholdPct;
@@ -22,12 +24,13 @@ export function ContextRing({
   const { data: budget } = useBudgetQuery();
   const showSettings = useSettings((s) => s.show);
   const pct = Math.min(100, Math.max(0, Math.round((promptTokens / contextWindow) * 100)));
+  const cachedPct = promptTokens > 0 ? Math.min(100, Math.max(0, Math.round((cachedTokens / promptTokens) * 100))) : 0;
   const level = meterLevel(pct, 65, compactionThresholdPct);
   const spentPct = budget && budget.limitUsd > 0 ? (budget.spentUsd / budget.limitUsd) * 100 : 0;
 
   return (
     <PopoverPrimitive.Root open={popOpen} onOpenChange={setPopOpen}>
-      <Tooltip content={popOpen ? null : `Context ${formatTokens(promptTokens)} of ${formatTokens(contextWindow)}${compacting ? " · compacting" : ""}`}>
+      <Tooltip content={popOpen ? null : `Context ${formatTokens(promptTokens)} of ${formatTokens(contextWindow)}${promptTokens > 0 ? ` · ${cachedPct}% cached` : ""}${compacting ? " · compacting" : ""}`}>
         <PopoverPrimitive.Trigger asChild>
           <button type="button" className="ring" data-level={level} data-compacting={compacting || undefined} aria-label="Context and usage">
             <ProgressRing ratio={pct / 100} />
@@ -44,7 +47,11 @@ export function ContextRing({
               </span>
             </div>
             <Meter value={pct} mark={compactionThresholdPct} level={level} />
-            <p>{compacting ? "Compacting older context…" : `Older context compacts automatically at ${compactionThresholdPct}%.`}</p>
+            <p>
+              {compacting
+                ? "Compacting older context…"
+                : `${promptTokens > 0 ? `${cachedPct}% cached · ` : ""}Compacts automatically at ${compactionThresholdPct}%.`}
+            </p>
           </div>
           {budget && (
             <div className="usage-pop-sec">

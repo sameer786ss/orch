@@ -89,6 +89,7 @@ interface ChatState {
   pendingInteractions: InteractionDto[];
   appliedSeq: number;
   promptTokens: number;
+  cachedTokens: number;
   contextWindow: number;
   selectedModelId: string | null;
   thinkingLevel: ThinkingLevel;
@@ -125,6 +126,7 @@ const INITIAL_STATE: ChatState = {
   pendingInteractions: [],
   appliedSeq: 0,
   promptTokens: 0,
+  cachedTokens: 0,
   contextWindow: 0,
   selectedModelId: null,
   thinkingLevel: getClientConstants().defaultThinkingLevel as ThinkingLevel,
@@ -165,6 +167,7 @@ export const useChatStore = create(
         s.pendingInteractions = [];
         s.appliedSeq = 0;
         s.promptTokens = 0;
+        s.cachedTokens = 0;
         s.contextWindow = 0;
         s.loadingThread = false;
         s.sending = false;
@@ -214,6 +217,7 @@ export const useChatStore = create(
           s.pendingInteractions = data.pendingInteractions;
           s.appliedSeq = data.snapshotSeq;
           s.promptTokens = data.thread.lastPromptTokens;
+          s.cachedTokens = data.thread.lastCachedTokens ?? 0;
           s.contextWindow = resolveModelContextWindow(data.thread.modelId);
           s.selectedModelId = data.thread.modelId;
           s.thinkingLevel = data.thread.thinkingLevel;
@@ -490,6 +494,7 @@ export const useChatStore = create(
           if (s.currentThreadId === ev.thread.id) {
             s.thread = ev.thread;
             s.promptTokens = ev.thread.lastPromptTokens;
+            s.cachedTokens = ev.thread.lastCachedTokens ?? 0;
             if (pendingModelPatches === 0) {
               s.selectedModelId = ev.thread.modelId;
               s.contextWindow = resolveModelContextWindow(ev.thread.modelId);
@@ -589,6 +594,7 @@ export const useChatStore = create(
           }
           case "usage_updated": {
             s.promptTokens = ev.promptTokens;
+            s.cachedTokens = ev.cachedTokens ?? 0;
             s.contextWindow = ev.contextWindow;
             break;
           }
@@ -602,6 +608,7 @@ export const useChatStore = create(
             upsertBlock(s.blocks, ev.block);
             if (ev.block.kind === "compaction" && ev.block.tokensAfter != null) {
               s.promptTokens = ev.block.tokensAfter;
+              s.cachedTokens = 0;
               s.contextWindow = ev.block.contextWindow;
             }
             break;

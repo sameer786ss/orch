@@ -673,6 +673,8 @@ pub struct ThreadSummaryDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<ThreadStatusDto>,
     pub last_prompt_tokens: i64,
+    #[serde(default)]
+    pub last_cached_tokens: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -920,39 +922,12 @@ pub struct FileSearchResponseDto {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-#[serde(rename_all = "snake_case")]
-pub enum WebSearchTopic {
-    #[default]
-    General,
-    News,
-    Finance,
-}
-
-impl WebSearchTopic {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::General => "general",
-            Self::News => "news",
-            Self::Finance => "finance",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WebSearchArgs)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSearchArgsDto {
     pub query: String,
-    #[serde(default)]
-    pub topic: WebSearchTopic,
-    #[serde(default)]
-    pub include_domains: Vec<String>,
-    #[serde(default)]
-    pub exclude_domains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -1145,6 +1120,8 @@ pub enum UserEventPayload {
     UsageUpdated {
         thread_id: String,
         prompt_tokens: i64,
+        #[serde(default)]
+        cached_tokens: i64,
         context_window: i64,
     },
     #[serde(rename_all = "camelCase")]

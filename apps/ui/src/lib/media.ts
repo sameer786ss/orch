@@ -29,6 +29,7 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
     token: data.token,
     sampleRate: 16_000,
     formatTurns: true,
+    connectTimeout: 10_000,
   });
   activeTranscriber = transcriber;
 

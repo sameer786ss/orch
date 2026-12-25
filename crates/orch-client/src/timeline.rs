@@ -17,6 +17,7 @@ struct TimelineState {
     pending_interactions: Vec<InteractionDto>,
     task_status: Option<ThreadStatusDto>,
     prompt_tokens: i64,
+    cached_tokens: i64,
     context_window: i64,
 }
 
@@ -252,6 +253,7 @@ impl TimelineEngine {
             state.pending_interactions = snapshot.pending_interactions;
             state.task_status = snapshot.thread.task_status;
             state.prompt_tokens = snapshot.thread.last_prompt_tokens;
+            state.cached_tokens = snapshot.thread.last_cached_tokens;
         }
     }
 
@@ -353,9 +355,11 @@ impl TimelineEngine {
             UserEventPayload::UsageUpdated {
                 thread_id,
                 prompt_tokens,
+                cached_tokens,
                 context_window,
             } if thread_id == active_id => {
                 state.prompt_tokens = prompt_tokens;
+                state.cached_tokens = cached_tokens;
                 state.context_window = context_window;
                 true
             }

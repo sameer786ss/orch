@@ -1,5 +1,6 @@
 pub mod events;
 pub mod harness;
+pub mod openrouter;
 pub mod tools;
 pub mod utility_ai;
 

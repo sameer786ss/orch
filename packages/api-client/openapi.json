@@ -3138,6 +3138,10 @@
           "id": {
             "type": "string"
           },
+          "lastCachedTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
           "lastPromptTokens": {
             "type": "integer",
             "format": "int64"
@@ -3813,6 +3817,10 @@
               "type"
             ],
             "properties": {
+              "cachedTokens": {
+                "type": "integer",
+                "format": "int64"
+              },
               "contextWindow": {
                 "type": "integer",
                 "format": "int64"
@@ -4043,23 +4051,8 @@
           "query"
         ],
         "properties": {
-          "excludeDomains": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "includeDomains": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "query": {
             "type": "string"
-          },
-          "topic": {
-            "$ref": "#/components/schemas/WebSearchTopic"
           }
         }
       },
@@ -4116,14 +4109,6 @@
             "type": "string"
           }
         }
-      },
-      "WebSearchTopic": {
-        "type": "string",
-        "enum": [
-          "general",
-          "news",
-          "finance"
-        ]
       },
       "WorkedItem": {
         "oneOf": [

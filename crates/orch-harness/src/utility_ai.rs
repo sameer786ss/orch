@@ -9,6 +9,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::openrouter::{
+    OpenRouterMeta, OpenRouterUsage, parse_error_payload, provider_routing, reasoning_config,
+};
+
 const UTILITY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone)]
@@ -24,11 +28,12 @@ impl LlmEndpointConfig {
     }
 }
 
-/// Token usage reported by a utility-model call.
-#[derive(Debug, Clone, Copy, Default)]
+/// Token & metadata usage reported by a utility-model call via OpenRouter.
+#[derive(Debug, Clone, Default)]
 pub struct UtilityUsage {
-    pub prompt_tokens: i64,
-    pub completion_tokens: i64,
+    pub generation_id: Option<String>,
+    pub provider: Option<String>,
+    pub usage: OpenRouterUsage,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,10 +72,8 @@ async fn utility_json<T: DeserializeOwned>(
                 { "role": "user", "content": user }
             ],
             "response_format": { "type": "json_object" },
-            "provider": {
-                "only": [UTILITY_MODEL_PROVIDER],
-                "allow_fallbacks": false
-            }
+            "reasoning": reasoning_config("minimal", true),
+            "provider": provider_routing(UTILITY_MODEL_PROVIDER),
         }))
         .send()
         .await
@@ -86,15 +89,17 @@ async fn utility_json<T: DeserializeOwned>(
         .json()
         .await
         .map_err(|e| OrchError::upstream(format!("Invalid utility model response: {e}")))?;
+    if let Some(err) = parse_error_payload(&body) {
+        return Err(err);
+    }
+    let mut meta = OpenRouterMeta::default();
+    meta.observe(&body);
+    let usage_metrics = OpenRouterUsage::from_value(&body).unwrap_or_default();
+    usage_metrics.log("utility", UTILITY_MODEL_ID, &meta, false);
     let usage = UtilityUsage {
-        prompt_tokens: body
-            .pointer("/usage/prompt_tokens")
-            .and_then(Value::as_i64)
-            .unwrap_or(0),
-        completion_tokens: body
-            .pointer("/usage/completion_tokens")
-            .and_then(Value::as_i64)
-            .unwrap_or(0),
+        generation_id: meta.generation_id,
+        provider: meta.provider,
+        usage: usage_metrics,
     };
     let content = body
         .pointer("/choices/0/message/content")

@@ -35,6 +35,7 @@ export function Composer({ home }: { home: boolean }) {
   const taskStatus = useChatStore((s) => s.taskStatus);
   const pendingInteractions = useChatStore((s) => s.pendingInteractions);
   const promptTokens = useChatStore((s) => s.promptTokens);
+  const cachedTokens = useChatStore((s) => s.cachedTokens);
   const eventContextWindow = useChatStore((s) => s.contextWindow);
   const compacting = useChatStore((s) => s.compacting);
   const { selectedModel } = useSelectedModel();
@@ -235,7 +236,12 @@ export function Composer({ home }: { home: boolean }) {
           <ModelMenu />
           <span className="grow" />
           {(promptTokens > 0 || compacting) && Boolean(contextWindow) && (
-            <ContextRing contextWindow={contextWindow!} promptTokens={promptTokens} compacting={compacting} />
+            <ContextRing
+              contextWindow={contextWindow!}
+              promptTokens={promptTokens}
+              cachedTokens={cachedTokens}
+              compacting={compacting}
+            />
           )}
           <IconButton
             size="sm"

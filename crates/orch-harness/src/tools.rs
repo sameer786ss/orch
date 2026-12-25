@@ -521,7 +521,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "web_search",
-            "Search the public web (up to 5 results) for current documentation, library/API references, release notes, error messages, or external facts not present in the workspace. Use concise, specific queries and domain filters when checking official docs; never use it for workspace files.",
+            "Search the public web (up to 5 results) for current documentation, library/API references, release notes, error messages, or external facts not present in the workspace. Use concise, specific queries; never use it for workspace files.",
             json!({
                 "type": "object",
                 "properties": {
@@ -529,21 +529,6 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
                         "type": "string",
                         "minLength": 1,
                         "description": "Focused web search query."
-                    },
-                    "topic": {
-                        "type": "string",
-                        "enum": ["general", "news", "finance"],
-                        "description": "Search vertical (default general)."
-                    },
-                    "includeDomains": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional allowlist of domains to prioritize."
-                    },
-                    "excludeDomains": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional denylist of domains to exclude."
                     }
                 },
                 "required": ["query"],

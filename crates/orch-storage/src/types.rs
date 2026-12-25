@@ -39,6 +39,7 @@ pub struct StoredThreadRecord {
     pub active_run_status: Option<RunStatus>,
     pub task_status: Option<ThreadStatusDto>,
     pub last_prompt_tokens: i64,
+    pub last_cached_tokens: i64,
     pub summary: Option<String>,
     pub summary_up_to_seq: i64,
     pub created_at: String,
@@ -59,6 +60,7 @@ impl StoredThreadRecord {
             active_run_status: self.active_run_status,
             task_status: self.task_status.clone(),
             last_prompt_tokens: self.last_prompt_tokens,
+            last_cached_tokens: self.last_cached_tokens,
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
         }
@@ -87,6 +89,7 @@ pub struct ThreadPatch {
     pub model_id: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
     pub last_prompt_tokens: Option<i64>,
+    pub last_cached_tokens: Option<i64>,
     /// New compacted summary and the last LLM message seq it covers.
     pub summary: Option<(String, i64)>,
     pub task_status: Option<Option<ThreadStatusDto>>,

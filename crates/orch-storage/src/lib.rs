@@ -78,8 +78,8 @@ macro_rules! with_db {
 macro_rules! thread_select {
     () => {
         "SELECT t.id, t.title, t.auto_title, t.workspace_uri, w.label AS workspace_label,
-                t.model_id, t.thinking_level, t.last_prompt_tokens, t.summary, t.summary_up_to_seq,
-                t.task_status_json, t.created_at, t.updated_at,
+                t.model_id, t.thinking_level, t.last_prompt_tokens, t.last_cached_tokens,
+                t.summary, t.summary_up_to_seq, t.task_status_json, t.created_at, t.updated_at,
                 r.id AS active_run_id, r.status AS active_run_status
          FROM threads t
          JOIN workspaces w ON w.user_id = t.user_id AND w.workspace_uri = t.workspace_uri
@@ -104,6 +104,7 @@ struct ThreadRow {
     #[sqlx(try_from = "String")]
     thinking_level: ThinkingLevel,
     last_prompt_tokens: i64,
+    last_cached_tokens: i64,
     summary: Option<String>,
     summary_up_to_seq: i64,
     task_status_json: Option<Json<ThreadStatusDto>>,
@@ -131,6 +132,7 @@ impl ThreadRow {
                 .map_err(decode_err)?,
             task_status: self.task_status_json.map(|j| j.0),
             last_prompt_tokens: self.last_prompt_tokens,
+            last_cached_tokens: self.last_cached_tokens,
             summary: self.summary,
             summary_up_to_seq: self.summary_up_to_seq,
             created_at: self.created_at,
@@ -465,10 +467,11 @@ impl Storage {
                      model_id = COALESCE($5, model_id),
                      thinking_level = COALESCE($6, thinking_level),
                      last_prompt_tokens = COALESCE($7, last_prompt_tokens),
-                     summary = CASE WHEN $8 THEN $9 ELSE summary END,
-                     summary_up_to_seq = COALESCE($10, summary_up_to_seq),
-                     task_status_json = CASE WHEN $11 THEN $12 ELSE task_status_json END,
-                     updated_at = CASE WHEN $13 THEN $14 ELSE updated_at END
+                     last_cached_tokens = COALESCE($8, last_cached_tokens),
+                     summary = CASE WHEN $9 THEN $10 ELSE summary END,
+                     summary_up_to_seq = COALESCE($11, summary_up_to_seq),
+                     task_status_json = CASE WHEN $12 THEN $13 ELSE task_status_json END,
+                     updated_at = CASE WHEN $14 THEN $15 ELSE updated_at END
                  WHERE id = $1 AND user_id = $2",
             ))
             .bind(thread_id)
@@ -478,6 +481,7 @@ impl Storage {
             .bind(&patch.model_id)
             .bind(patch.thinking_level.map(ThinkingLevel::as_str))
             .bind(patch.last_prompt_tokens)
+            .bind(patch.last_cached_tokens)
             .bind(summary_set)
             .bind(&summary_text)
             .bind(summary_seq)

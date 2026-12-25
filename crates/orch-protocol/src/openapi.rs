@@ -22,7 +22,7 @@ use crate::schemas::{
     ThreadStatusDto, ThreadSummaryDto, TimelineBlockBody, TimelineBlockDto, ToolDisplayDto,
     ToolIcon, ToolPolicyDto, TranscribeTokenResponseDto, UpdateThreadRequestDto, UserEventDto,
     UserEventPayload, ViewerKind, WarmWorkspaceRequest, WebPushSubscription, WebSearchArgsDto,
-    WebSearchResponseDto, WebSearchResultItemDto, WebSearchTopic, WorkedItemDto,
+    WebSearchResponseDto, WebSearchResultItemDto, WorkedItemDto,
     WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, WorkspaceRefDto,
 };
 
@@ -676,7 +676,6 @@ fn doc_openapi() {}
         FileContentResponseDto,
         FileSearchMatchDto,
         FileSearchResponseDto,
-        WebSearchTopic,
         WebSearchArgsDto,
         WebSearchResultItemDto,
         WebSearchResponseDto,

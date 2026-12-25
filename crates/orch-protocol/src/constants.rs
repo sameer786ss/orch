@@ -323,12 +323,12 @@ pub struct StaticModelDefinition {
 
 pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
     StaticModelDefinition {
-        id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        id: "nvidia/nemotron-3.5-super-vl:free",
         provider: "nvidia",
         name: "Nemotron 3.5 Super VL 120B",
         reasoning: true,
         vision: true,
-        context_window: 262_144,
+        context_window: 1_000_000,
         max_tokens: 32_768,
         thinking_levels: THINKING_LEVELS,
         cost_input_micro_per_m: 1_000_000,

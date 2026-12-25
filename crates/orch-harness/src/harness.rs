@@ -29,6 +29,9 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::UserEventHub;
+use crate::openrouter::{
+    OpenRouterMeta, OpenRouterUsage, parse_error_payload, provider_routing, reasoning_config,
+};
 use crate::tools::{
     AskUserArgs, HarnessGatewayClient, ImageAttachment, RunCommandArgs, UpdateStatusArgs,
     apply_status_update, build_core_tool_definitions, execute_workspace_tool,
@@ -171,12 +174,20 @@ A task is NOT complete simply because an edit was written to disk. Before conclu
 - If external integrations are connected, rely strictly on the current runtime toolset and connected accounts rather than assuming offline or unauthenticated access.
 - Keep responses and edits strictly aligned with the user's explicit priorities and constraints across the entire session."#;
 
-/// Token usage of one model call, reported for billing.
+/// Token and OpenRouter telemetry usage of one model call; billing uses `prompt_tokens`
+/// and `completion_tokens` with Orch's custom catalog rates (`cost_details` and `is_byok` are ignored).
 #[derive(Debug, Clone, Copy)]
 pub struct TurnUsage<'a> {
     pub model_id: &'a str,
+    pub generation_id: Option<&'a str>,
+    pub provider: Option<&'a str>,
+    pub native_finish_reason: Option<&'a str>,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub reasoning_tokens: i64,
+    pub cached_tokens: i64,
+    pub cache_write_tokens: i64,
     /// The stream ended before the provider reported usage; counts are estimates.
     pub estimated: bool,
 }
@@ -854,14 +865,21 @@ where
     }
 
     async fn report_utility_usage(&self, user_id: &str, usage: UtilityUsage) {
-        if usage.prompt_tokens > 0 || usage.completion_tokens > 0 {
+        if usage.usage.prompt_tokens > 0 || usage.usage.completion_tokens > 0 {
             self.hooks
                 .on_turn_usage(
                     user_id,
                     TurnUsage {
                         model_id: UTILITY_MODEL_ID,
-                        prompt_tokens: usage.prompt_tokens,
-                        completion_tokens: usage.completion_tokens,
+                        generation_id: usage.generation_id.as_deref(),
+                        provider: usage.provider.as_deref(),
+                        native_finish_reason: None,
+                        prompt_tokens: usage.usage.prompt_tokens,
+                        completion_tokens: usage.usage.completion_tokens,
+                        total_tokens: usage.usage.total_tokens,
+                        reasoning_tokens: usage.usage.reasoning_tokens,
+                        cached_tokens: usage.usage.cached_tokens,
+                        cache_write_tokens: usage.usage.cache_write_tokens,
                         estimated: false,
                     },
                 )
@@ -1177,9 +1195,9 @@ struct ToolCallAcc {
 struct StreamOutcome {
     content: String,
     tool_calls: Vec<ToolCallAcc>,
-    usage: Option<(i64, i64)>,
+    meta: OpenRouterMeta,
+    usage: Option<OpenRouterUsage>,
     streamed_chars: usize,
-    finish_reason: Option<String>,
     cancelled: bool,
 }
 
@@ -1583,18 +1601,14 @@ where
             "tools": self.tools,
             "max_tokens": self.model.max_tokens,
             "stream": true,
-            "stream_options": { "include_usage": true },
-            "provider": {
-                "only": [self.model.provider],
-                "allow_fallbacks": false
-            }
+            "provider": provider_routing(self.model.provider),
         });
         if self.model.reasoning
             && let Some(obj) = body.as_object_mut()
         {
             obj.insert(
-                "reasoning_effort".to_string(),
-                Value::String(self.thread.thinking_level.as_str().to_string()),
+                "reasoning".to_string(),
+                reasoning_config(self.thread.thinking_level.as_str(), false),
             );
         }
         body
@@ -1664,6 +1678,7 @@ where
                         ThreadPatch {
                             summary: Some((summary.clone(), up_to_seq)),
                             last_prompt_tokens: Some(tokens_after),
+                            last_cached_tokens: Some(0),
                             ..ThreadPatch::default()
                         },
                     )
@@ -1677,6 +1692,7 @@ where
                 self.publish(UserEventPayload::UsageUpdated {
                     thread_id: self.thread.id.clone(),
                     prompt_tokens: tokens_after,
+                    cached_tokens: 0,
                     context_window: self.model.context_window,
                 });
                 Ok(())
@@ -1724,9 +1740,9 @@ where
         let mut outcome = StreamOutcome {
             content: String::new(),
             tool_calls: Vec::new(),
+            meta: OpenRouterMeta::default(),
             usage: None,
             streamed_chars: 0,
-            finish_reason: None,
             cancelled: false,
         };
 
@@ -1777,25 +1793,20 @@ where
             let chunk: Value = serde_json::from_str(data)
                 .map_err(|e| OrchError::upstream(format!("Invalid LLM stream chunk: {e}")))?;
 
-            if let Some(usage) = chunk.get("usage").filter(|u| u.is_object()) {
-                outcome.usage = Some((
-                    usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0),
-                    usage.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0),
-                ));
+            if let Some(err) = parse_error_payload(&chunk) {
+                return Err(err);
             }
-            let Some(choice) = chunk.pointer("/choices/0") else {
-                continue;
-            };
-            if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
-                outcome.finish_reason = Some(reason.to_string());
+            outcome.meta.observe(&chunk);
+            if let Some(usage) = OpenRouterUsage::from_value(&chunk) {
+                outcome.usage = Some(usage);
             }
-            let Some(delta) = choice.get("delta") else {
+            let Some(delta) = chunk.pointer("/choices/0/delta") else {
                 continue;
             };
 
             if let Some(reasoning) = delta
-                .get("reasoning_content")
-                .or_else(|| delta.get("reasoning"))
+                .get("reasoning")
+                .or_else(|| delta.get("reasoning_content"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             {
@@ -1814,13 +1825,20 @@ where
             }
         }
         self.finish_thought().await?;
+        if !outcome.cancelled
+            && outcome.meta.finish_reason.as_deref() == Some("error")
+            && outcome.content.is_empty()
+            && outcome.tool_calls.is_empty()
+        {
+            return Err(OrchError::upstream("LLM stream terminated with error"));
+        }
         Ok(outcome)
     }
 
     async fn record_usage(&mut self, outcome: &StreamOutcome) -> OrchResult<()> {
-        let usage = match outcome.usage {
-            Some((prompt_tokens, completion_tokens)) => {
-                if prompt_tokens > 0 {
+        let (usage_metrics, estimated) = match outcome.usage {
+            Some(u) => {
+                if u.prompt_tokens > 0 {
                     if let Some(thread) = self
                         .harness
                         .storage
@@ -1828,7 +1846,8 @@ where
                             &self.run.user_id,
                             &self.thread.id,
                             ThreadPatch {
-                                last_prompt_tokens: Some(prompt_tokens),
+                                last_prompt_tokens: Some(u.prompt_tokens),
+                                last_cached_tokens: Some(u.cached_tokens),
                                 ..ThreadPatch::default()
                             },
                         )
@@ -1838,26 +1857,48 @@ where
                     }
                     self.publish(UserEventPayload::UsageUpdated {
                         thread_id: self.thread.id.clone(),
-                        prompt_tokens,
+                        prompt_tokens: u.prompt_tokens,
+                        cached_tokens: u.cached_tokens,
                         context_window: self.model.context_window,
                     });
                 }
-                TurnUsage {
-                    model_id: self.model.id,
-                    prompt_tokens,
-                    completion_tokens,
-                    estimated: false,
-                }
+                (u, false)
             }
-            None if outcome.streamed_chars > 0 => TurnUsage {
-                model_id: self.model.id,
-                prompt_tokens: self.thread.last_prompt_tokens,
-                completion_tokens: estimate_tokens(outcome.streamed_chars),
-                estimated: true,
-            },
+            None if outcome.streamed_chars > 0 => {
+                let completion_tokens = estimate_tokens(outcome.streamed_chars);
+                let prompt_tokens = self.thread.last_prompt_tokens;
+                (
+                    OpenRouterUsage {
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens: prompt_tokens.saturating_add(completion_tokens),
+                        ..OpenRouterUsage::default()
+                    },
+                    true,
+                )
+            }
             None => return Ok(()),
         };
-        self.harness.hooks.on_turn_usage(&self.run.user_id, usage).await;
+        usage_metrics.log("turn", self.model.id, &outcome.meta, estimated);
+        self.harness
+            .hooks
+            .on_turn_usage(
+                &self.run.user_id,
+                TurnUsage {
+                    model_id: self.model.id,
+                    generation_id: outcome.meta.generation_id.as_deref(),
+                    provider: outcome.meta.provider.as_deref(),
+                    native_finish_reason: outcome.meta.native_finish_reason.as_deref(),
+                    prompt_tokens: usage_metrics.prompt_tokens,
+                    completion_tokens: usage_metrics.completion_tokens,
+                    total_tokens: usage_metrics.total_tokens,
+                    reasoning_tokens: usage_metrics.reasoning_tokens,
+                    cached_tokens: usage_metrics.cached_tokens,
+                    cache_write_tokens: usage_metrics.cache_write_tokens,
+                    estimated,
+                },
+            )
+            .await;
         Ok(())
     }
 
@@ -1882,7 +1923,9 @@ where
             }
 
             if outcome.tool_calls.is_empty() {
-                if outcome.content.is_empty() && outcome.finish_reason.as_deref() == Some("length") {
+                if outcome.content.is_empty()
+                    && outcome.meta.finish_reason.as_deref() == Some("length")
+                {
                     return Err(OrchError::upstream(
                         "The model hit its output limit before answering",
                     ));

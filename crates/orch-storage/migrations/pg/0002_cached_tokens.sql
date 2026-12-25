@@ -1,0 +1,1 @@
+ALTER TABLE threads ADD COLUMN last_cached_tokens BIGINT NOT NULL DEFAULT 0;
