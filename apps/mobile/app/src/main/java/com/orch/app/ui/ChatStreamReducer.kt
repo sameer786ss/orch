@@ -41,6 +41,7 @@ data class ChatUi(
     val pendingInteractions: List<InteractionDto> = emptyList(),
     val appliedSeq: Long = 0L,
     val promptTokens: Long = 0L,
+    val cachedTokens: Long = 0L,
     val contextWindow: Long = 0L,
     val compacting: Boolean = false,
     val workspaceUri: String = clientConstants.cloudDefaultWorkspace,
@@ -54,7 +55,7 @@ data class ChatUi(
 
     internal fun controls() = ChatControls(
         conversationKey, threadId, workspaceUri, workspaceName, loading, loadError, sending, canSend,
-        streaming, taskStatus, pendingInteractions, promptTokens, contextWindow, compacting, timeline.blocks.isNotEmpty()
+        streaming, taskStatus, pendingInteractions, promptTokens, cachedTokens, contextWindow, compacting, timeline.blocks.isNotEmpty()
     )
 
     val streaming: Boolean
@@ -81,6 +82,7 @@ data class ChatControls(
     val taskStatus: ThreadStatusDto?,
     val pendingInteractions: List<InteractionDto>,
     val promptTokens: Long,
+    val cachedTokens: Long,
     val contextWindow: Long,
     val compacting: Boolean,
     val hasBlocks: Boolean

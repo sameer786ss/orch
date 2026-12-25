@@ -20,10 +20,12 @@ import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchWavyProgress
 import com.orch.app.ui.components.formatTokenCount
+import kotlin.math.roundToInt
 
 @Composable
 fun UsageSheet(
     promptTokens: Long,
+    cachedTokens: Long,
     contextWindow: Long,
     ratio: Float,
     compacting: Boolean,
@@ -31,6 +33,11 @@ fun UsageSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     val threshold = clientConstants.compactionThresholdPct / 100f
+    val cachedPct = if (promptTokens > 0L) {
+        ((cachedTokens.toDouble() / promptTokens.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    } else {
+        0
+    }
     OrchSheet(onDismiss = onDismiss) { actions ->
         OrchSheetHeader(title = "Context", onClose = actions.close)
         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
@@ -61,7 +68,8 @@ fun UsageSheet(
                 text = if (compacting) {
                     "Compacting now. Older turns are summarized so the thread can keep going."
                 } else {
-                    "Orch summarizes older turns automatically at ${clientConstants.compactionThresholdPct}%. Your messages and files are kept."
+                    val cachedPrefix = if (promptTokens > 0L) "$cachedPct% cached · " else ""
+                    "${cachedPrefix}Orch summarizes older turns automatically at ${clientConstants.compactionThresholdPct}%. Your messages and files are kept."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,

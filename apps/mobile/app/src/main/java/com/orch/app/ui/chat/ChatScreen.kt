@@ -315,6 +315,7 @@ fun ChatScreen(
     if (showUsage) {
         UsageSheet(
             promptTokens = chat.promptTokens,
+            cachedTokens = chat.cachedTokens,
             contextWindow = contextWindow,
             ratio = contextRatio,
             compacting = chat.compacting,

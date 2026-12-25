@@ -2863,6 +2863,8 @@ data class ThreadSummaryDto (
     , 
     var `lastPromptTokens`: kotlin.Long
     , 
+    var `lastCachedTokens`: kotlin.Long
+    , 
     var `createdAt`: kotlin.String
     , 
     var `updatedAt`: kotlin.String
@@ -2892,6 +2894,7 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeRunStatus.read(buf),
             FfiConverterOptionalTypeThreadStatusDto.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
         )
@@ -2908,6 +2911,7 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeRunStatus.allocationSize(value.`activeRunStatus`) +
             FfiConverterOptionalTypeThreadStatusDto.allocationSize(value.`taskStatus`) +
             FfiConverterLong.allocationSize(value.`lastPromptTokens`) +
+            FfiConverterLong.allocationSize(value.`lastCachedTokens`) +
             FfiConverterString.allocationSize(value.`createdAt`) +
             FfiConverterString.allocationSize(value.`updatedAt`)
     )
@@ -2923,6 +2927,7 @@ public object FfiConverterTypeThreadSummaryDto: FfiConverterRustBuffer<ThreadSum
             FfiConverterOptionalTypeRunStatus.write(value.`activeRunStatus`, buf)
             FfiConverterOptionalTypeThreadStatusDto.write(value.`taskStatus`, buf)
             FfiConverterLong.write(value.`lastPromptTokens`, buf)
+            FfiConverterLong.write(value.`lastCachedTokens`, buf)
             FfiConverterString.write(value.`createdAt`, buf)
             FfiConverterString.write(value.`updatedAt`, buf)
     }
@@ -3316,12 +3321,6 @@ public object FfiConverterTypeWebPushSubscription: FfiConverterRustBuffer<WebPus
 
 data class WebSearchArgsDto (
     var `query`: kotlin.String
-    , 
-    var `topic`: WebSearchTopic
-    , 
-    var `includeDomains`: List<kotlin.String>
-    , 
-    var `excludeDomains`: List<kotlin.String>
     
 ){
     
@@ -3339,24 +3338,15 @@ public object FfiConverterTypeWebSearchArgsDto: FfiConverterRustBuffer<WebSearch
     override fun read(buf: ByteBuffer): WebSearchArgsDto {
         return WebSearchArgsDto(
             FfiConverterString.read(buf),
-            FfiConverterTypeWebSearchTopic.read(buf),
-            FfiConverterSequenceString.read(buf),
-            FfiConverterSequenceString.read(buf),
         )
     }
 
     override fun allocationSize(value: WebSearchArgsDto) = (
-            FfiConverterString.allocationSize(value.`query`) +
-            FfiConverterTypeWebSearchTopic.allocationSize(value.`topic`) +
-            FfiConverterSequenceString.allocationSize(value.`includeDomains`) +
-            FfiConverterSequenceString.allocationSize(value.`excludeDomains`)
+            FfiConverterString.allocationSize(value.`query`)
     )
 
     override fun write(value: WebSearchArgsDto, buf: ByteBuffer) {
             FfiConverterString.write(value.`query`, buf)
-            FfiConverterTypeWebSearchTopic.write(value.`topic`, buf)
-            FfiConverterSequenceString.write(value.`includeDomains`, buf)
-            FfiConverterSequenceString.write(value.`excludeDomains`, buf)
     }
 }
 
@@ -4488,6 +4478,7 @@ sealed class UserEventPayload {
     data class UsageUpdated(
         val `threadId`: kotlin.String, 
         val `promptTokens`: kotlin.Long, 
+        val `cachedTokens`: kotlin.Long, 
         val `contextWindow`: kotlin.Long) : UserEventPayload()
         
     {
@@ -4642,6 +4633,7 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 FfiConverterString.read(buf),
                 FfiConverterLong.read(buf),
                 FfiConverterLong.read(buf),
+                FfiConverterLong.read(buf),
                 )
             15 -> UserEventPayload.CompactionStarted(
                 FfiConverterString.read(buf),
@@ -4789,6 +4781,7 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 4UL
                 + FfiConverterString.allocationSize(value.`threadId`)
                 + FfiConverterLong.allocationSize(value.`promptTokens`)
+                + FfiConverterLong.allocationSize(value.`cachedTokens`)
                 + FfiConverterLong.allocationSize(value.`contextWindow`)
             )
         }
@@ -4943,6 +4936,7 @@ public object FfiConverterTypeUserEventPayload : FfiConverterRustBuffer<UserEven
                 buf.putInt(14)
                 FfiConverterString.write(value.`threadId`, buf)
                 FfiConverterLong.write(value.`promptTokens`, buf)
+                FfiConverterLong.write(value.`cachedTokens`, buf)
                 FfiConverterLong.write(value.`contextWindow`, buf)
                 Unit
             }
@@ -5028,41 +5022,6 @@ public object FfiConverterTypeViewerKind: FfiConverterRustBuffer<ViewerKind> {
     override fun allocationSize(value: ViewerKind) = 4UL
 
     override fun write(value: ViewerKind, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-
-enum class WebSearchTopic {
-    
-    GENERAL,
-    NEWS,
-    FINANCE;
-
-    
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeWebSearchTopic: FfiConverterRustBuffer<WebSearchTopic> {
-    override fun read(buf: ByteBuffer) = try {
-        WebSearchTopic.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: WebSearchTopic) = 4UL
-
-    override fun write(value: WebSearchTopic, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

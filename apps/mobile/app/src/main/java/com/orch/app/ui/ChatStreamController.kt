@@ -291,6 +291,7 @@ class ChatStreamController(
                             pendingInteractions = snap.pendingInteractions,
                             appliedSeq = snap.snapshotSeq.toLong(),
                             promptTokens = snap.thread.lastPromptTokens,
+                            cachedTokens = snap.thread.lastCachedTokens,
                             contextWindow = resolveContextWindow(snap.thread.modelId),
                             workspaceUri = snap.thread.workspaceUri,
                             workspaceLabel = snap.thread.workspaceLabel,
@@ -596,6 +597,7 @@ class ChatStreamController(
                             thread = ev.thread,
                             taskStatus = ev.thread.taskStatus,
                             promptTokens = ev.thread.lastPromptTokens,
+                            cachedTokens = ev.thread.lastCachedTokens,
                             appliedSeq = seq
                         )
                     }
@@ -671,6 +673,7 @@ class ChatStreamController(
                     timelineEngine.applyEvent(event)
                     state.copy(
                         promptTokens = ev.promptTokens,
+                        cachedTokens = ev.cachedTokens,
                         contextWindow = ev.contextWindow,
                         appliedSeq = seq,
                     )
@@ -697,6 +700,7 @@ class ChatStreamController(
                         timeline = snapshotFromEngine(),
                         compacting = false,
                         promptTokens = comp?.tokensAfter ?: state.promptTokens,
+                        cachedTokens = if (comp?.tokensAfter != null) 0L else state.cachedTokens,
                         contextWindow = nextCtx,
                         appliedSeq = seq,
                     )
