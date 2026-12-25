@@ -1244,7 +1244,7 @@ where
         let (composio, integration_note) = match composio {
             Ok(meta) => {
                 let normalized = normalize_composio_tools(&meta.tools);
-                let tool_names: Vec<String> =
+                let ordered_tool_names: Vec<String> =
                     normalized.iter().map(|(name, _)| name.clone()).collect();
                 tools.extend(normalized.into_iter().map(|(_, def)| def));
 
@@ -1252,10 +1252,10 @@ where
                 toolkits.sort();
                 toolkits.dedup();
 
-                let composio_tools_list = if tool_names.is_empty() {
+                let composio_tools_list = if ordered_tool_names.is_empty() {
                     "none".to_string()
                 } else {
-                    tool_names.join(", ")
+                    ordered_tool_names.join(", ")
                 };
                 let toolkits_list = if toolkits.is_empty() {
                     "none currently linked (discover and connect integrations on demand via Composio connection/search meta-tools)".to_string()
@@ -1269,7 +1269,7 @@ where
                 (
                     Some(ComposioSession {
                         session_id: meta.session_id,
-                        tool_names,
+                        tool_names: ordered_tool_names.into_iter().collect(),
                     }),
                     note,
                 )
