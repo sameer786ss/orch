@@ -142,6 +142,26 @@ pub struct OrchMobileClient {
     token_provider: Arc<dyn AuthTokenProvider>,
 }
 
+fn reqwest_client_builder() -> Result<reqwest::ClientBuilder, ClientError> {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    let builder = {
+        let root_store = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let tls_builder = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| ClientError::network(format!("Failed to configure TLS versions: {e}")))?;
+        let mut tls_config = tls_builder
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
+        tls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        builder.tls_backend_preconfigured(tls_config)
+    };
+    Ok(builder)
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl OrchMobileClient {
     #[uniffi::constructor]
@@ -149,7 +169,7 @@ impl OrchMobileClient {
         base_url: String,
         token_provider: Box<dyn AuthTokenProvider>,
     ) -> Result<Self, ClientError> {
-        let http = reqwest::Client::builder()
+        let http = reqwest_client_builder()?
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(60))
             .build()
@@ -573,9 +593,12 @@ impl OrchMobileClient {
                     url_str = u.to_string();
                 }
 
-                let stream_client = match reqwest::Client::builder()
-                    .connect_timeout(Duration::from_secs(15))
-                    .build()
+                let stream_client = match reqwest_client_builder()
+                    .and_then(|b| {
+                        b.connect_timeout(Duration::from_secs(15))
+                            .build()
+                            .map_err(|e| ClientError::network(format!("Failed to build stream client: {e}")))
+                    })
                 {
                     Ok(c) => c,
                     Err(_) => http.clone(),

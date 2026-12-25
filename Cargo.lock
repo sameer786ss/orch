@@ -4385,6 +4385,7 @@ dependencies = [
  "getrandom 0.4.4",
  "orch-protocol",
  "reqwest",
+ "rustls",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -4398,6 +4399,7 @@ dependencies = [
  "url",
  "uuid",
  "wasm-bindgen",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
