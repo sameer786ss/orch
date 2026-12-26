@@ -73,7 +73,7 @@ export function AuthScreen() {
 
           <Button
             mode="filled"
-            size="large"
+            size="medium"
             shape="round"
             loading={signingIn}
             disabled={signingIn}
@@ -81,7 +81,6 @@ export function AuthScreen() {
             textColor={colors.onPrimary}
             onPress={() => void signIn()}
             icon={() => <GoogleLogoIcon size={18} />}
-            contentStyle={styles.signInContent}
             style={styles.signInBtn}
           >
             {signingIn ? 'Signing in…' : 'Continue with Google'}
@@ -162,9 +161,6 @@ const styles = StyleSheet.create({
   },
   signInBtn: {
     width: '100%',
-  },
-  signInContent: {
-    height: 54,
   },
   legalRow: {
     flexDirection: 'row',

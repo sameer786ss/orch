@@ -1,5 +1,6 @@
 import {
   withAndroidManifest,
+  withAndroidStyles,
   withAppBuildGradle,
   withDangerousMod,
   withMainApplication,
@@ -184,7 +185,7 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         `signingConfigs {\n        release {\n            def keystorePath = providers.environmentVariable("KEYSTORE_PATH").orNull\n            if (keystorePath) {\n                storeFile file(keystorePath)\n                storePassword providers.environmentVariable("STORE_PASSWORD").orNull\n                keyAlias providers.environmentVariable("KEY_ALIAS").orNull\n                keyPassword providers.environmentVariable("KEY_PASSWORD").orNull\n            }\n        }`
       );
       gradle = gradle.replace(
-        /(release\s*\{[\s\S]*?)signingConfig\s*=?\s*signingConfigs\.getByName\("debug"\)/,
+        /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s*=?\s*(?:signingConfigs\.getByName\("debug"\)|signingConfigs\.debug)/,
         `$1signingConfig signingConfigs.release`
       );
     }
@@ -250,9 +251,39 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="orch_background">#0E0D0C</color>\n    <color name="orch_error">#FF5C78</color>\n</resources>\n`
       );
 
+      const drawableDir = path.join(resDir, 'drawable');
+      fs.mkdirSync(drawableDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(drawableDir, 'orch_splash.xml'),
+        `<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/orch_background" />\n    <item\n        android:width="108dp"\n        android:height="108dp"\n        android:drawable="@drawable/ic_orch_logo"\n        android:gravity="center" />\n</layer-list>\n`
+      );
+
       return cfg;
     },
   ]);
+
+  config = withAndroidStyles(config, (cfg) => {
+    const styles = cfg.modResults.resources.style ?? [];
+    const splashStyle = styles.find((s) => s.$?.name === 'Theme.App.SplashScreen');
+    if (splashStyle) {
+      const items = splashStyle.item ?? [];
+      const upsertItem = (name: string, value: string) => {
+        const existing = items.find((i) => i.$?.name === name);
+        if (existing) {
+          existing._ = value;
+        } else {
+          items.push({ $: { name }, _: value });
+        }
+      };
+      upsertItem('android:windowBackground', '@drawable/orch_splash');
+      upsertItem('android:windowSplashScreenBackground', '@color/orch_background');
+      upsertItem('android:windowSplashScreenAnimatedIcon', '@drawable/ic_orch_logo');
+      upsertItem('android:windowSplashScreenIconBackgroundColor', '@color/orch_background');
+      splashStyle.item = items;
+    }
+    cfg.modResults.resources.style = styles;
+    return cfg;
+  });
 
   return config;
 };
