@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createOrchClient, type DesktopAuthTokens } from "@orch/api-client";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import * as Sentry from "@sentry/react";
 import type { TauriUpdaterPayload, TauriWindowStatePayload } from "../../vite-env";
 import { errorMessage } from "../utils";

@@ -8,8 +8,8 @@ import { CodeTextStyle, OrchTextStyles } from '../theme/typography';
 import { OrchCopyButton } from './CopyButton';
 import { OrchNotice } from './Feedback';
 
-const MAX_HIGHLIGHT_CHARS = 180_000;
-const MAX_HIGHLIGHT_LINES = 4000;
+const MAX_HIGHLIGHT_CHARS = 60_000;
+const MAX_HIGHLIGHT_LINES = 1500;
 
 function resolvePrismLanguage(hint?: string | null, fileName?: string): string {
   let key = (hint ?? '').trim().toLowerCase().replace(/^\./, '');

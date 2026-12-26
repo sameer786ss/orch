@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ApprovalDecision, InteractionDto } from "@orch/api-client";
-import { approvalOptionsForCommand } from "@orch/api-client/core";
+import { approvalOptionsForCommand } from "@orch/api-client/pure";
 import { useChatStore } from "../../lib/store";
 import { hasOpenOverlay } from "../../lib/utils";
 import { MOD } from "../shell/shellStore";

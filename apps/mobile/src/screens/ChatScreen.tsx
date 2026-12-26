@@ -33,23 +33,18 @@ import { InteractionDock } from '../components/chat/InteractionDock';
 import { ChatRowRenderer } from '../components/chat/MessageRows';
 import { StatusDock } from '../components/chat/StatusDock';
 import {
-  InspectorPanelBody,
-  inspectorHeaderMeta,
+  DockedInspectorPane,
+  insertChatMention,
 } from './InspectorScreen';
-import { rowsOfTimeline, type ChatRow } from '../data/chatRows';
-import { useChatStore } from '../data/chatStore';
-import { useDictationStore } from '../data/dictationStore';
 import {
-  useActiveChatModel,
-  useActiveThread,
-  useResolvedChatWorkspace,
-  useResolvedChatWorkspaceUri,
-} from '../data/selectors';
-import { useSessionStore } from '../data/sessionStore';
-import { useWorkspaceFilesStore } from '../data/workspaceFilesStore';
+  rowsOfTimeline,
+  type ChatRow,
+  type UserBubbleAttachment,
+} from '../data/chatRows';
+import { useChatStore } from '../data/chatStore';
+import { useChatScreenContext } from '../data/selectors';
 import { Symbols } from '../icons/Symbols';
 import type { InspectorTarget, RootStackParamList } from '../navigation/types';
-import { TerminalBackground, TerminalForeground } from '../theme/colors';
 import {
   OrchDimens,
   useOrchAdaptiveInfo,
@@ -59,7 +54,6 @@ import { OrchTextStyles } from '../theme/typography';
 import { workspaceDisplayName } from '../utils/workspaceDisplay';
 
 const SCROLL_BOTTOM_THRESHOLD = 48;
-const EMPTY_INDEXED_PATHS: string[] = [];
 
 export function ChatScreen() {
   const navigation =
@@ -125,9 +119,6 @@ export function ChatScreen() {
     (s) => s.timeline.pendingInteractions,
   );
   const taskStatus = useChatStore((s) => s.timeline.taskStatus);
-  const promptText = useChatStore((s) => s.promptText);
-  const attachments = useChatStore((s) => s.attachments);
-  const sendingPrompt = useChatStore((s) => s.sendingPrompt);
   const respondingInteractionId = useChatStore(
     (s) => s.respondingInteractionId,
   );
@@ -135,51 +126,27 @@ export function ChatScreen() {
 
   const openThread = useChatStore((s) => s.openThread);
   const startNewChat = useChatStore((s) => s.startNewChat);
-  const setPromptText = useChatStore((s) => s.setPromptText);
-  const removeAttachment = useChatStore((s) => s.removeAttachment);
-  const sendPrompt = useChatStore((s) => s.sendPrompt);
-  const cancelActiveRun = useChatStore((s) => s.cancelActiveRun);
   const respondInteraction = useChatStore((s) => s.respondInteraction);
 
-  const workspaces = useSessionStore((s) => s.workspaces);
-  const activeThread = useActiveThread();
-  const resolvedWorkspaceUri = useResolvedChatWorkspaceUri();
-  const activeWorkspace = useResolvedChatWorkspace();
   const {
+    activeThread,
+    workspaces,
+    resolvedWorkspaceUri,
+    activeWorkspace,
     modelId: resolvedModelId,
     model: activeModel,
     thinkingLevel,
-  } = useActiveChatModel();
+  } = useChatScreenContext();
 
-  const indexedPaths = useWorkspaceFilesStore((s) =>
-    resolvedWorkspaceUri
-      ? s.indexedPaths[resolvedWorkspaceUri] ?? EMPTY_INDEXED_PATHS
-      : EMPTY_INDEXED_PATHS,
-  );
-
-  // Sync incoming navigation params only when route params actually change
+  // Sync incoming threadId navigation param only when it actually changes
   const paramThreadId = route.params?.threadId;
-  const paramWorkspaceUri = route.params?.workspaceUri;
   useEffect(() => {
-    const key = `${paramThreadId ?? ''}::${paramWorkspaceUri ?? ''}`;
-    if (appliedParamsRef.current === key) return;
-    appliedParamsRef.current = key;
-    if (paramThreadId) {
-      if (useChatStore.getState().activeThreadId !== paramThreadId) {
-        void openThread(paramThreadId);
-      }
-    } else if (paramWorkspaceUri !== undefined) {
-      startNewChat(paramWorkspaceUri);
+    if (!paramThreadId || appliedParamsRef.current === paramThreadId) return;
+    appliedParamsRef.current = paramThreadId;
+    if (useChatStore.getState().activeThreadId !== paramThreadId) {
+      void openThread(paramThreadId);
     }
-  }, [paramThreadId, paramWorkspaceUri, openThread, startNewChat]);
-
-  useEffect(() => {
-    if (resolvedWorkspaceUri && indexedPaths.length === 0) {
-      void useWorkspaceFilesStore
-        .getState()
-        .loadWorkspaceIndex(resolvedWorkspaceUri);
-    }
-  }, [resolvedWorkspaceUri, indexedPaths.length]);
+  }, [paramThreadId, openThread]);
 
   const dockedTarget = dockedStack[dockedStack.length - 1] ?? null;
 
@@ -220,26 +187,17 @@ export function ChatScreen() {
     return () => sub.remove();
   }, [isFocused, rows.length]);
 
-  // Keep bottom anchored during new rows / optimistic send when pinned (never animated per token)
-  const lastRow = rows[rows.length - 1];
-  const tailSignature =
-    lastRow == null
-      ? ''
-      : lastRow.type === 'bot'
-        ? `bot:${lastRow.key}:${lastRow.text.length}`
-        : `${lastRow.type}:${lastRow.key}`;
-
+  // Scroll to bottom once when user submits a prompt (streaming growth is handled by FlashList maintainVisibleContentPosition)
   useEffect(() => {
-    if (!pinnedToBottomRef.current || userDraggingRef.current || rows.length === 0) {
-      return;
-    }
+    if (!pendingSend) return;
+    pinnedToBottomRef.current = true;
+    userDraggingRef.current = false;
+    setShowJumpToBottom(false);
     const raf = requestAnimationFrame(() => {
-      if (pinnedToBottomRef.current && !userDraggingRef.current) {
-        listRef.current?.scrollToEnd({ animated: false });
-      }
+      listRef.current?.scrollToEnd({ animated: false });
     });
     return () => cancelAnimationFrame(raf);
-  }, [rows.length, tailSignature]);
+  }, [pendingSend]);
 
   const scrollToBottom = useCallback((animated: boolean) => {
     pinnedToBottomRef.current = true;
@@ -293,41 +251,23 @@ export function ChatScreen() {
     [expanded, navigation],
   );
 
-  const handleInsertMention = useCallback(
-    (filePath: string, range: { start: number; end: number }) => {
-      const current = useChatStore.getState().promptText;
-      const safeStart = Math.max(0, Math.min(current.length, range.start));
-      const safeEnd = Math.max(safeStart, Math.min(current.length, range.end));
-      const next = `${current.slice(0, safeStart)}@${filePath} ${current.slice(safeEnd)}`;
-      setPromptText(next);
-    },
-    [setPromptText],
-  );
+  const handleOpenAttachSheet = useCallback(() => {
+    navigation.navigate('AttachmentSheet');
+  }, [navigation]);
+
+  const handleOpenModelSheet = useCallback(() => {
+    navigation.navigate('ModelSheet');
+  }, [navigation]);
 
   const handleInsertMentionFromArtifact = useCallback(
     (filePath: string) => {
-      const current = useChatStore.getState().promptText;
-      const sep =
-        current && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : '';
-      setPromptText(`${current}${sep}@${filePath} `);
+      insertChatMention(filePath);
       if (expanded) {
         setDockedStack([]);
       }
     },
-    [expanded, setPromptText],
+    [expanded],
   );
-
-  const handleToggleDictation = useCallback(() => {
-    const dic = useDictationStore.getState();
-    if (dic.dictating || dic.connecting) {
-      void dic.stop();
-    } else {
-      void dic.start({
-        getText: () => useChatStore.getState().promptText,
-        setText: (next) => useChatStore.getState().setPromptText(next),
-      });
-    }
-  }, []);
 
   const handleOpenWorkPanel = useCallback(
     (runId: string, blockId: string) => {
@@ -357,13 +297,13 @@ export function ChatScreen() {
   );
 
   const handleOpenUserAttachment = useCallback(
-    (att: { name: string; mime: string; dataUrl: string }) => {
+    (att: UserBubbleAttachment) => {
       openInspectorTarget({
         type: 'artifact',
         request: {
           path: att.name,
           title: att.name,
-          localUri: att.dataUrl,
+          localUri: att.uri,
           mime: att.mime,
         },
       });
@@ -397,14 +337,6 @@ export function ChatScreen() {
     thinkingLevel !== 'medium'
       ? thinkingLevel.charAt(0).toUpperCase() + thinkingLevel.slice(1)
       : undefined;
-
-  const dockedMeta = dockedTarget
-    ? inspectorHeaderMeta(
-        dockedTarget,
-        activeWorkspace ? workspaceDisplayName(activeWorkspace) : undefined,
-      )
-    : null;
-  const dockedTerminal = dockedTarget?.type === 'terminal';
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -463,11 +395,13 @@ export function ChatScreen() {
             </>
           ) : null}
 
-          <OrchIconButton
-            glyph={Symbols.MoreHoriz}
-            accessibilityLabel="More options"
-            onPress={() => navigation.navigate('ChatMenuSheet')}
-          />
+          {activeThreadId ? (
+            <OrchIconButton
+              glyph={Symbols.Add}
+              accessibilityLabel="New run"
+              onPress={() => startNewChat(resolvedWorkspaceUri)}
+            />
+          ) : null}
         </View>
       ),
     });
@@ -479,6 +413,8 @@ export function ChatScreen() {
     colors.onSurfaceVariant,
     colors.primary,
     resolvedWorkspaceUri,
+    activeThreadId,
+    startNewChat,
     dockedTarget?.type,
     openInspectorTarget,
   ]);
@@ -588,108 +524,27 @@ export function ChatScreen() {
           <StatusDock status={taskStatus} />
 
           <Composer
-            text={promptText}
-            onChangeText={setPromptText}
-            attachments={attachments}
-            onRemoveAttachment={removeAttachment}
-            onOpenAttachSheet={() =>
-              navigation.navigate('AttachmentSheet', {
-                workspaceUri: resolvedWorkspaceUri,
-              })
-            }
-            onSend={() => void sendPrompt()}
-            onStopRun={() => void cancelActiveRun()}
-            onOpenModelSheet={() => navigation.navigate('ModelSheet')}
+            workspaceUri={resolvedWorkspaceUri}
+            onOpenAttachSheet={handleOpenAttachSheet}
+            onOpenModelSheet={handleOpenModelSheet}
             modelLabel={activeModel?.name ?? resolvedModelId}
             thinkingLabel={thinkingLabel}
             running={running}
-            sending={sendingPrompt}
-            onToggleDictation={handleToggleDictation}
-            indexedFilePaths={indexedPaths}
-            onInsertMention={handleInsertMention}
           />
         </Animated.View>
 
-        {expanded && dockedTarget && dockedMeta ? (
-          <View
-            style={[
-              styles.dockedPane,
-              {
-                borderLeftColor: colors.outlineVariant,
-                backgroundColor: dockedTerminal
-                  ? TerminalBackground
-                  : colors.background,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.dockedHeader,
-                {
-                  borderBottomColor: dockedTerminal
-                    ? 'rgba(255,255,255,0.08)'
-                    : colors.outlineVariant,
-                },
-              ]}
-            >
-              {dockedStack.length > 1 ? (
-                <OrchIconButton
-                  glyph={Symbols.ArrowBack}
-                  size="extra-small"
-                  color={dockedTerminal ? TerminalForeground : colors.onSurface}
-                  accessibilityLabel="Back in inspector"
-                  onPress={() => setDockedStack((prev) => prev.slice(0, -1))}
-                />
-              ) : null}
-              <View style={styles.dockedTitleWrap}>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    OrchTextStyles.titleSmall,
-                    {
-                      color: dockedTerminal
-                        ? TerminalForeground
-                        : colors.onSurface,
-                    },
-                  ]}
-                >
-                  {dockedMeta.title}
-                </Text>
-                {dockedMeta.subtitle ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      OrchTextStyles.bodySmall,
-                      {
-                        color: dockedTerminal
-                          ? '#A9A29C'
-                          : colors.onSurfaceVariant,
-                      },
-                    ]}
-                  >
-                    {dockedMeta.subtitle}
-                  </Text>
-                ) : null}
-              </View>
-              <OrchIconButton
-                glyph={Symbols.Close}
-                size="extra-small"
-                color={dockedTerminal ? TerminalForeground : colors.onSurface}
-                accessibilityLabel="Close panel"
-                onPress={() => setDockedStack([])}
-              />
-            </View>
-            <View style={styles.flex}>
-              <InspectorPanelBody
-                target={dockedTarget}
-                allowMention
-                onOpenArtifact={(nextTarget) =>
-                  openInspectorTarget(nextTarget, true)
-                }
-                onMentionPath={handleInsertMentionFromArtifact}
-              />
-            </View>
-          </View>
+        {expanded && dockedTarget ? (
+          <DockedInspectorPane
+            target={dockedTarget}
+            workspaceName={
+              activeWorkspace ? workspaceDisplayName(activeWorkspace) : undefined
+            }
+            canGoBack={dockedStack.length > 1}
+            onBack={() => setDockedStack((prev) => prev.slice(0, -1))}
+            onClose={() => setDockedStack([])}
+            onOpenArtifact={(nextTarget) => openInspectorTarget(nextTarget, true)}
+            onMentionPath={handleInsertMentionFromArtifact}
+          />
         ) : null}
       </View>
     </View>
@@ -741,21 +596,5 @@ const styles = StyleSheet.create({
     maxWidth: OrchDimens.DockMaxWidth,
     width: '100%',
     alignSelf: 'center',
-  },
-  dockedPane: {
-    width: OrchDimens.SupportingPaneWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-  },
-  dockedHeader: {
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  dockedTitleWrap: {
-    flex: 1,
-    paddingHorizontal: 4,
   },
 });

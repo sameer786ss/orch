@@ -22,18 +22,21 @@ import {
   basenameOfPath,
   searchFileNames,
 } from '@orch/api-client/pure';
-import type { StagedAttachment } from '../../data/attachmentUploader';
+import { useChatStore } from '../../data/chatStore';
 import {
   DICTATION_BAR_COUNT,
   subscribeDictationLevels,
   useDictationStore,
 } from '../../data/dictationStore';
+import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 import { OrchIconButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
+
+const EMPTY_INDEXED_PATHS: string[] = [];
 
 export interface MentionMatch {
   query: string;
@@ -129,40 +132,36 @@ function DictationWaveformBar({ onStop }: { onStop: () => void }) {
   );
 }
 
-export function Composer({
-  text,
-  onChangeText,
-  attachments,
-  onRemoveAttachment,
+export const Composer = React.memo(function Composer({
+  workspaceUri,
   onOpenAttachSheet,
-  onSend,
-  onStopRun,
   onOpenModelSheet,
   modelLabel,
   thinkingLabel,
   running,
-  sending,
-  onToggleDictation,
-  indexedFilePaths,
-  onInsertMention,
 }: {
-  text: string;
-  onChangeText: (next: string) => void;
-  attachments: StagedAttachment[];
-  onRemoveAttachment: (id: string) => void;
+  workspaceUri: string | null;
   onOpenAttachSheet: () => void;
-  onSend: () => void;
-  onStopRun: () => void;
   onOpenModelSheet: () => void;
   modelLabel: string;
   thinkingLabel?: string;
   running: boolean;
-  sending: boolean;
-  onToggleDictation: () => void;
-  indexedFilePaths: string[];
-  onInsertMention: (filePath: string, range: { start: number; end: number }) => void;
 }) {
   const { colors } = useOrchTheme();
+  const text = useChatStore((s) => s.promptText);
+  const attachments = useChatStore((s) => s.attachments);
+  const sending = useChatStore((s) => s.sendingPrompt);
+  const setPromptText = useChatStore((s) => s.setPromptText);
+  const removeAttachment = useChatStore((s) => s.removeAttachment);
+  const sendPrompt = useChatStore((s) => s.sendPrompt);
+  const cancelActiveRun = useChatStore((s) => s.cancelActiveRun);
+
+  const indexedFilePaths = useWorkspaceFilesStore((s) =>
+    workspaceUri
+      ? s.indexedPaths[workspaceUri] ?? EMPTY_INDEXED_PATHS
+      : EMPTY_INDEXED_PATHS,
+  );
+
   const dictating = useDictationStore((s) => s.dictating);
   const dictationConnecting = useDictationStore((s) => s.connecting);
   const dictationError = useDictationStore((s) => s.error);
@@ -186,6 +185,29 @@ export function Composer({
   const dismissKeyboard = useCallback(() => {
     void KeyboardController.dismiss();
   }, []);
+
+  const handleToggleDictation = useCallback(() => {
+    const dic = useDictationStore.getState();
+    if (dic.dictating || dic.connecting) {
+      void dic.stop();
+    } else {
+      void dic.start({
+        getText: () => useChatStore.getState().promptText,
+        setText: (next) => useChatStore.getState().setPromptText(next),
+      });
+    }
+  }, []);
+
+  const handleInsertMention = useCallback(
+    (filePath: string, range: { start: number; end: number }) => {
+      const current = useChatStore.getState().promptText;
+      const safeStart = Math.max(0, Math.min(current.length, range.start));
+      const safeEnd = Math.max(safeStart, Math.min(current.length, range.end));
+      const next = `${current.slice(0, safeStart)}@${filePath} ${current.slice(safeEnd)}`;
+      setPromptText(next);
+    },
+    [setPromptText],
+  );
 
   const swipeDownDismiss = useMemo(
     () =>
@@ -236,7 +258,7 @@ export function Composer({
                 key={filePath}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  onInsertMention(filePath, {
+                  handleInsertMention(filePath, {
                     start: mentionMatch.start,
                     end: mentionMatch.end,
                   });
@@ -304,7 +326,7 @@ export function Composer({
                   {att.name}
                 </Text>
                 <Pressable
-                  onPress={() => onRemoveAttachment(att.id)}
+                  onPress={() => removeAttachment(att.id)}
                   hitSlop={6}
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${att.name}`}
@@ -323,7 +345,7 @@ export function Composer({
         <TextInput
           value={text}
           onChangeText={(next) => {
-            onChangeText(next);
+            setPromptText(next);
             if (cursorPos > next.length) {
               setCursorPos(next.length);
             }
@@ -350,7 +372,7 @@ export function Composer({
           ]}
         />
 
-        <DictationWaveformBar onStop={onToggleDictation} />
+        <DictationWaveformBar onStop={handleToggleDictation} />
 
         <View style={styles.toolbarRow}>
           <View style={styles.leftControls}>
@@ -416,7 +438,7 @@ export function Composer({
                 }
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  onToggleDictation();
+                  handleToggleDictation();
                 }}
               />
             ) : null}
@@ -431,7 +453,7 @@ export function Composer({
                 accessibilityLabel="Stop run"
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  onStopRun();
+                  void cancelActiveRun();
                 }}
               />
             ) : (
@@ -445,7 +467,7 @@ export function Composer({
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   dismissKeyboard();
-                  onSend();
+                  void sendPrompt();
                 }}
               />
             )}
@@ -455,7 +477,7 @@ export function Composer({
       </GestureDetector>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outer: {

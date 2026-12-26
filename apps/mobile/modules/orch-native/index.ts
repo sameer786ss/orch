@@ -5,17 +5,6 @@ export interface AuthTabResult {
   url?: string;
 }
 
-export interface PdfPageDimension {
-  width: number;
-  height: number;
-  aspectRatio: number;
-}
-
-export interface PdfInfoResult {
-  pageCount: number;
-  pages: PdfPageDimension[];
-}
-
 export interface AudioChunkEvent {
   pcmBase64: string;
   level: number;
@@ -51,8 +40,6 @@ export interface OrchNativeModuleType {
   openAuthTab(url: string, redirectHost: string, redirectPath: string): Promise<AuthTabResult>;
   startAudioCapture(): Promise<boolean>;
   stopAudioCapture(): boolean;
-  getPdfInfo(filePath: string): Promise<PdfInfoResult>;
-  renderPdfPage(filePath: string, pageIndex: number, targetWidthPx: number): Promise<string>;
   cleanStaleUpdates(): Promise<void>;
   downloadAndVerifyUpdate(
     apkUrl: string,
@@ -75,4 +62,5 @@ export interface OrchNativeEvents {
   onInstallStatus: InstallStatusEvent;
 }
 
-export default requireNativeModule<OrchNativeModuleType>('OrchNative');
+export const OrchNative = requireNativeModule<OrchNativeModuleType>('OrchNative');
+export default OrchNative;

@@ -1,5 +1,5 @@
 import { createOrchClient, DEFAULT_CLOUD_API_URL } from "@orch/api-client";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import * as Sentry from "@sentry/react";
 import { errorMessage } from "../utils";
 import { createWebSocketTerminalTransport } from "./terminal";

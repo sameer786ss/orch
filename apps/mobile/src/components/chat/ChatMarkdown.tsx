@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -15,6 +15,108 @@ import { OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
 import { openExternalUri } from '../../utils/formatting';
 import { CodeBlockView } from '../CodeBlockView';
+
+const STREAM_THROTTLE_MS = 80;
+
+function useThrottledValue(value: string, delayMs: number): string {
+  const [throttled, setThrottled] = useState(value);
+  const lastUpdatedRef = useRef(Date.now());
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const now = Date.now();
+    const elapsed = now - lastUpdatedRef.current;
+    if (elapsed >= delayMs) {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastUpdatedRef.current = now;
+      setThrottled(value);
+      return;
+    }
+
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      lastUpdatedRef.current = Date.now();
+      setThrottled(value);
+    }, delayMs - elapsed);
+
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [value, delayMs]);
+
+  return throttled;
+}
+
+const CONTINUATION_LINE_RE = /^(?:[-*+]\s|\d+[.)]\s|>|\||\[[^\]]+\]:)/;
+
+function splitMarkdownSegments(source: string): string[] {
+  const normalized = source.replace(/\r\n?/g, '\n');
+  if (normalized.length < 240 || !normalized.includes('\n\n')) {
+    return [normalized];
+  }
+
+  const lines = normalized.split('\n');
+  const segments: string[] = [];
+  let buf: string[] = [];
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trimStart();
+
+    if (fenceChar) {
+      buf.push(line);
+      const closeMatch = trimmed.match(/^(`{3,}|~{3,})\s*$/);
+      if (
+        closeMatch &&
+        closeMatch[1]![0] === fenceChar &&
+        closeMatch[1]!.length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (openMatch) {
+      fenceChar = openMatch[1]![0] as '`' | '~';
+      fenceLen = openMatch[1]!.length;
+      buf.push(line);
+      continue;
+    }
+
+    if (line.trim() === '' && buf.length > 0) {
+      const prevLine = buf[buf.length - 1]?.trimStart() ?? '';
+      const nextLine = lines[i + 1]?.trimStart() ?? '';
+      const canSplit =
+        nextLine !== '' &&
+        !CONTINUATION_LINE_RE.test(prevLine) &&
+        !CONTINUATION_LINE_RE.test(nextLine);
+      if (canSplit) {
+        segments.push(buf.join('\n'));
+        buf = [];
+        continue;
+      }
+    }
+
+    buf.push(line);
+  }
+
+  if (buf.length > 0) {
+    segments.push(buf.join('\n'));
+  }
+
+  return segments.length > 0 ? segments : [normalized];
+}
 
 class OrchMarkdownRenderer extends Renderer {
   private onLinkPressHandler: (href: string) => void;
@@ -110,6 +212,33 @@ class OrchMarkdownRenderer extends Renderer {
   }
 }
 
+type MdTheme = NonNullable<Parameters<typeof useMarkdown>[1]>['theme'];
+
+const MarkdownSegment = React.memo(function MarkdownSegment({
+  markdown,
+  dark,
+  mdTheme,
+  mdStyles,
+  renderer,
+}: {
+  markdown: string;
+  dark: boolean;
+  mdTheme: MdTheme;
+  mdStyles: MarkedStyles;
+  renderer: OrchMarkdownRenderer;
+}) {
+  const elements = useMarkdown(markdown, {
+    colorScheme: dark ? 'dark' : 'light',
+    theme: mdTheme,
+    styles: mdStyles,
+    renderer,
+    selectable: true,
+  });
+
+  if (!markdown.trim()) return null;
+  return <>{elements}</>;
+});
+
 export const ChatMarkdown = React.memo(function ChatMarkdown({
   markdown,
   workspaceUri,
@@ -122,8 +251,9 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   onOpenImage?: (uri: string, title?: string) => void;
 }) {
   const { colors, extra, dark } = useOrchTheme();
+  const throttledMarkdown = useThrottledValue(markdown || '', STREAM_THROTTLE_MS);
 
-  const mdTheme = useMemo<NonNullable<Parameters<typeof useMarkdown>[1]>['theme']>(
+  const mdTheme = useMemo<MdTheme>(
     () => ({
       colors: {
         code: colors.surfaceContainerLow,
@@ -269,17 +399,27 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
     ],
   );
 
-  const elements = useMarkdown(markdown || '', {
-    colorScheme: dark ? 'dark' : 'light',
-    theme: mdTheme,
-    styles: mdStyles,
-    renderer,
-    selectable: true,
-  });
+  const segments = useMemo(
+    () => (throttledMarkdown.trim() ? splitMarkdownSegments(throttledMarkdown) : []),
+    [throttledMarkdown],
+  );
 
-  if (!markdown.trim()) return null;
+  if (segments.length === 0) return null;
 
-  return <View style={styles.root}>{elements}</View>;
+  return (
+    <View style={styles.root}>
+      {segments.map((seg, idx) => (
+        <MarkdownSegment
+          key={idx}
+          markdown={seg}
+          dark={dark}
+          mdTheme={mdTheme}
+          mdStyles={mdStyles}
+          renderer={renderer}
+        />
+      ))}
+    </View>
+  );
 });
 
 const styles = StyleSheet.create({

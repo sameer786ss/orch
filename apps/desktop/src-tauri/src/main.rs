@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth;
+mod auth_client;
 mod local_server;
 
 use std::sync::Arc;

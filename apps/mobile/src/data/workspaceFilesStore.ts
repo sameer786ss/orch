@@ -3,7 +3,12 @@ import type { DirEntryDto, FileSearchMatchDto } from '@orch/api-client';
 import { WorkspaceFileIndex } from '@orch/api-client/pure';
 import { orchApi } from './apiClient';
 
+const INDEX_CACHE_TTL_MS = 60_000;
+
 const indexMap = new Map<string, WorkspaceFileIndex>();
+const indexLoadedAtByWs = new Map<string, number>();
+const inflightIndexByWs = new Map<string, Promise<void>>();
+const inflightDirByKey = new Map<string, Promise<DirEntryDto[]>>();
 const searchSeqByWs = new Map<string, number>();
 const pendingRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -21,6 +26,13 @@ export function dirCacheKey(workspaceUri: string, dir?: string): string {
   return `${workspaceUri}::${cleanDir}`;
 }
 
+function sortDirEntries(entries: DirEntryDto[]): DirEntryDto[] {
+  return [...entries].sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export interface WorkspaceFilesState {
   indexedPaths: Record<string, string[]>;
   entriesByDir: Record<string, DirEntryDto[]>;
@@ -31,8 +43,12 @@ export interface WorkspaceFilesState {
   searchingByWs: Record<string, boolean>;
   activeDirByWs: Record<string, string>;
 
-  loadWorkspaceIndex(workspaceUri: string): Promise<void>;
-  loadWorkspaceDir(workspaceUri: string, dir?: string): Promise<DirEntryDto[]>;
+  loadWorkspaceIndex(workspaceUri: string, force?: boolean): Promise<void>;
+  loadWorkspaceDir(
+    workspaceUri: string,
+    dir?: string,
+    force?: boolean,
+  ): Promise<DirEntryDto[]>;
   searchWorkspaceFiles(workspaceUri: string, query: string): Promise<FileSearchMatchDto[]>;
   applyFilesChanged(workspaceUri: string, paths: string[], fullRescan?: boolean): void;
   reset(): void;
@@ -48,54 +64,116 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
   searchingByWs: {},
   activeDirByWs: {},
 
-  async loadWorkspaceIndex(workspaceUri) {
+  async loadWorkspaceIndex(workspaceUri, force = false) {
     if (!workspaceUri) return;
-    try {
-      const res = await orchApi.listFiles(workspaceUri);
-      const idx = getOrCreateIndex(workspaceUri);
-      idx.replaceEntries(res.entries);
-      set((s) => ({
-        indexedPaths: {
-          ...s.indexedPaths,
-          [workspaceUri]: [...idx.allFilePaths()],
-        },
-      }));
-    } catch {
-      // Non-fatal background index failure
+    if (!force) {
+      const inflight = inflightIndexByWs.get(workspaceUri);
+      if (inflight) return inflight;
+      const loadedAt = indexLoadedAtByWs.get(workspaceUri);
+      if (loadedAt && Date.now() - loadedAt < INDEX_CACHE_TTL_MS) {
+        return;
+      }
     }
+
+    let req: Promise<void> | undefined;
+    req = (async () => {
+      try {
+        const res = await orchApi.listFiles(workspaceUri);
+        const idx = getOrCreateIndex(workspaceUri);
+        idx.replaceEntries(res.entries);
+        indexLoadedAtByWs.set(workspaceUri, Date.now());
+
+        const rootKey = dirCacheKey(workspaceUri, '.');
+        const rootEntries = !res.truncated
+          ? sortDirEntries(res.entries.filter((e) => !e.path.includes('/')))
+          : null;
+
+        set((s) => ({
+          indexedPaths: {
+            ...s.indexedPaths,
+            [workspaceUri]: [...idx.allFilePaths()],
+          },
+          entriesByDir: rootEntries
+            ? { ...s.entriesByDir, [rootKey]: rootEntries }
+            : s.entriesByDir,
+          truncatedByDir: rootEntries
+            ? { ...s.truncatedByDir, [rootKey]: false }
+            : s.truncatedByDir,
+        }));
+      } catch {
+        // Non-fatal background index failure
+      } finally {
+        if (inflightIndexByWs.get(workspaceUri) === req) {
+          inflightIndexByWs.delete(workspaceUri);
+        }
+      }
+    })();
+
+    inflightIndexByWs.set(workspaceUri, req);
+    return req;
   },
 
-  async loadWorkspaceDir(workspaceUri, dir = '.') {
+  async loadWorkspaceDir(workspaceUri, dir = '.', force = false) {
     if (!workspaceUri) return [];
     const reqDir = dir.trim() || '.';
     const key = dirCacheKey(workspaceUri, reqDir);
+
+    if (!force) {
+      const inflight = inflightDirByKey.get(key);
+      if (inflight) {
+        set((s) =>
+          s.activeDirByWs[workspaceUri] === reqDir
+            ? s
+            : { activeDirByWs: { ...s.activeDirByWs, [workspaceUri]: reqDir } },
+        );
+        return inflight;
+      }
+      const cached = get().entriesByDir[key];
+      if (cached) {
+        set((s) =>
+          s.activeDirByWs[workspaceUri] === reqDir
+            ? s
+            : { activeDirByWs: { ...s.activeDirByWs, [workspaceUri]: reqDir } },
+        );
+        return cached;
+      }
+    }
+
     set((s) => ({
       activeDirByWs: { ...s.activeDirByWs, [workspaceUri]: reqDir },
       loadingByDir: { ...s.loadingByDir, [key]: true },
       errorByDir: { ...s.errorByDir, [key]: null },
     }));
-    try {
-      const res = await orchApi.listFiles(workspaceUri, reqDir);
-      const sorted = [...res.entries].sort((a, b) => {
-        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-      set((s) => ({
-        entriesByDir: { ...s.entriesByDir, [key]: sorted },
-        loadingByDir: { ...s.loadingByDir, [key]: false },
-        truncatedByDir: { ...s.truncatedByDir, [key]: res.truncated },
-      }));
-      return sorted;
-    } catch (err) {
-      set((s) => ({
-        loadingByDir: { ...s.loadingByDir, [key]: false },
-        errorByDir: {
-          ...s.errorByDir,
-          [key]: err instanceof Error ? err.message : 'Failed to list files',
-        },
-      }));
-      return get().entriesByDir[key] ?? [];
-    }
+
+    let req: Promise<DirEntryDto[]> | undefined;
+    req = (async () => {
+      try {
+        const res = await orchApi.listFiles(workspaceUri, reqDir);
+        const sorted = sortDirEntries(res.entries);
+        set((s) => ({
+          entriesByDir: { ...s.entriesByDir, [key]: sorted },
+          loadingByDir: { ...s.loadingByDir, [key]: false },
+          truncatedByDir: { ...s.truncatedByDir, [key]: res.truncated },
+        }));
+        return sorted;
+      } catch (err) {
+        set((s) => ({
+          loadingByDir: { ...s.loadingByDir, [key]: false },
+          errorByDir: {
+            ...s.errorByDir,
+            [key]: err instanceof Error ? err.message : 'Failed to list files',
+          },
+        }));
+        return get().entriesByDir[key] ?? [];
+      } finally {
+        if (inflightDirByKey.get(key) === req) {
+          inflightDirByKey.delete(key);
+        }
+      }
+    })();
+
+    inflightDirByKey.set(key, req);
+    return req;
   },
 
   async searchWorkspaceFiles(workspaceUri, query) {
@@ -159,11 +237,12 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       setTimeout(() => {
         pendingRefreshTimers.delete(workspaceUri);
         if (fullRescan) {
-          void get().loadWorkspaceIndex(workspaceUri);
+          indexLoadedAtByWs.delete(workspaceUri);
+          void get().loadWorkspaceIndex(workspaceUri, true);
         }
         const activeDir = get().activeDirByWs[workspaceUri];
         if (activeDir) {
-          void get().loadWorkspaceDir(workspaceUri, activeDir);
+          void get().loadWorkspaceDir(workspaceUri, activeDir, true);
         }
       }, 450),
     );
@@ -174,6 +253,9 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       clearTimeout(timer);
     }
     pendingRefreshTimers.clear();
+    inflightIndexByWs.clear();
+    indexLoadedAtByWs.clear();
+    inflightDirByKey.clear();
     searchSeqByWs.clear();
     indexMap.clear();
     set({

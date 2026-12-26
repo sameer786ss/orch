@@ -20,19 +20,16 @@ import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
 import { ModelSheet } from './components/sheets/ModelSheet';
 import { NewWorkspaceSheet } from './components/sheets/NewWorkspaceSheet';
-import {
-  ChatMenuSheet,
-  RenameRunSheet,
-  RunActionsSheet,
-} from './components/sheets/RunActionSheets';
+import { RenameRunSheet } from './components/sheets/RenameRunSheet';
 import { ToolRulesSheet } from './components/sheets/ToolRulesSheet';
+import { UpdateSheet } from './components/sheets/UpdateSheet';
 import { UsageSheet } from './components/sheets/UsageSheet';
 import { WorkspacePickerSheet } from './components/sheets/WorkspacePickerSheet';
 import { useAuthStore } from './data/authStore';
 import { useUpdateStore } from './data/updateStore';
 import { Symbol, Symbols } from './icons/Symbols';
 import type { HomeTabsParamList, RootStackParamList } from './navigation/types';
-import { OrchNative } from './native/OrchNative';
+import { OrchNative } from '../modules/orch-native';
 import { AuthScreen } from './screens/AuthScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConnectorsScreen } from './screens/ConnectorsScreen';
@@ -78,7 +75,6 @@ function HomeHeaderActions() {
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
   const manifest = useUpdateStore((s) => s.manifest);
-  const openUpdateSheet = useUpdateStore((s) => s.openSheet);
 
   return (
     <View style={styles.headerActions}>
@@ -88,7 +84,7 @@ function HomeHeaderActions() {
           variant="tonal"
           color={colors.primary}
           accessibilityLabel="App update available"
-          onPress={openUpdateSheet}
+          onPress={() => navigation.navigate('UpdateSheet')}
         />
       ) : null}
       <OrchIconButton
@@ -204,6 +200,8 @@ function HomeTabsNavigator() {
 export function OrchApp() {
   const { dark, colors } = useOrchTheme();
   const user = useAuthStore((s) => s.user);
+  const pendingUpdatePrompt = useUpdateStore((s) => s.pendingPrompt);
+  const consumeUpdatePrompt = useUpdateStore((s) => s.consumePrompt);
   const pendingThreadIdRef = useRef<string | null>(null);
   const navReadyRef = useRef(false);
 
@@ -242,6 +240,13 @@ export function OrchApp() {
     }
   }, [user]);
 
+  useEffect(() => {
+    if (user && pendingUpdatePrompt && navReadyRef.current && navigationRef.isReady()) {
+      consumeUpdatePrompt();
+      navigationRef.navigate('UpdateSheet');
+    }
+  }, [user, pendingUpdatePrompt, consumeUpdatePrompt]);
+
   const navTheme = useMemo<NavigationTheme>(() => {
     const base = dark ? DarkTheme : DefaultTheme;
     return {
@@ -266,6 +271,10 @@ export function OrchApp() {
       onReady={() => {
         navReadyRef.current = true;
         flushPendingThread();
+        if (useAuthStore.getState().user && useUpdateStore.getState().pendingPrompt) {
+          useUpdateStore.getState().consumePrompt();
+          navigationRef.navigate('UpdateSheet');
+        }
       }}
     >
       <Stack.Navigator
@@ -352,18 +361,13 @@ export function OrchApp() {
                 options={{ sheetAllowedDetents: [0.52, 0.88] }}
               />
               <Stack.Screen
-                name="RunActionsSheet"
-                component={RunActionsSheet}
-                options={{ sheetAllowedDetents: 'fitToContents' }}
-              />
-              <Stack.Screen
                 name="RenameRunSheet"
                 component={RenameRunSheet}
                 options={{ sheetAllowedDetents: 'fitToContents' }}
               />
               <Stack.Screen
-                name="ChatMenuSheet"
-                component={ChatMenuSheet}
+                name="UpdateSheet"
+                component={UpdateSheet}
                 options={{ sheetAllowedDetents: 'fitToContents' }}
               />
             </Stack.Group>

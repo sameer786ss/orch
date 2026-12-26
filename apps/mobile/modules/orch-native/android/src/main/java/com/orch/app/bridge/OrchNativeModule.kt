@@ -8,16 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.pdf.PdfRenderer
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.util.Base64
 import androidx.activity.ComponentActivity
@@ -33,6 +29,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -50,23 +48,17 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.sqrt
 
 class OrchNativeModule : Module() {
-  private val ioScope = CoroutineScope(Dispatchers.IO)
+  private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val audioLock = Any()
   private val recordingActive = AtomicBoolean(false)
   private var audioJob: Job? = null
   private var audioRecord: AudioRecord? = null
   private var authCounter = AtomicInteger(0)
 
-  private val pdfLock = Any()
-  private var activePdfKey: String? = null
-  private var activePdfPfd: ParcelFileDescriptor? = null
-  private var activePdfRenderer: PdfRenderer? = null
-
   companion object {
     private const val MAX_APK_BYTES = 250L * 1024L * 1024L
     private const val MAX_REDIRECTS = 5
     private const val PART_SUFFIX = ".part.apk"
-    private const val MAX_CACHED_PDF_PAGES = 60
     private const val ALLOWED_GITHUB_PREFIX = "/sameer786ss/orch/"
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
       "github.com",
@@ -106,7 +98,7 @@ class OrchNativeModule : Module() {
 
     OnDestroy {
       stopRecordingInternal()
-      closeCachedPdfRenderer()
+      ioScope.cancel()
       OrchNativeEventBus.unbind()
     }
 
@@ -282,84 +274,6 @@ class OrchNativeModule : Module() {
     Function("stopAudioCapture") {
       stopRecordingInternal()
       true
-    }
-
-    AsyncFunction("getPdfInfo") { filePath: String, promise: Promise ->
-      ioScope.launch {
-        try {
-          val context = appContext.reactContext
-            ?: throw IllegalStateException("React context unavailable")
-          val info = synchronized(pdfLock) {
-            val renderer = obtainPdfRenderer(context, filePath)
-            val count = renderer.pageCount
-            val pages = ArrayList<Map<String, Any>>(count)
-            for (i in 0 until count) {
-              renderer.openPage(i).use { page ->
-                val w = page.width
-                val h = page.height
-                val aspect = if (h > 0) w.toDouble() / h.toDouble() else 0.77
-                pages.add(
-                  mapOf(
-                    "width" to w,
-                    "height" to h,
-                    "aspectRatio" to aspect,
-                  ),
-                )
-              }
-            }
-            mapOf(
-              "pageCount" to count,
-              "pages" to pages,
-            )
-          }
-          promise.resolve(info)
-        } catch (t: Throwable) {
-          promise.reject("ERR_PDF_INFO", t.message ?: "Failed to open PDF", t)
-        }
-      }
-    }
-
-    AsyncFunction("renderPdfPage") { filePath: String, pageIndex: Int, targetWidthPx: Int, promise: Promise ->
-      ioScope.launch {
-        try {
-          val context = appContext.reactContext
-            ?: throw IllegalStateException("React context unavailable")
-          val outDir = File(context.cacheDir, "pdf_pages").apply { mkdirs() }
-          val stamp = if (filePath.startsWith("content://")) 0L else resolveLocalFile(filePath).lastModified()
-          val key = sha256Hex("$filePath:$stamp:$pageIndex:$targetWidthPx").take(24)
-          val outFile = File(outDir, "p_${key}.png")
-          if (!outFile.exists() || outFile.length() == 0L) {
-            synchronized(pdfLock) {
-              if (!outFile.exists() || outFile.length() == 0L) {
-                val renderer = obtainPdfRenderer(context, filePath)
-                val clampedIdx = pageIndex.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
-                renderer.openPage(clampedIdx).use { page ->
-                  val width = targetWidthPx.coerceIn(320, 2048)
-                  val height = ((width.toDouble() * page.height.toDouble()) / page.width.coerceAtLeast(1))
-                    .toInt()
-                    .coerceAtLeast(1)
-                  val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                  try {
-                    bitmap.eraseColor(Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    FileOutputStream(outFile).use { fos ->
-                      bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
-                    }
-                  } finally {
-                    bitmap.recycle()
-                  }
-                }
-                prunePdfCache(outDir)
-              }
-            }
-          } else {
-            outFile.setLastModified(System.currentTimeMillis())
-          }
-          promise.resolve(Uri.fromFile(outFile).toString())
-        } catch (t: Throwable) {
-          promise.reject("ERR_PDF_RENDER", t.message ?: "Failed to render PDF page", t)
-        }
-      }
     }
 
     AsyncFunction("cleanStaleUpdates") { promise: Promise ->
@@ -746,59 +660,6 @@ class OrchNativeModule : Module() {
     }
   }
 
-  private fun obtainPdfRenderer(context: Context, filePath: String): PdfRenderer {
-    val stamp = if (filePath.startsWith("content://")) 0L else resolveLocalFile(filePath).lastModified()
-    val key = "$filePath:$stamp"
-    val existing = activePdfRenderer
-    if (existing != null && activePdfKey == key) {
-      return existing
-    }
-    closeCachedPdfRendererLocked()
-    val pfd = openPdfDescriptor(context, filePath)
-    val renderer = try {
-      PdfRenderer(pfd)
-    } catch (t: Throwable) {
-      runCatching { pfd.close() }
-      throw t
-    }
-    activePdfKey = key
-    activePdfPfd = pfd
-    activePdfRenderer = renderer
-    return renderer
-  }
-
-  private fun closeCachedPdfRenderer() {
-    synchronized(pdfLock) {
-      closeCachedPdfRendererLocked()
-    }
-  }
-
-  private fun closeCachedPdfRendererLocked() {
-    activePdfKey = null
-    runCatching { activePdfRenderer?.close() }
-    activePdfRenderer = null
-    runCatching { activePdfPfd?.close() }
-    activePdfPfd = null
-  }
-
-  private fun prunePdfCache(outDir: File) {
-    val files = outDir.listFiles() ?: return
-    if (files.size <= MAX_CACHED_PDF_PAGES) return
-    val sorted = files.sortedBy { it.lastModified() }
-    val excess = sorted.size - MAX_CACHED_PDF_PAGES
-    for (i in 0 until excess) {
-      runCatching { sorted[i].delete() }
-    }
-  }
-
-  private fun openPdfDescriptor(context: Context, raw: String): ParcelFileDescriptor {
-    if (raw.startsWith("content://")) {
-      return context.contentResolver.openFileDescriptor(Uri.parse(raw), "r")
-        ?: throw IllegalStateException("Unable to open PDF content URI")
-    }
-    return ParcelFileDescriptor.open(resolveLocalFile(raw), ParcelFileDescriptor.MODE_READ_ONLY)
-  }
-
   private fun resolveLocalFile(raw: String): File {
     val clean = if (raw.startsWith("file://")) {
       Uri.parse(raw).path ?: raw.removePrefix("file://")
@@ -806,10 +667,5 @@ class OrchNativeModule : Module() {
       raw
     }
     return File(clean)
-  }
-
-  private fun sha256Hex(value: String): String {
-    val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-    return bytes.joinToString("") { "%02x".format(it) }
   }
 }

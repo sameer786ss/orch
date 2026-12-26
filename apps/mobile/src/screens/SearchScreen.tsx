@@ -1,19 +1,22 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { FlashList } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { ThreadSummaryDto } from '@orch/api-client';
 import { OrchSearchField } from '../components/Fields';
 import { OrchEmptyState } from '../components/Feedback';
-import { useIntervalTick } from '../components/Progress';
-import { confirmDeleteThread, RunRowItem } from '../components/RunList';
-import { useChatStore } from '../data/chatStore';
+import { OrchSectionLabel } from '../components/Rows';
+import { RunsList, type RunsListEntry } from '../components/RunList';
 import { useSessionStore } from '../data/sessionStore';
-import { Symbols } from '../icons/Symbols';
+import { GitHubIcon } from '../icons/BrandSvgs';
+import { Symbol, Symbols } from '../icons/Symbols';
 import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens, useOrchTheme } from '../theme/theme';
+import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
+import { OrchTextStyles } from '../theme/typography';
+import {
+  workspaceDisplayName,
+  workspaceSecondaryLabel,
+} from '../utils/workspaceDisplay';
 
 export function SearchScreen() {
   const navigation =
@@ -21,36 +24,43 @@ export function SearchScreen() {
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
   const threads = useSessionStore((s) => s.threads);
-  const deleteThread = useChatStore((s) => s.deleteThread);
+  const workspaces = useSessionStore((s) => s.workspaces);
 
   const [query, setQuery] = useState('');
-  const nowMs = useIntervalTick(true, 30_000);
+  const trimmed = query.trim();
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return threads.slice(0, 30);
-    return threads.filter((t) => {
-      const title = (t.title || '').toLowerCase();
-      const ws = (t.workspaceLabel || '').toLowerCase();
-      return title.includes(q) || ws.includes(q);
+  const matchingWorkspaces = useMemo(() => {
+    const q = trimmed.toLowerCase();
+    if (!q) return [];
+    return workspaces.filter((ws) => {
+      const name = workspaceDisplayName(ws).toLowerCase();
+      const secondary = workspaceSecondaryLabel(ws).toLowerCase();
+      const repo = (ws.repoUrl || '').toLowerCase();
+      return name.includes(q) || secondary.includes(q) || repo.includes(q);
     });
-  }, [threads, query]);
+  }, [workspaces, trimmed]);
 
-  const handleLongPress = useCallback(
-    (thread: ThreadSummaryDto) => {
-      navigation.navigate('RunActionsSheet', { thread });
-    },
-    [navigation],
-  );
+  const runItems = useMemo<RunsListEntry[]>(() => {
+    const q = trimmed.toLowerCase();
+    const list = !q
+      ? threads.slice(0, 30)
+      : threads.filter((t) => {
+          const title = (t.title || '').toLowerCase();
+          const ws = (t.workspaceLabel || '').toLowerCase();
+          return title.includes(q) || ws.includes(q);
+        });
+    if (list.length === 0) return [];
+    const items: RunsListEntry[] = [];
+    if (matchingWorkspaces.length > 0) {
+      items.push({ kind: 'header', key: 'hdr:runs', title: 'Runs' });
+    }
+    for (const thread of list) {
+      items.push({ kind: 'row', key: thread.id, thread });
+    }
+    return items;
+  }, [threads, trimmed, matchingWorkspaces.length]);
 
-  const handleRequestDelete = useCallback(
-    (thread: ThreadSummaryDto) => {
-      confirmDeleteThread(thread, (target) => {
-        void deleteThread(target.id);
-      });
-    },
-    [deleteThread],
-  );
+  const hasAnyResults = matchingWorkspaces.length > 0 || runItems.length > 0;
 
   return (
     <View
@@ -68,31 +78,77 @@ export function SearchScreen() {
         />
       </View>
 
-      <FlashList
-        data={filtered}
-        keyExtractor={(item) => item.id}
+      <RunsList
+        items={runItems}
+        searchQuery={query}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        renderItem={({ item }) => (
-          <RunRowItem
-            thread={item}
-            nowMs={nowMs}
-            searchQuery={query}
-            onPress={() => navigation.navigate('Chat', { threadId: item.id })}
-            onLongPress={handleLongPress}
-            onRequestDelete={handleRequestDelete}
-          />
-        )}
-        ListEmptyComponent={
-          <OrchEmptyState
-            glyph={Symbols.Search}
-            title="No matching runs"
-            subtitle={
-              query.trim()
-                ? `Nothing matched "${query.trim()}".`
-                : 'Your recent runs will appear here.'
-            }
-          />
+        header={
+          matchingWorkspaces.length > 0 ? (
+            <View style={styles.wsSection}>
+              <OrchSectionLabel
+                text="Workspaces"
+                style={styles.sectionHeader}
+              />
+              {matchingWorkspaces.map((ws) => (
+                <Pressable
+                  key={ws.workspaceUri}
+                  onPress={() =>
+                    navigation.navigate('Workspace', {
+                      workspaceUri: ws.workspaceUri,
+                    })
+                  }
+                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+                  style={styles.wsRow}
+                >
+                  {ws.repoUrl ? (
+                    <GitHubIcon size={20} color={colors.onSurface} />
+                  ) : (
+                    <Symbol
+                      glyph={Symbols.DeployedCode}
+                      size={20}
+                      color={colors.primary}
+                    />
+                  )}
+                  <View style={styles.wsText}>
+                    <Text
+                      numberOfLines={1}
+                      style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                    >
+                      {workspaceDisplayName(ws)}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        OrchTextStyles.bodySmall,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      {workspaceSecondaryLabel(ws)}
+                    </Text>
+                  </View>
+                  <Symbol
+                    glyph={Symbols.ChevronRight}
+                    size={18}
+                    color={colors.onSurfaceVariant}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          ) : null
+        }
+        empty={
+          hasAnyResults ? null : (
+            <OrchEmptyState
+              glyph={Symbols.Search}
+              title="No matching runs or workspaces"
+              subtitle={
+                trimmed
+                  ? `Nothing matched "${trimmed}".`
+                  : 'Your recent runs will appear here.'
+              }
+            />
+          )
         }
         contentContainerStyle={styles.listContent}
       />
@@ -108,6 +164,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: OrchDimens.PageGutter,
     paddingTop: 4,
     paddingBottom: 10,
+  },
+  wsSection: {
+    paddingBottom: 4,
+  },
+  sectionHeader: {
+    paddingHorizontal: OrchDimens.PageGutter,
+  },
+  wsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: OrchDimens.PageGutter,
+    paddingVertical: 11,
+    borderRadius: OrchShapes.medium,
+    overflow: 'hidden',
+  },
+  wsText: {
+    flex: 1,
+    gap: 2,
   },
   listContent: {
     paddingBottom: 24,

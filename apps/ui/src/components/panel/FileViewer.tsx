@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ViewerKind } from "@orch/api-client";
-import { basenameOfPath, classifyViewerKind, fileExt, resolveFileMime } from "@orch/api-client/core";
+import { basenameOfPath, classifyViewerKind, fileExt, resolveFileMime } from "@orch/api-client/pure";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useFileContentQuery } from "../../lib/files";
 import { useWorkspaceImageUrl, useWorkspaceMediaUrl } from "../../lib/images";

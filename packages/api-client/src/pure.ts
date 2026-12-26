@@ -10,21 +10,63 @@ import type {
   ThinkingLevel,
   ThreadSnapshotResponseDto,
   ThreadStatusDto,
+  ThreadSummaryDto,
   TimelineBlockDto,
   UserEventDto,
   ViewerKind,
   WorkedItemDto,
 } from "./index.ts";
-import type { ClientConstants, AttachmentModality, ApprovalOption, AttachmentCandidate, AttachmentValidationResult, TimelineRow } from "./core.ts";
 
-export type {
-  ClientConstants,
-  AttachmentModality,
-  ApprovalOption,
-  AttachmentCandidate,
-  AttachmentValidationResult,
-  TimelineRow,
-};
+export type AttachmentModality = "text" | "image" | "file";
+
+export interface ClientConstants {
+  orchVersion: string;
+  compactionThresholdPct: number;
+  attachmentLimits: ClientLimitsDto;
+  terminalMinCols: number;
+  terminalMaxCols: number;
+  terminalMinRows: number;
+  terminalMaxRows: number;
+  cloudWorkspaceRoot: string;
+  cloudDefaultWorkspace: string;
+  localDefaultWorkspace: string;
+  cloudWorkspacePrefix: string;
+  defaultWorkspaceLabel: string;
+  defaultThreadTitle: string;
+  defaultCloudApiUrl: string;
+  defaultWebAppUrl: string;
+  defaultAppUrl: string;
+  defaultModelId: string;
+  defaultThinkingLevel: ThinkingLevel;
+  imageViewerExtensions: string[];
+  videoExtensions: string[];
+  audioExtensions: string[];
+  markdownExtensions: string[];
+  textExtensions: string[];
+  pdfExtensions: string[];
+  binaryExtensions: string[];
+  modelCatalog: ModelOptionDto[];
+}
+
+export interface ApprovalOption {
+  decision: ApprovalDecision;
+  label: string;
+  icon: "check" | "terminal" | "folder" | "x";
+}
+
+export interface AttachmentCandidate {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  mime: string;
+  path: string;
+}
+
+export interface AttachmentValidationResult {
+  acceptedIds: string[];
+  rejectedIds: string[];
+  errorMessage: string | null;
+}
 
 export const ORCH_VERSION = "1.1.0";
 export const COMPACTION_THRESHOLD_PCT = 80;
@@ -821,12 +863,35 @@ export function userEventThreadId(event: UserEventDto): string | null {
   }
 }
 
+export function sortThreadsDesc(threads: ThreadSummaryDto[]): ThreadSummaryDto[] {
+  return [...threads].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+export function upsertThreadInList(
+  threads: ThreadSummaryDto[],
+  next: ThreadSummaryDto,
+): ThreadSummaryDto[] {
+  const idx = threads.findIndex((t) => t.id === next.id);
+  if (idx >= 0) {
+    const prev = threads[idx]!;
+    const updated = threads.map((t, i) => (i === idx ? next : t));
+    return prev.updatedAt === next.updatedAt ? updated : sortThreadsDesc(updated);
+  }
+  return sortThreadsDesc([next, ...threads]);
+}
+
+export function isRunActive(run: RunInfoDto | null | undefined): boolean {
+  return run?.status === "running" || run?.status === "waiting_interaction";
+}
+
 export class PureTimelineEngine {
   threadId = "";
   blocks: TimelineBlockDto[] = [];
   activeRun: RunInfoDto | null = null;
   pendingInteractions: InteractionDto[] = [];
   taskStatus: ThreadStatusDto | null = null;
+  appliedSeq = 0;
+  compacting = false;
   promptTokens = 0;
   cachedTokens = 0;
   totalInputTokens = 0;
@@ -841,6 +906,10 @@ export class PureTimelineEngine {
     this.activeRun = snapshot.activeRun ?? null;
     this.pendingInteractions = [...snapshot.pendingInteractions];
     this.taskStatus = snapshot.thread.taskStatus ?? null;
+    this.appliedSeq = snapshot.snapshotSeq ?? 0;
+    this.compacting = snapshot.blocks.some(
+      (b) => b.kind === "compaction" && b.status === "running",
+    );
     this.promptTokens = snapshot.thread.lastPromptTokens ?? 0;
     this.cachedTokens = snapshot.thread.lastCachedTokens ?? 0;
     this.totalInputTokens = snapshot.thread.totalInputTokens ?? 0;
@@ -855,6 +924,8 @@ export class PureTimelineEngine {
     this.activeRun = null;
     this.pendingInteractions = [];
     this.taskStatus = null;
+    this.appliedSeq = 0;
+    this.compacting = false;
     this.promptTokens = 0;
     this.cachedTokens = 0;
     this.totalInputTokens = 0;
@@ -873,43 +944,74 @@ export class PureTimelineEngine {
   private upsertBlock(block: TimelineBlockDto): void {
     const idx = this.blocks.findIndex((b) => b.id === block.id);
     if (idx >= 0) {
-      this.blocks[idx] = block;
+      const next = [...this.blocks];
+      next[idx] = block;
+      this.blocks = next;
     } else {
-      this.blocks.push(block);
+      const last = this.blocks[this.blocks.length - 1];
+      const next = [...this.blocks, block];
+      if (last && block.seq < last.seq) {
+        next.sort((a, b) => a.seq - b.seq);
+      }
+      this.blocks = next;
     }
   }
 
   private upsertWorkedItem(blockId: string, item: WorkedItemDto): void {
-    const block = this.blocks.find((b) => b.id === blockId);
-    if (!block || block.kind !== "worked") return;
+    const bIdx = this.blocks.findIndex((b) => b.id === blockId);
+    if (bIdx < 0) return;
+    const block = this.blocks[bIdx]!;
+    if (block.kind !== "worked") return;
+
     const pos = block.items.findIndex((i) => i.id === item.id);
-    if (pos >= 0) {
-      block.items[pos] = item;
-    } else {
-      block.items.push(item);
-    }
+    const nextItems =
+      pos >= 0
+        ? block.items.map((it, i) => (i === pos ? item : it))
+        : [...block.items, item];
+
+    const nextBlocks = [...this.blocks];
+    nextBlocks[bIdx] = { ...block, items: nextItems };
+    this.blocks = nextBlocks;
   }
 
   private appendBlockDelta(blockId: string, delta: string): void {
-    const block = this.blocks.find((b) => b.id === blockId);
-    if (!block || block.kind !== "response") return;
-    block.text += delta;
+    if (!delta) return;
+    const bIdx = this.blocks.findIndex((b) => b.id === blockId);
+    if (bIdx < 0) return;
+    const block = this.blocks[bIdx]!;
+    if (block.kind !== "response") return;
+
+    const nextBlocks = [...this.blocks];
+    nextBlocks[bIdx] = { ...block, text: block.text + delta };
+    this.blocks = nextBlocks;
   }
 
   private appendWorkedItemDelta(blockId: string, itemId: string, delta: string): void {
-    const block = this.blocks.find((b) => b.id === blockId);
-    if (!block || block.kind !== "worked") return;
-    const item = block.items.find((i) => i.id === itemId);
-    if (item && item.type === "thought") {
-      item.text += delta;
-    }
+    if (!delta) return;
+    const bIdx = this.blocks.findIndex((b) => b.id === blockId);
+    if (bIdx < 0) return;
+    const block = this.blocks[bIdx]!;
+    if (block.kind !== "worked") return;
+
+    const iIdx = block.items.findIndex((i) => i.id === itemId);
+    if (iIdx < 0) return;
+    const item = block.items[iIdx]!;
+    if (item.type !== "thought") return;
+
+    const nextItems = [...block.items];
+    nextItems[iIdx] = { ...item, text: item.text + delta };
+    const nextBlocks = [...this.blocks];
+    nextBlocks[bIdx] = { ...block, items: nextItems };
+    this.blocks = nextBlocks;
   }
 
   private finalizeRun(run: RunInfoDto): void {
-    const isTerminal = run.status === "completed" || run.status === "failed" || run.status === "cancelled";
-    if (this.activeRun?.id === run.id) {
-      this.activeRun = isTerminal ? null : run;
+    const isTerminal =
+      run.status === "completed" || run.status === "failed" || run.status === "cancelled";
+    if (!this.activeRun || this.activeRun.id === run.id) {
+      this.activeRun = run;
     }
+    this.compacting = false;
     if (isTerminal) {
       this.pendingInteractions = this.pendingInteractions.filter((i) => i.runId !== run.id);
     }
@@ -917,50 +1019,83 @@ export class PureTimelineEngine {
 
   applyEvent(event: UserEventDto): boolean {
     const activeId = this.threadId;
+    if (!activeId) return false;
+    if ("seq" in event && event.seq > 0 && event.seq <= this.appliedSeq) {
+      return false;
+    }
+
     switch (event.type) {
       case "run_started":
         if (event.threadId !== activeId) return false;
         this.activeRun = event.run;
-        return true;
+        this.pendingInteractions = [];
+        break;
       case "run_finished":
         if (event.threadId !== activeId) return false;
         this.finalizeRun(event.run);
-        return true;
+        break;
       case "block_started":
       case "block_finished":
-      case "compaction_started":
-      case "compaction_finished":
         if (event.threadId !== activeId) return false;
         this.upsertBlock(structuredCloneBlock(event.block));
-        return true;
+        break;
+      case "compaction_started":
+        if (event.threadId !== activeId) return false;
+        this.compacting = true;
+        this.upsertBlock(structuredCloneBlock(event.block));
+        break;
+      case "compaction_finished":
+        if (event.threadId !== activeId) return false;
+        this.compacting = false;
+        this.upsertBlock(structuredCloneBlock(event.block));
+        if (event.block.kind === "compaction" && event.block.tokensAfter != null) {
+          this.promptTokens = event.block.tokensAfter;
+          this.cachedTokens = 0;
+          this.contextWindow = event.block.contextWindow;
+        }
+        break;
       case "block_delta":
         if (event.threadId !== activeId) return false;
         this.appendBlockDelta(event.blockId, event.delta);
-        return true;
+        break;
       case "worked_item_started":
       case "worked_item_finished":
         if (event.threadId !== activeId) return false;
         this.upsertWorkedItem(event.blockId, structuredCloneWorkedItem(event.item));
-        return true;
+        break;
       case "worked_item_delta":
         if (event.threadId !== activeId) return false;
         this.appendWorkedItemDelta(event.blockId, event.itemId, event.delta);
-        return true;
+        break;
       case "interaction_required":
         if (event.threadId !== activeId) return false;
         {
           const idx = this.pendingInteractions.findIndex((i) => i.id === event.interaction.id);
           if (idx >= 0) {
-            this.pendingInteractions[idx] = event.interaction;
+            this.pendingInteractions = this.pendingInteractions.map((it, i) =>
+              i === idx ? event.interaction : it,
+            );
           } else if (event.interaction.status === "pending") {
-            this.pendingInteractions.push(event.interaction);
+            this.pendingInteractions = [...this.pendingInteractions, event.interaction];
+          }
+          if (this.activeRun && this.activeRun.status !== "waiting_interaction") {
+            this.activeRun = { ...this.activeRun, status: "waiting_interaction" };
           }
         }
-        return true;
+        break;
       case "interaction_resolved":
         if (event.threadId !== activeId) return false;
-        this.pendingInteractions = this.pendingInteractions.filter((i) => i.id !== event.interaction.id);
-        return true;
+        this.pendingInteractions = this.pendingInteractions.filter(
+          (i) => i.id !== event.interaction.id,
+        );
+        if (
+          this.activeRun &&
+          this.pendingInteractions.length === 0 &&
+          this.activeRun.status === "waiting_interaction"
+        ) {
+          this.activeRun = { ...this.activeRun, status: "running" };
+        }
+        break;
       case "usage_updated":
         if (event.threadId !== activeId) return false;
         this.promptTokens = event.promptTokens;
@@ -970,13 +1105,29 @@ export class PureTimelineEngine {
         this.totalReasoningTokens = event.totalReasoningTokens ?? this.totalReasoningTokens;
         this.totalCachedTokens = event.totalCachedTokens ?? this.totalCachedTokens;
         this.contextWindow = event.contextWindow;
-        return true;
+        break;
       case "status_updated":
         if (event.threadId !== activeId) return false;
         this.taskStatus = event.status ?? null;
-        return true;
+        break;
       default:
         return false;
+    }
+
+    if ("seq" in event && event.seq > 0) {
+      this.appliedSeq = event.seq;
+    }
+    return true;
+  }
+
+  resolveInteractionLocal(interactionId: string): void {
+    this.pendingInteractions = this.pendingInteractions.filter((i) => i.id !== interactionId);
+    if (
+      this.activeRun &&
+      this.pendingInteractions.length === 0 &&
+      this.activeRun.status === "waiting_interaction"
+    ) {
+      this.activeRun = { ...this.activeRun, status: "running" };
     }
   }
 

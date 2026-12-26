@@ -11,6 +11,7 @@ import {
   type ChangedFileChip,
   type ChatRow,
   type CompactionBlockDto,
+  type UserBubbleAttachment,
 } from '../../data/chatRows';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
@@ -45,9 +46,9 @@ const UserBubble = React.memo(function UserBubble({
   onOpenAttachment,
 }: {
   text: string;
-  attachments: Array<{ name: string; mime: string; uri: string }>;
+  attachments: UserBubbleAttachment[];
   pending?: boolean;
-  onOpenAttachment?: (params: { name: string; mime: string; uri: string }) => void;
+  onOpenAttachment?: (att: UserBubbleAttachment) => void;
 }) {
   const { colors } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
@@ -316,11 +317,7 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
   workspaceUri: string | null;
   onOpenWorkPanel: (runId: string, blockId: string) => void;
   onOpenWorkspaceFile: (fullPath: string, title: string) => void;
-  onOpenUserAttachment: (att: {
-    name: string;
-    mime: string;
-    dataUrl: string;
-  }) => void;
+  onOpenUserAttachment: (att: UserBubbleAttachment) => void;
 }) {
   const { colors } = useOrchTheme();
 
@@ -329,29 +326,15 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
       return (
         <UserBubble
           text={row.block.text || ''}
-          attachments={(row.block.attachments ?? []).map((a) => ({
-            name: a.name,
-            mime: a.mime,
-            uri: a.dataUrl,
-          }))}
-          onOpenAttachment={(att) =>
-            onOpenUserAttachment({
-              name: att.name,
-              mime: att.mime,
-              dataUrl: att.uri,
-            })
-          }
+          attachments={row.attachments}
+          onOpenAttachment={onOpenUserAttachment}
         />
       );
     case 'optimistic_user':
       return (
         <UserBubble
           text={row.text}
-          attachments={row.attachments.map((a) => ({
-            name: a.name,
-            mime: a.mime,
-            uri: a.uri,
-          }))}
+          attachments={row.attachments}
           pending
         />
       );

@@ -9,7 +9,6 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OrchApp } from './OrchApp';
 import { OrchSnackbar } from './components/Feedback';
-import { UpdateSheet } from './components/sheets/UpdateSheet';
 import {
   bootstrapAppSession,
   handleAppBackground,
@@ -20,7 +19,7 @@ import {
 import { useAuthStore } from './data/authStore';
 import { useSessionStore } from './data/sessionStore';
 import { useUpdateStore } from './data/updateStore';
-import { OrchNative } from './native/OrchNative';
+import { OrchNative } from '../modules/orch-native';
 import { OrchThemeProvider, useOrchTheme } from './theme/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -52,7 +51,6 @@ function AppShell() {
         visible={Boolean(snackbarMessage)}
         onDismiss={clearSnackbar}
       />
-      <UpdateSheet />
     </>
   );
 }

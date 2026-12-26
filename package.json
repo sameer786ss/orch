@@ -11,7 +11,6 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "gen:wasm": "cargo build -p orch-client --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir packages/api-client/wasm target/wasm32-unknown-unknown/release/orch_client.wasm",
     "gen:api": "cargo run -p orch-codegen && pnpm --filter @orch/api-client gen",
     "gen:check": "cargo run -p orch-codegen -- --check"
   },

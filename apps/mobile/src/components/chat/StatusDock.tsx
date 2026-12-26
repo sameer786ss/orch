@@ -6,7 +6,7 @@ import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 import { OrchLoader } from '../Progress';
 
-export function StatusDock({
+export const StatusDock = React.memo(function StatusDock({
   status,
 }: {
   status: ThreadStatusDto | null;
@@ -118,7 +118,7 @@ export function StatusDock({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outer: {

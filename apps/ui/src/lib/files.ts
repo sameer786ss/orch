@@ -11,7 +11,7 @@ import {
   resolveFileMime,
   searchFileNames,
   type AttachmentModality,
-} from "@orch/api-client/core";
+} from "@orch/api-client/pure";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";

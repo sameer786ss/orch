@@ -9,32 +9,20 @@ import type {
   ToolPolicyDto,
   WorkspaceRefDto,
 } from '@orch/api-client';
-import { getClientConstants, isThinkingLevel } from '@orch/api-client/pure';
-import { OrchNative } from '../native/OrchNative';
+import {
+  getClientConstants,
+  isThinkingLevel,
+  sortThreadsDesc,
+  upsertThreadInList,
+} from '@orch/api-client/pure';
 import type { ThemeMode } from '../theme/theme';
 import { orchApi } from './apiClient';
 import { useAuthStore } from './authStore';
 import { OrchPreferences } from './preferences';
 
 const CONSTANTS = getClientConstants();
-
-function sortThreadsDesc(threads: ThreadSummaryDto[]): ThreadSummaryDto[] {
-  return [...threads].sort(
-    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-  );
-}
-
-function upsertThreadInList(
-  threads: ThreadSummaryDto[],
-  next: ThreadSummaryDto,
-): ThreadSummaryDto[] {
-  const idx = threads.findIndex((t) => t.id === next.id);
-  const updated =
-    idx >= 0
-      ? threads.map((t, i) => (i === idx ? next : t))
-      : [next, ...threads];
-  return sortThreadsDesc(updated);
-}
+let prefsLoadedKey: string | null = null;
+let inflightPrefsPromise: Promise<void> | null = null;
 
 export interface SessionState {
   bootstrapped: boolean;
@@ -139,38 +127,43 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   snackbarMessage: null,
 
   async loadInitialPreferences(uid) {
-    const mode = await OrchPreferences.getThemeMode();
-    try {
-      OrchNative.setSystemNightMode(mode);
-    } catch {
-      // Safe when UiModeManager isn't ready yet
+    const key = uid || '__anon__';
+    if (prefsLoadedKey === key) return;
+    if (inflightPrefsPromise) {
+      await inflightPrefsPromise;
+      if (prefsLoadedKey === key) return;
     }
-    if (!uid) {
-      set({ themeMode: mode });
-      return;
-    }
-    const [savedModel, savedThinking, savedWorkspace] = await Promise.all([
-      OrchPreferences.getDefaultModel(uid),
-      OrchPreferences.getThinkingEffort(uid),
-      OrchPreferences.getActiveWorkspaceUri(uid),
-    ]);
-    set({
-      themeMode: mode,
-      defaultModelId: savedModel || CONSTANTS.defaultModelId,
-      thinkingEffort: isThinkingLevel(savedThinking)
-        ? savedThinking
-        : CONSTANTS.defaultThinkingLevel,
-      activeWorkspaceUri: savedWorkspace,
+
+    inflightPrefsPromise = (async () => {
+      const mode = await OrchPreferences.getThemeMode();
+      if (!uid) {
+        set({ themeMode: mode });
+        prefsLoadedKey = key;
+        return;
+      }
+      const [savedModel, savedThinking, savedWorkspace] = await Promise.all([
+        OrchPreferences.getDefaultModel(uid),
+        OrchPreferences.getThinkingEffort(uid),
+        OrchPreferences.getActiveWorkspaceUri(uid),
+      ]);
+      set({
+        themeMode: mode,
+        defaultModelId: savedModel || CONSTANTS.defaultModelId,
+        thinkingEffort: isThinkingLevel(savedThinking)
+          ? savedThinking
+          : CONSTANTS.defaultThinkingLevel,
+        activeWorkspaceUri: savedWorkspace,
+      });
+      prefsLoadedKey = key;
+    })().finally(() => {
+      inflightPrefsPromise = null;
     });
+
+    await inflightPrefsPromise;
   },
 
   async setThemeMode(mode) {
     set({ themeMode: mode });
-    try {
-      OrchNative.setSystemNightMode(mode);
-    } catch {
-      // Safe fallback on unsupported devices
-    }
     await OrchPreferences.setThemeMode(mode);
   },
 
@@ -198,10 +191,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (get().bootstrapped && !force) return get().activeWorkspaceUri;
 
     const uid = useAuthStore.getState().user?.uid;
-    if (!get().bootstrapped) {
-      await get().loadInitialPreferences(uid);
-    }
-
     set({ bootstrapping: true, bootstrapError: null });
     try {
       const data = await orchApi.bootstrap();
@@ -286,11 +275,30 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   patchThread(threadId, updater) {
-    set((s) => ({
-      threads: sortThreadsDesc(
-        s.threads.map((t) => (t.id === threadId ? updater(t) : t)),
-      ),
-    }));
+    set((s) => {
+      const idx = s.threads.findIndex((t) => t.id === threadId);
+      if (idx < 0) return s;
+      const prev = s.threads[idx]!;
+      const next = updater(prev);
+      if (
+        next === prev ||
+        (next.activeRunId === prev.activeRunId &&
+          next.activeRunStatus === prev.activeRunStatus &&
+          next.taskStatus === prev.taskStatus &&
+          next.lastPromptTokens === prev.lastPromptTokens &&
+          next.lastCachedTokens === prev.lastCachedTokens &&
+          next.updatedAt === prev.updatedAt &&
+          next.title === prev.title &&
+          next.modelId === prev.modelId &&
+          next.thinkingLevel === prev.thinkingLevel)
+      ) {
+        return s;
+      }
+      const mapped = s.threads.map((t, i) => (i === idx ? next : t));
+      return {
+        threads: next.updatedAt !== prev.updatedAt ? sortThreadsDesc(mapped) : mapped,
+      };
+    });
   },
 
   removeThread(threadId) {
@@ -471,6 +479,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   resetSessionData() {
+    prefsLoadedKey = null;
     set({
       bootstrapped: false,
       bootstrapping: false,

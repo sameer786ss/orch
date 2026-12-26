@@ -6,8 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchButton } from '../Actions';
 import { OrchEmptyState } from '../Feedback';
 import { OrchSheetHeader } from '../ScreenLayout';
-import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
+import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
 import { GitHubIcon } from '../../icons/BrandSvgs';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import type { RootStackParamList } from '../../navigation/types';
@@ -26,10 +26,8 @@ export function WorkspacePickerSheet() {
 
   const workspaces = useSessionStore((s) => s.workspaces);
   const activeWorkspaceUri = useSessionStore((s) => s.activeWorkspaceUri);
-  const draftWorkspaceUri = useChatStore((s) => s.draftWorkspaceUri);
-  const setDraftWorkspace = useChatStore((s) => s.setDraftWorkspace);
-
-  const selectedUri = draftWorkspaceUri ?? activeWorkspaceUri;
+  const setActiveWorkspaceUri = useSessionStore((s) => s.setActiveWorkspaceUri);
+  const loadWorkspaceIndex = useWorkspaceFilesStore((s) => s.loadWorkspaceIndex);
 
   return (
     <ScrollView
@@ -48,9 +46,7 @@ export function WorkspacePickerSheet() {
             variant="tonal"
             size="extra-small"
             glyph={Symbols.Add}
-            onPress={() =>
-              navigation.replace('NewWorkspaceSheet', { returnToChat: true })
-            }
+            onPress={() => navigation.replace('NewWorkspaceSheet')}
           />
         }
       />
@@ -61,18 +57,17 @@ export function WorkspacePickerSheet() {
             title="No workspaces yet"
             subtitle="Create a sandbox or clone a GitHub repo to get started."
             actionLabel="New workspace"
-            onAction={() =>
-              navigation.replace('NewWorkspaceSheet', { returnToChat: true })
-            }
+            onAction={() => navigation.replace('NewWorkspaceSheet')}
           />
         ) : (
           workspaces.map((ws) => {
-            const selected = ws.workspaceUri === selectedUri;
+            const selected = ws.workspaceUri === activeWorkspaceUri;
             return (
               <Pressable
                 key={ws.workspaceUri}
                 onPress={() => {
-                  void setDraftWorkspace(ws.workspaceUri);
+                  void setActiveWorkspaceUri(ws.workspaceUri);
+                  void loadWorkspaceIndex(ws.workspaceUri);
                   navigation.goBack();
                 }}
                 android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}

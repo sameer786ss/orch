@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
@@ -23,12 +23,10 @@ function ToolkitLogo({
   primaryColor: string;
   bgColor: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [logo]);
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const failed = !logo || failedLogo === logo;
 
-  if (!logo || failed) {
+  if (failed) {
     return (
       <View style={[styles.logoFallback, { backgroundColor: bgColor }]}>
         <Symbol glyph={Symbols.Extension} size={20} color={primaryColor} />
@@ -40,7 +38,7 @@ function ToolkitLogo({
     <Image
       source={{ uri: logo }}
       contentFit="contain"
-      onError={() => setFailed(true)}
+      onError={() => setFailedLogo(logo)}
       style={[styles.logoImg, { backgroundColor: bgColor }]}
     />
   );

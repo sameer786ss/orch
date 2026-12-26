@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import { OrchField } from '../Fields';
 import { OrchSheetHeader } from '../ScreenLayout';
-import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
+import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
 import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
@@ -16,13 +16,11 @@ import { OrchTextStyles } from '../../theme/typography';
 export function NewWorkspaceSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const route = useRoute<RouteProp<RootStackParamList, 'NewWorkspaceSheet'>>();
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
 
   const createWorkspace = useSessionStore((s) => s.createWorkspace);
   const creatingWorkspace = useSessionStore((s) => s.creatingWorkspace);
-  const setDraftWorkspace = useChatStore((s) => s.setDraftWorkspace);
 
   const [label, setLabel] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
@@ -41,9 +39,7 @@ export function NewWorkspaceSheet() {
         repoUrl: repoUrl.trim() || null,
         initGit: !repoUrl.trim() ? initGit : false,
       });
-      if (route.params?.returnToChat) {
-        void setDraftWorkspace(ws.workspaceUri);
-      }
+      void useWorkspaceFilesStore.getState().loadWorkspaceIndex(ws.workspaceUri);
       navigation.goBack();
     } catch (err) {
       setError(

@@ -19,7 +19,7 @@ import { useAuthStore } from '../../data/authStore';
 import { useSessionStore } from '../../data/sessionStore';
 import { useUpdateStore } from '../../data/updateStore';
 import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchNative } from '../../native/OrchNative';
+import { OrchNative } from '../../../modules/orch-native';
 import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme, type ThemeMode } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
@@ -40,7 +40,6 @@ export function AccountSheet() {
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
 
   const manifest = useUpdateStore((s) => s.manifest);
-  const openUpdateSheet = useUpdateStore((s) => s.openSheet);
   const checkNow = useUpdateStore((s) => s.checkNow);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -58,17 +57,13 @@ export function AccountSheet() {
     ? `Orch ${appVersion}${versionCode ? ` (${versionCode})` : ''}`
     : 'Orch';
 
-  const closeAndOpenUpdates = () => {
-    const unsub = navigation.addListener('transitionEnd', () => {
-      unsub();
-      openUpdateSheet();
-    });
-    navigation.goBack();
+  const openUpdateSheet = () => {
+    navigation.replace('UpdateSheet');
   };
 
   const handleUpdatesPress = async () => {
     if (manifest) {
-      closeAndOpenUpdates();
+      openUpdateSheet();
       return;
     }
     if (checkingUpdates) return;
@@ -77,7 +72,7 @@ export function AccountSheet() {
       await checkNow(true);
       const { manifest: nextManifest, error } = useUpdateStore.getState();
       if (nextManifest) {
-        closeAndOpenUpdates();
+        openUpdateSheet();
       } else if (error) {
         showSnackbar(error);
       } else {

@@ -32,14 +32,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install mobile workspace dependencies
+        run: pnpm install --frozen-lockfile --filter @orch/mobile...
 
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
@@ -51,8 +52,8 @@ jobs:
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEYSTORE_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           SENTRY_DSN: ${{ secrets.SENTRY_MOBILE_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
@@ -115,13 +116,3 @@ jobs:
               --notes ""
             gh release edit "$tag" --draft=false --latest=false
           fi
-          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch.apk app-latest.json; do
-            case $'\n'"$assets"$'\n' in
-              *$'\n'"$required"$'\n'*) ;;
-              *)
-                echo "Missing required release asset: $required" >&2
-                exit 1
-                ;;
-            esac
-          done

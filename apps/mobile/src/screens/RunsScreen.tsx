@@ -1,17 +1,14 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { FlashList } from '@shopify/flash-list';
-import type { ThreadSummaryDto } from '@orch/api-client';
 import { OrchFilterChip } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { OrchCenteredLoader, useIntervalTick } from '../components/Progress';
-import { OrchSectionLabel } from '../components/Rows';
+import { OrchCenteredLoader } from '../components/Progress';
 import {
-  confirmDeleteThread,
   isThreadRunning,
-  RunRowItem,
+  RunsList,
+  type RunsListEntry,
 } from '../components/RunList';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
@@ -21,10 +18,6 @@ import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 
 type RunFilter = 'all' | 'active';
-
-type RunsListItem =
-  | { kind: 'header'; key: string; title: string }
-  | { kind: 'row'; key: string; thread: ThreadSummaryDto };
 
 export function RunsScreen() {
   const navigation =
@@ -39,17 +32,14 @@ export function RunsScreen() {
 
   const activeThreadId = useChatStore((s) => s.activeThreadId);
   const startNewChat = useChatStore((s) => s.startNewChat);
-  const deleteThread = useChatStore((s) => s.deleteThread);
 
   const [filter, setFilter] = useState<RunFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  const nowMs = useIntervalTick(threads.length > 0, 30_000);
-
-  const items = useMemo<RunsListItem[]>(() => {
+  const items = useMemo<RunsListEntry[]>(() => {
     const running = threads.filter((t) => isThreadRunning(t));
     const recent = threads.filter((t) => !isThreadRunning(t));
-    const list: RunsListItem[] = [];
+    const list: RunsListEntry[] = [];
     if (running.length > 0) {
       list.push({ kind: 'header', key: 'hdr:active', title: 'Active' });
       for (const thread of running) {
@@ -65,32 +55,16 @@ export function RunsScreen() {
     return list;
   }, [threads, filter]);
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await bootstrap(true);
     setRefreshing(false);
-  };
+  }, [bootstrap]);
 
   const handleStartNewRun = useCallback(() => {
     startNewChat();
     navigation.navigate('Chat');
   }, [navigation, startNewChat]);
-
-  const handleLongPress = useCallback(
-    (thread: ThreadSummaryDto) => {
-      navigation.navigate('RunActionsSheet', { thread });
-    },
-    [navigation],
-  );
-
-  const handleRequestDelete = useCallback(
-    (thread: ThreadSummaryDto) => {
-      confirmDeleteThread(thread, (target) => {
-        void deleteThread(target.id);
-      });
-    },
-    [deleteThread],
-  );
 
   if (!bootstrapped && bootstrapping) {
     return <OrchCenteredLoader />;
@@ -98,19 +72,12 @@ export function RunsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <FlashList
-        data={items}
-        keyExtractor={(item) => item.key}
-        getItemType={(item) => item.kind}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleRefresh()}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-          />
-        }
-        ListHeaderComponent={
+      <RunsList
+        items={items}
+        selectedThreadId={activeThreadId}
+        refreshing={refreshing}
+        onRefresh={() => void handleRefresh()}
+        header={
           <View>
             <View style={styles.filtersRow}>
               <OrchFilterChip
@@ -136,29 +103,7 @@ export function RunsScreen() {
             ) : null}
           </View>
         }
-        renderItem={({ item }) => {
-          if (item.kind === 'header') {
-            return (
-              <OrchSectionLabel
-                text={item.title}
-                style={styles.sectionHeader}
-              />
-            );
-          }
-          return (
-            <RunRowItem
-              thread={item.thread}
-              nowMs={nowMs}
-              selected={item.thread.id === activeThreadId}
-              onPress={() =>
-                navigation.navigate('Chat', { threadId: item.thread.id })
-              }
-              onLongPress={handleLongPress}
-              onRequestDelete={handleRequestDelete}
-            />
-          );
-        }}
-        ListEmptyComponent={
+        empty={
           <OrchEmptyState
             glyph={Symbols.Stacks}
             title={filter === 'active' ? 'No active runs' : 'No runs yet'}
@@ -216,9 +161,6 @@ const styles = StyleSheet.create({
   noticePad: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingBottom: 8,
-  },
-  sectionHeader: {
-    paddingHorizontal: OrchDimens.PageGutter,
   },
   listContent: {
     paddingBottom: OrchDimens.ListBottom,

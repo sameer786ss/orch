@@ -46,13 +46,6 @@ export type ArtifactContent =
       mime: string;
     }
   | {
-      kind: 'Pdf';
-      title: string;
-      fileUri: string;
-      filePath: string;
-      mime: string;
-    }
-  | {
       kind: 'DownloadOnly';
       title: string;
       fileUri: string;
@@ -158,7 +151,10 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
   const mime = resolveFileMime(req.path, req.mime ?? undefined);
   const viewerKind = classifyViewerKind(req.path, mime);
   const isBinaryLike =
-    viewerKind === 'binary' || viewerKind === 'video' || viewerKind === 'audio';
+    viewerKind === 'binary' ||
+    viewerKind === 'video' ||
+    viewerKind === 'audio' ||
+    viewerKind === 'pdf';
 
   if (req.localUri) {
     const isDataUri = req.localUri.startsWith('data:');
@@ -168,19 +164,6 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
         kind: 'Image',
         title,
         uri: req.localUri,
-        filePath: req.path,
-        mime,
-      };
-    }
-
-    if (viewerKind === 'pdf') {
-      const fileUri = isDataUri
-        ? (await materializeDataUrlToCache(req.localUri, title)).fileUri
-        : req.localUri;
-      return {
-        kind: 'Pdf',
-        title,
-        fileUri,
         filePath: req.path,
         mime,
       };
@@ -222,7 +205,7 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
     throw new Error('No workspace available to load file');
   }
 
-  if (viewerKind === 'image' || viewerKind === 'pdf' || isBinaryLike) {
+  if (viewerKind === 'image' || isBinaryLike) {
     const { fileUri, sizeBytes } = await fetchRemoteBinaryToCache(
       workspaceUri,
       req.path,
@@ -230,9 +213,6 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
     );
     if (viewerKind === 'image') {
       return { kind: 'Image', title, uri: fileUri, filePath: req.path, mime };
-    }
-    if (viewerKind === 'pdf') {
-      return { kind: 'Pdf', title, fileUri, filePath: req.path, mime };
     }
     return {
       kind: 'DownloadOnly',

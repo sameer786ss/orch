@@ -2,6 +2,7 @@ import {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
+  withGradleProperties,
   withMainApplication,
   withStringsXml,
   type ConfigPlugin,
@@ -155,6 +156,9 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
 
     if (!gradle.includes('FIREBASE_API_KEY')) {
       const buildConfigSnippet = `
+        ndk {
+            abiFilters "arm64-v8a"
+        }
         def firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim() ?: ""
         def firebaseProjectId = providers.environmentVariable("FIREBASE_PROJECT_ID").orNull?.trim() ?: ""
         def firebaseAppId = providers.environmentVariable("FIREBASE_APP_ID").orNull?.trim() ?: ""
@@ -183,6 +187,27 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
     }
 
     cfg.modResults.contents = gradle;
+    return cfg;
+  });
+
+  config = withGradleProperties(config, (cfg) => {
+    const upsertProp = (key: string, value: string) => {
+      const existing = cfg.modResults.find(
+        (item) => item.type === 'property' && item.key === key,
+      );
+      if (existing && existing.type === 'property') {
+        existing.value = value;
+      } else {
+        cfg.modResults.push({ type: 'property', key, value });
+      }
+    };
+    upsertProp('expo.useLegacyPackaging', 'true');
+    upsertProp('expo.gif.enabled', 'false');
+    upsertProp('expo.webp.enabled', 'false');
+    upsertProp(
+      'android.packagingOptions.excludes',
+      '**/armeabi-v7a/**,**/x86/**,**/x86_64/**',
+    );
     return cfg;
   });
 

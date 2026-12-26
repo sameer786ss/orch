@@ -1,5 +1,5 @@
-import { OrchHttpError, type UserEventDto } from "@orch/api-client";
-import { useEffect, useRef } from "react";
+import { createUserEventStreamController, type UserEventDto } from "@orch/api-client";
+import { useEffect } from "react";
 import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
@@ -19,11 +19,9 @@ export function useCloudEvents() {
   const selectedWorkspaceUri = useWorkspaceSelection((s) => s.selectedWorkspaceUri);
   const watchWorkspaceUri =
     runtime.target === "local" ? (selectedWorkspaceUri ?? runtime.defaultScratchPath) : undefined;
-  const lastEventIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (authStatus !== "signedIn") {
-      lastEventIdRef.current = undefined;
       return;
     }
 
@@ -40,8 +38,6 @@ export function useCloudEvents() {
   useEffect(() => {
     if (authStatus !== "signedIn") return;
 
-    const ac = new AbortController();
-    let consecutiveFailures = 0;
     const pendingTreeInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
 
     const invalidateContentQueries = (workspaceUri: string) => {
@@ -64,104 +60,83 @@ export function useCloudEvents() {
       pendingTreeInvalidations.set(workspaceUri, timer);
     };
 
-    const handleEvent = (ev: UserEventDto) => {
-      consecutiveFailures = 0;
-      if (ev.seq > 0) {
-        lastEventIdRef.current = String(ev.seq);
-      }
-
-      if (ev.type === "budget_updated") {
-        queryClient.setQueryData(queryKeys.budget, ev.budget);
-        return;
-      }
-
-      if (ev.type === "workspace_files_changed") {
-        invalidateContentQueries(ev.workspaceUri);
-        useArtifactsStore.getState().filesWritten(ev.paths);
-        scheduleTreeInvalidation(ev.workspaceUri);
-        return;
-      }
-
-      if (ev.type === "workspace_deleted") {
-        applyWorkspaceDeleted(ev.workspaceUri);
-        const chatState = useChatStore.getState();
-        if (chatState.thread?.workspaceUri === ev.workspaceUri) {
-          chatState.newChat();
-        }
-        return;
-      }
-
-      if (ev.type === "resync_required") {
+    const stream = createUserEventStreamController({
+      baseRetryMs: BASE_RETRY_MS,
+      maxRetryMs: MAX_RETRY_MS,
+      jitter: true,
+      subscribe: ({ signal, lastEventId, onEvent, onSseId }) =>
+        subscribeUserEvents(onEvent, signal, lastEventId, watchWorkspaceUri, onSseId),
+      onUnauthorized: () => {
+        useAuthStore.getState().handleSessionRevoked();
+      },
+      onDisconnect: (consecutiveFailures, err) => {
         Sentry.addBreadcrumb({
           category: "sse.user_events",
-          message: "User event stream requested full resync",
-          data: { target: runtime.target },
+          message: "User event stream disconnected",
+          data: { target: runtime.target, attempt: consecutiveFailures },
           level: "warning",
         });
-        lastEventIdRef.current = undefined;
-        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
-        void queryClient.invalidateQueries({ queryKey: ["files"] });
-        void useChatStore.getState().refreshCurrentThread();
-        return;
-      }
+        if (consecutiveFailures === STREAM_OUTAGE_REPORT_AFTER) {
+          Sentry.captureMessage("User event stream is down", {
+            level: "error",
+            tags: { area: "sse", action: "user_events_stream" },
+            extra: {
+              target: runtime.target,
+              consecutiveFailures,
+              cause: errorMessage(err),
+            },
+          });
+        }
+      },
+      onEvent: (ev: UserEventDto) => {
+        if (ev.type === "budget_updated") {
+          queryClient.setQueryData(queryKeys.budget, ev.budget);
+          return;
+        }
 
-      useChatStore.getState().applyStreamEvent(ev);
-    };
+        if (ev.type === "workspace_files_changed") {
+          invalidateContentQueries(ev.workspaceUri);
+          useArtifactsStore.getState().filesWritten(ev.paths);
+          scheduleTreeInvalidation(ev.workspaceUri);
+          return;
+        }
 
-    const runLoop = async () => {
-      while (!ac.signal.aborted) {
-        try {
-          await subscribeUserEvents(
-            handleEvent,
-            ac.signal,
-            lastEventIdRef.current,
-            watchWorkspaceUri,
-          );
-          consecutiveFailures = 0;
-        } catch (err) {
-          if (ac.signal.aborted) break;
-          if (err instanceof OrchHttpError && err.status === 401) {
-            useAuthStore.getState().handleSessionRevoked();
-            break;
+        if (ev.type === "workspace_deleted") {
+          applyWorkspaceDeleted(ev.workspaceUri);
+          const chatState = useChatStore.getState();
+          if (chatState.thread?.workspaceUri === ev.workspaceUri) {
+            chatState.newChat();
           }
-          consecutiveFailures += 1;
+          return;
+        }
+
+        if (ev.type === "resync_required") {
           Sentry.addBreadcrumb({
             category: "sse.user_events",
-            message: "User event stream disconnected",
-            data: { target: runtime.target, attempt: consecutiveFailures },
+            message: "User event stream requested full resync",
+            data: { target: runtime.target },
             level: "warning",
           });
-          if (consecutiveFailures === STREAM_OUTAGE_REPORT_AFTER) {
-            Sentry.captureMessage("User event stream is down", {
-              level: "error",
-              tags: { area: "sse", action: "user_events_stream" },
-              extra: {
-                target: runtime.target,
-                consecutiveFailures,
-                cause: errorMessage(err),
-              },
-            });
-          }
+          stream.resetCursor();
+          void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
+          void queryClient.invalidateQueries({ queryKey: ["files"] });
+          void useChatStore.getState().refreshCurrentThread();
+          return;
         }
-        if (ac.signal.aborted) break;
-        const backoff = Math.min(
-          MAX_RETRY_MS,
-          BASE_RETRY_MS * Math.pow(2, Math.max(0, consecutiveFailures - 1)),
-        );
-        const delayMs = consecutiveFailures === 0 ? BASE_RETRY_MS : backoff * (0.75 + Math.random() * 0.5);
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
-    };
 
-    void runLoop();
+        useChatStore.getState().applyStreamEvent(ev);
+      },
+    });
+
+    stream.start();
 
     return () => {
-      ac.abort();
+      stream.stop();
       for (const timer of pendingTreeInvalidations.values()) {
         clearTimeout(timer);
       }

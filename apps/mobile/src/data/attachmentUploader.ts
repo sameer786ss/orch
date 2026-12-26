@@ -19,7 +19,6 @@ export interface StagedAttachment {
   mime: string;
   sizeBytes: number;
   modality: 'image' | 'file' | 'text';
-  base64: string;
 }
 
 export async function stagePickedFile(params: {
@@ -36,7 +35,9 @@ export async function stagePickedFile(params: {
     params.name?.trim() || file.name?.trim() || `attachment_${Date.now()}`;
   const rawMime = params.mime?.trim() || file.type?.trim() || undefined;
   const resolvedMime = resolveFileMime(resolvedName, rawMime);
-  const resolvedSize = params.sizeBytes ?? file.size ?? 0;
+  const rawSize = params.sizeBytes ?? file.size;
+  const resolvedSize =
+    rawSize != null && rawSize > 0 ? rawSize : (await file.bytes()).byteLength;
   const constants = getClientConstants();
   const limits = params.limits ?? constants.attachmentLimits;
   const modalities = params.modalities ?? { image: true, file: true };
@@ -68,7 +69,6 @@ export async function stagePickedFile(params: {
     throw new Error(validation.errorMessage || `Cannot attach ${resolvedName}`);
   }
 
-  const base64 = await file.base64();
   return {
     id: candidateId,
     uri: params.uri,
@@ -76,17 +76,18 @@ export async function stagePickedFile(params: {
     mime: resolvedMime,
     sizeBytes: resolvedSize,
     modality,
-    base64,
   };
 }
 
-export function toAttachmentInputs(
+export async function toAttachmentInputs(
   items: StagedAttachment[],
-): AttachmentInputDto[] {
-  return items.map((item) => ({
-    name: item.name,
-    mime: item.mime,
-    dataUrl: `data:${item.mime};base64,${item.base64}`,
-    sizeBytes: item.sizeBytes,
-  }));
+): Promise<AttachmentInputDto[]> {
+  return Promise.all(
+    items.map(async (item) => ({
+      name: item.name,
+      mime: item.mime,
+      dataUrl: `data:${item.mime};base64,${await new File(item.uri).base64()}`,
+      sizeBytes: item.sizeBytes,
+    })),
+  );
 }

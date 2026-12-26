@@ -68,8 +68,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val url = URL("$apiBase/v1/interactions/$interactionId/respond")
         val conn = (url.openConnection() as HttpURLConnection).apply {
           requestMethod = "POST"
-          connectTimeout = 10_000
-          readTimeout = 15_000
+          connectTimeout = 4_000
+          readTimeout = 4_000
           doOutput = true
           setRequestProperty("Content-Type", "application/json")
         }

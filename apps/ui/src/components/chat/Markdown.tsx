@@ -1,5 +1,5 @@
 import { isValidElement, type ReactNode } from "react";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import { math } from "@streamdown/math";
 import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";

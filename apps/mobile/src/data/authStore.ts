@@ -15,9 +15,8 @@ import {
   getClientConstants,
   parseAuthCallbackUrl,
 } from '@orch/api-client/pure';
-import { OrchNative } from '../native/OrchNative';
+import { OrchNative } from '../../modules/orch-native';
 import { OrchHttpError, orchApi, setApiTokenProvider } from './apiClient';
-import { OrchPreferences } from './preferences';
 
 const ANDROID_CALLBACK_PATH = '/auth/android-callback';
 const COMPOSIO_CALLBACK_PATH = '/oauth/composio';
@@ -102,7 +101,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           email: fbUser.email ?? undefined,
           username: fbUser.displayName ?? undefined,
         });
-        void get().refreshProfile();
+        if (!get().signingIn) {
+          void get().refreshProfile();
+        }
       } else {
         Sentry.setUser(null);
         set({ profile: null });
@@ -163,7 +164,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const { codeVerifier, state, codeChallenge } = await generatePkcePair();
-      await OrchPreferences.savePendingPkce(codeVerifier, state);
 
       const webOrigin = getWebAppOrigin();
       const callbackHost = getWebAppHost();
@@ -182,7 +182,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       );
 
       if (result.type === 'cancel' || !result.url) {
-        await OrchPreferences.clearPendingPkce();
         set({ signingIn: false });
         return;
       }
@@ -191,21 +190,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const errParam = callbackParsedUrl.searchParams.get('error');
       const errDesc = callbackParsedUrl.searchParams.get('error_description');
       if (errParam) {
-        await OrchPreferences.clearPendingPkce();
         set({ signingIn: false, error: errDesc || errParam });
         return;
       }
 
       const parsed = parseAuthCallbackUrl(result.url);
-      const pending = await OrchPreferences.takePendingPkce(parsed.state);
-      if (!pending) {
+      if (parsed.state !== state) {
         set({ signingIn: false, error: 'Sign-in session expired. Try again.' });
         return;
       }
 
       const exchanged = await orchApi.exchangeAuthCode(
         parsed.code,
-        pending.codeVerifier,
+        codeVerifier,
       );
       const cred = await signInWithCustomToken(getAuth(), exchanged.customToken);
       await getIdToken(cred.user, true);
@@ -217,7 +214,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         error: null,
       });
     } catch (err) {
-      await OrchPreferences.clearPendingPkce();
       set({
         signingIn: false,
         error: err instanceof Error ? err.message : 'Sign-in failed.',
@@ -248,7 +244,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async handleSessionRevoked(): Promise<void> {
     if (inflightRevoke) return inflightRevoke;
     inflightRevoke = (async () => {
-      await OrchPreferences.clearPendingPkce();
       try {
         await firebaseSignOut(getAuth());
       } catch {
@@ -268,7 +263,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async signOut(): Promise<void> {
-    await OrchPreferences.clearPendingPkce();
     try {
       await firebaseSignOut(getAuth());
     } catch {

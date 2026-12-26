@@ -1,5 +1,5 @@
 import { useState, useTransition, type FormEvent } from "react";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";

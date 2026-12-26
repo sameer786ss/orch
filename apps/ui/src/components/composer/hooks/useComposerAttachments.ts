@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelModalitiesDto } from "@orch/api-client";
-import { basenameOfPath, getClientConstants, validateAttachments } from "@orch/api-client/core";
+import { basenameOfPath, getClientConstants, validateAttachments } from "@orch/api-client/pure";
 import {
   pickAttachmentFiles,
   revokeAttachmentPreviews,

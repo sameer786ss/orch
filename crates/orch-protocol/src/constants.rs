@@ -67,7 +67,6 @@ pub const VISION_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp"
 pub const FILE_ATTACHMENT_MIME_TYPES: &[&str] = &["application/pdf"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentModality {
     Text,

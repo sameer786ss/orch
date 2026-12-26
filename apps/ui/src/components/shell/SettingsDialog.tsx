@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import type { WorkspaceRefDto } from "@orch/api-client";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";

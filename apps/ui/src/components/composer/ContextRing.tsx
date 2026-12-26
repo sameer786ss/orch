@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { formatBudgetResetDate, formatTokens, formatUsd } from "../../lib/utils";
 import { useBudgetQuery } from "../../lib/workspaces";

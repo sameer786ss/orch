@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { OrchNative } from '../native/OrchNative';
+import { OrchNative } from '../../modules/orch-native';
 
 const LATEST_MANIFEST_URL =
   'https://github.com/sameer786ss/orch/releases/download/android-latest/app-latest.json';
@@ -28,7 +28,7 @@ export type UpdateStatus =
 
 export interface UpdateState {
   status: UpdateStatus;
-  sheetVisible: boolean;
+  pendingPrompt: boolean;
   manifest: AppReleaseManifest | null;
   downloadedPath: string | null;
   downloadedBytes: number;
@@ -41,8 +41,8 @@ export interface UpdateState {
   startDownload(bypassMetered?: boolean): Promise<void>;
   triggerInstall(): Promise<void>;
   retry(): Promise<void>;
-  openSheet(): void;
-  dismissSheet(): void;
+  consumePrompt(): void;
+  markDismissed(): void;
   onInstallResult(success: boolean, error?: string | null): void;
 }
 
@@ -52,7 +52,7 @@ let cleanedStaleOnce = false;
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
   status: 'idle',
-  sheetVisible: false,
+  pendingPrompt: false,
   manifest: null,
   downloadedPath: null,
   downloadedBytes: 0,
@@ -69,7 +69,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
     if (get().status === 'needs_permission' && get().downloadedPath) {
       if (OrchNative.canInstallPackages()) {
-        set({ status: 'ready', sheetVisible: true });
+        set({ status: 'ready', pendingPrompt: true });
       }
     }
 
@@ -110,16 +110,16 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       }
       const installedVersionCode = OrchNative.getInstalledVersionCode();
       if (manifest.versionCode > installedVersionCode) {
-        const shouldShowSheet =
-          force || manifest.versionCode > get().dismissedVersionCode;
+        const shouldPrompt =
+          !force && manifest.versionCode > get().dismissedVersionCode;
         set({
           status: 'available',
           manifest,
-          sheetVisible: shouldShowSheet ? true : get().sheetVisible,
+          pendingPrompt: shouldPrompt ? true : get().pendingPrompt,
           totalBytes: manifest.sizeBytes || 0,
         });
       } else {
-        set({ status: 'idle', manifest: null, downloadedPath: null });
+        set({ status: 'idle', manifest: null, downloadedPath: null, pendingPrompt: false });
       }
     } catch (err) {
       if (force) {
@@ -222,21 +222,19 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     installStatusSub?.remove();
     installStatusSub = null;
     if (success) {
-      set({ status: 'idle', sheetVisible: false, manifest: null, downloadedPath: null });
+      set({ status: 'idle', pendingPrompt: false, manifest: null, downloadedPath: null });
     } else {
       set({ status: 'error', error: error || 'Install failed' });
     }
   },
 
-  openSheet() {
-    set({ sheetVisible: true });
+  consumePrompt() {
+    set({ pendingPrompt: false });
   },
 
-  dismissSheet() {
-    const st = get().status;
-    if (st === 'downloading' || st === 'installing') return;
+  markDismissed() {
     set((s) => ({
-      sheetVisible: false,
+      pendingPrompt: false,
       dismissedVersionCode: s.manifest?.versionCode ?? s.dismissedVersionCode,
     }));
   },

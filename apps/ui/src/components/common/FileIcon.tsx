@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fileExt } from "@orch/api-client/core";
+import { fileExt } from "@orch/api-client/pure";
 import { FileIcon as SymbolFileIcon, FolderIcon } from "@react-symbols/icons/utils";
 
 type DocKind = "word" | "sheet" | "slide";

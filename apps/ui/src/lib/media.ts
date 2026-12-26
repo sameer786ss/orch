@@ -1,4 +1,4 @@
-import { StreamingTranscriber } from "assemblyai";
+import { openAssemblyAiDictation, type AssemblyAiDictationHandle } from "@orch/api-client";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
 import { api, errorMessage } from "./transport";
 
@@ -9,7 +9,7 @@ export type DictationEvent =
   | { type: "error"; message: string };
 
 let dictationHandle: PcmCaptureHandle | null = null;
-let activeTranscriber: StreamingTranscriber | null = null;
+let activeDictation: AssemblyAiDictationHandle | null = null;
 let dictationCb: ((ev: DictationEvent) => void) | null = null;
 let dictationGen = 0;
 
@@ -25,78 +25,88 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
   }
 
   dictationCb = cb;
-  const transcriber = new StreamingTranscriber({
-    token: data.token,
-    sampleRate: 16_000,
-    formatTurns: true,
-    connectTimeout: 10_000,
-  });
-  activeTranscriber = transcriber;
 
-  transcriber.on("turn", (turn) => {
-    const text = turn.transcript ?? "";
-    if (!text.trim() || activeTranscriber !== transcriber) return;
-    dictationCb?.({
-      type: turn.end_of_turn ? "final" : "partial",
-      text,
+  await new Promise<void>((resolve, reject) => {
+    let opened = false;
+    const client = openAssemblyAiDictation({
+      token: data.token,
+      sampleRate: 16_000,
+      connectTimeoutMs: 10_000,
+      onOpen: () => {
+        opened = true;
+        if (dictationGen !== myGen || activeDictation !== client) {
+          client.close(false);
+          resolve();
+          return;
+        }
+        void startPcm16Capture((pcmBytes) => {
+          if (activeDictation === client) {
+            client.sendAudio(pcmBytes);
+          }
+        })
+          .then((handle) => {
+            if (dictationGen !== myGen || activeDictation !== client) {
+              void handle.stop();
+              client.close(false);
+            } else {
+              dictationHandle = handle;
+            }
+            resolve();
+          })
+          .catch((err) => {
+            if (activeDictation === client) {
+              activeDictation = null;
+              dictationCb = null;
+            }
+            client.close(false);
+            reject(err);
+          });
+      },
+      onTurn: ({ transcript, endOfTurn }) => {
+        if (!transcript.trim() || activeDictation !== client) return;
+        dictationCb?.({
+          type: endOfTurn ? "final" : "partial",
+          text: transcript,
+        });
+      },
+      onError: (message) => {
+        if (activeDictation === client) {
+          activeDictation = null;
+          const notify = dictationCb;
+          dictationCb = null;
+          if (!opened) {
+            reject(new Error(message));
+          } else {
+            notify?.({ type: "error", message });
+          }
+        }
+      },
+      onClose: () => {
+        if (activeDictation === client) {
+          activeDictation = null;
+          const notify = dictationCb;
+          dictationCb = null;
+          if (!opened) {
+            reject(new Error("Voice transcription connection closed"));
+          } else {
+            notify?.({ type: "stopped" });
+          }
+        }
+      },
     });
+    activeDictation = client;
   });
-
-  transcriber.on("error", (err) => {
-    if (activeTranscriber !== transcriber) return;
-    dictationCb?.({
-      type: "error",
-      message: err instanceof Error ? err.message : "Voice transcription failed",
-    });
-  });
-
-  transcriber.on("close", () => {
-    if (activeTranscriber === transcriber) {
-      activeTranscriber = null;
-      const notify = dictationCb;
-      dictationCb = null;
-      notify?.({ type: "stopped" });
-    }
-  });
-
-  try {
-    await transcriber.connect();
-    if (dictationGen !== myGen || activeTranscriber !== transcriber) {
-      await transcriber.close().catch(() => undefined);
-      return;
-    }
-    const handle = await startPcm16Capture((pcmBytes) => {
-      if (activeTranscriber === transcriber) {
-        transcriber.sendAudio(pcmBytes);
-      }
-    });
-    if (dictationGen !== myGen || activeTranscriber !== transcriber) {
-      await handle.stop();
-      await transcriber.close().catch(() => undefined);
-      return;
-    }
-    dictationHandle = handle;
-  } catch (err) {
-    if (activeTranscriber === transcriber) {
-      activeTranscriber = null;
-      dictationCb = null;
-    }
-    await transcriber.close().catch(() => undefined);
-    throw err;
-  }
 }
 
 export async function stopDictation(emitStopped = true): Promise<void> {
   if (emitStopped) dictationGen += 1;
   const handle = dictationHandle;
-  const transcriber = activeTranscriber;
+  const client = activeDictation;
   const cb = dictationCb;
   dictationHandle = null;
-  activeTranscriber = null;
+  activeDictation = null;
   dictationCb = null;
   if (handle) await handle.stop();
-  if (transcriber) {
-    await transcriber.close().catch(() => undefined);
-  }
+  client?.close(true);
   if (emitStopped) cb?.({ type: "stopped" });
 }

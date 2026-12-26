@@ -8,7 +8,7 @@ import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
 import { OrchActionChip, OrchButton } from '../Actions';
 import { OrchField } from '../Fields';
 
-export function InteractionDock({
+export const InteractionDock = React.memo(function InteractionDock({
   interactions,
   workspaceLabel,
   respondingId,
@@ -184,7 +184,7 @@ export function InteractionDock({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outer: {

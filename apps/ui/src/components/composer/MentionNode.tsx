@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent } from "react";
-import { basenameOfPath } from "@orch/api-client/core";
+import { basenameOfPath } from "@orch/api-client/pure";
 import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type ReactNodeViewProps } from "@tiptap/react";
 import Mention from "@tiptap/extension-mention";
 import { useArtifactsStore } from "../../lib/artifacts";

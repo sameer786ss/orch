@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -8,11 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchNotice } from '../Feedback';
 import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
-import {
-  resolveChatWorkspaceUriSnapshot,
-  useActiveChatModel,
-  useResolvedChatWorkspaceUri,
-} from '../../data/selectors';
+import { useActiveChatModel } from '../../data/selectors';
 import { useSessionStore } from '../../data/sessionStore';
 import { CameraIcon } from '../../icons/BrandSvgs';
 import { Symbol, Symbols } from '../../icons/Symbols';
@@ -23,19 +19,13 @@ import { OrchTextStyles } from '../../theme/typography';
 export function AttachmentSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const route = useRoute<RouteProp<RootStackParamList, 'AttachmentSheet'>>();
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
 
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
   const attachFile = useChatStore((s) => s.attachFile);
   const { model } = useActiveChatModel();
-  const resolvedWorkspaceUri = useResolvedChatWorkspaceUri();
 
-  const workspaceUri =
-    route.params?.workspaceUri ??
-    resolvedWorkspaceUri ??
-    resolveChatWorkspaceUriSnapshot();
   const supportsImages = model?.modalities?.image ?? true;
 
   const handleCamera = async () => {
@@ -134,13 +124,6 @@ export function AttachmentSheet() {
     }
   };
 
-  const handleBrowseWorkspaceFiles = () => {
-    if (!workspaceUri) return;
-    navigation.replace('Inspector', {
-      target: { type: 'files', workspaceUri },
-    });
-  };
-
   return (
     <View
       style={[
@@ -227,35 +210,6 @@ export function AttachmentSheet() {
             </View>
             <Symbol glyph={Symbols.ChevronRight} size={20} color={colors.onSurfaceVariant} />
           </Pressable>
-
-          {workspaceUri ? (
-            <>
-              <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
-              <Pressable
-                onPress={handleBrowseWorkspaceFiles}
-                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
-              >
-                <Symbol glyph={Symbols.FolderOpen} size={22} color={colors.primary} />
-                <View style={styles.actionText}>
-                  <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
-                    Workspace files
-                  </Text>
-                  <Text
-                    style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
-                  >
-                    Browse and @mention files from this sandbox
-                  </Text>
-                </View>
-                <Symbol
-                  glyph={Symbols.ChevronRight}
-                  size={20}
-                  color={colors.onSurfaceVariant}
-                />
-              </Pressable>
-            </>
-          ) : null}
         </View>
       </View>
     </View>
@@ -300,10 +254,6 @@ const styles = StyleSheet.create({
   actionText: {
     flex: 1,
     gap: 2,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 52,
   },
   pressed: {
     opacity: 0.85,

@@ -28,7 +28,6 @@ macro_rules! text_enum {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ApiError)]
 pub struct ApiErrorDto {
     pub error: String,
@@ -36,7 +35,6 @@ pub struct ApiErrorDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = OkResponse)]
 pub struct OkResponseDto {
     pub ok: bool,
@@ -49,7 +47,6 @@ impl Default for OkResponseDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
     Ok,
@@ -57,7 +54,6 @@ pub enum HealthStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = HealthResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponseDto {
@@ -66,7 +62,6 @@ pub struct HealthResponseDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingLevel {
     Low,
@@ -77,7 +72,6 @@ pub enum ThinkingLevel {
 text_enum!(ThinkingLevel { Low => "low", Medium => "medium", High => "high" });
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = AuthUser)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthUserDto {
@@ -93,21 +87,18 @@ pub struct AuthUserDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AuthHandoffRequest {
     pub code_challenge: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AuthHandoffResponse {
     pub code: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AuthExchangeRequest {
     pub code: String,
@@ -115,7 +106,6 @@ pub struct AuthExchangeRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = AuthExchangeResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthExchangeResponseDto {
@@ -124,7 +114,6 @@ pub struct AuthExchangeResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = AuthSessionResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthSessionResponseDto {
@@ -132,7 +121,6 @@ pub struct AuthSessionResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAuthTokens {
     pub id_token: String,
@@ -141,7 +129,6 @@ pub struct DesktopAuthTokens {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ModelModalities)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelModalitiesDto {
@@ -157,7 +144,6 @@ impl ModelModalitiesDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ModelOption)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelOptionDto {
@@ -173,7 +159,6 @@ pub struct ModelOptionDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ClientLimits)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientLimitsDto {
@@ -187,7 +172,6 @@ pub struct ClientLimitsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = BudgetStatus)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetStatusDto {
@@ -226,7 +210,6 @@ impl BudgetStatusDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WorkspaceRef)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRefDto {
@@ -238,7 +221,6 @@ pub struct WorkspaceRefDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = RegisterWorkspaceRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterWorkspaceRequestDto {
@@ -252,14 +234,12 @@ pub struct RegisterWorkspaceRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct WarmWorkspaceRequest {
     pub workspace_uri: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = AttachmentInput)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentInputDto {
@@ -271,7 +251,6 @@ pub struct AttachmentInputDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
     Running,
@@ -297,7 +276,6 @@ impl RunStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolIcon {
     File,
@@ -311,7 +289,6 @@ pub enum ToolIcon {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ToolDisplay)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolDisplayDto {
@@ -349,7 +326,6 @@ impl ToolDisplayDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WorkedThoughtItem)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkedThoughtItemDto {
@@ -363,7 +339,6 @@ pub struct WorkedThoughtItemDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum WorkedToolCallStatus {
     Running,
@@ -381,7 +356,6 @@ impl WorkedToolCallStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WorkedToolCallItem)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkedToolCallItemDto {
@@ -404,7 +378,6 @@ pub fn format_tool_result_value(result: Option<&Value>) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[schema(as = WorkedItem)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
@@ -441,7 +414,6 @@ impl WorkedItemDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionStatus {
     Running,
@@ -450,7 +422,6 @@ pub enum CompactionStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = TimelineBlock)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineBlockDto {
@@ -468,7 +439,6 @@ pub struct TimelineBlockDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TimelineBlockBody {
     #[serde(rename_all = "camelCase")]
@@ -548,7 +518,6 @@ impl TimelineBlockDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
     AllowOnce,
@@ -558,7 +527,6 @@ pub enum ApprovalDecision {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum InteractionStatus {
     Pending,
@@ -573,7 +541,6 @@ text_enum!(InteractionStatus {
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = Interaction)]
 #[serde(rename_all = "camelCase")]
 pub struct InteractionDto {
@@ -590,7 +557,6 @@ pub struct InteractionDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InteractionKind {
     #[serde(rename_all = "camelCase")]
@@ -622,7 +588,6 @@ impl InteractionKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = RespondInteractionRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct RespondInteractionRequestDto {
@@ -635,7 +600,6 @@ pub struct RespondInteractionRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ToolPolicy)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolPolicyDto {
@@ -646,7 +610,6 @@ pub struct ToolPolicyDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStepStatus {
     Pending,
@@ -656,7 +619,6 @@ pub enum TaskStepStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = TaskStep)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskStepDto {
@@ -666,7 +628,6 @@ pub struct TaskStepDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ThreadStatus)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadStatusDto {
@@ -676,7 +637,6 @@ pub struct ThreadStatusDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ThreadSummary)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSummaryDto {
@@ -708,7 +668,6 @@ pub struct ThreadSummaryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = RunInfo)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInfoDto {
@@ -723,7 +682,6 @@ pub struct RunInfoDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ThreadSnapshotResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSnapshotResponseDto {
@@ -735,7 +693,6 @@ pub struct ThreadSnapshotResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = CreateThreadRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateThreadRequestDto {
@@ -750,7 +707,6 @@ pub struct CreateThreadRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = UpdateThreadRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateThreadRequestDto {
@@ -763,7 +719,6 @@ pub struct UpdateThreadRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = SendPromptRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct SendPromptRequestDto {
@@ -778,7 +733,6 @@ pub struct SendPromptRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = SteerRunRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct SteerRunRequestDto {
@@ -788,7 +742,6 @@ pub struct SteerRunRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = StartRunResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRunResponseDto {
@@ -797,7 +750,6 @@ pub struct StartRunResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = BootstrapResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapResponseDto {
@@ -811,7 +763,6 @@ pub struct BootstrapResponseDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum PushPlatform {
     AndroidFcm,
@@ -821,7 +772,6 @@ pub enum PushPlatform {
 text_enum!(PushPlatform { AndroidFcm => "android_fcm", WebPush => "web_push" });
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PushSubscriptionKeys {
     pub p256dh: String,
@@ -829,7 +779,6 @@ pub struct PushSubscriptionKeys {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct WebPushSubscription {
     pub endpoint: String,
@@ -837,7 +786,6 @@ pub struct WebPushSubscription {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = PushRegisterRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct PushRegisterRequestDto {
@@ -851,7 +799,6 @@ pub struct PushRegisterRequestDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewerKind {
     Text,
@@ -864,7 +811,6 @@ pub enum ViewerKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[schema(as = TerminalClientFrame)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalClientFrameDto {
@@ -872,7 +818,6 @@ pub enum TerminalClientFrameDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[schema(as = TerminalServerFrame)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalServerFrameDto {
@@ -881,7 +826,6 @@ pub enum TerminalServerFrameDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = TranscribeTokenResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscribeTokenResponseDto {
@@ -891,7 +835,6 @@ pub struct TranscribeTokenResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = DirEntry)]
 #[serde(rename_all = "camelCase")]
 pub struct DirEntryDto {
@@ -905,7 +848,6 @@ pub struct DirEntryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = FileListResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct FileListResponseDto {
@@ -915,7 +857,6 @@ pub struct FileListResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = FileContentResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct FileContentResponseDto {
@@ -930,7 +871,6 @@ pub struct FileContentResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = FileSearchMatch)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchMatchDto {
@@ -942,7 +882,6 @@ pub struct FileSearchMatchDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = FileSearchResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchResponseDto {
@@ -951,7 +890,6 @@ pub struct FileSearchResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WebSearchArgs)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSearchArgsDto {
@@ -959,7 +897,6 @@ pub struct WebSearchArgsDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WebSearchResultItem)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSearchResultItemDto {
@@ -972,7 +909,6 @@ pub struct WebSearchResultItemDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = WebSearchResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSearchResponseDto {
@@ -983,7 +919,6 @@ pub struct WebSearchResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ComposioToolkit)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposioToolkitDto {
@@ -1000,7 +935,6 @@ pub struct ComposioToolkitDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ComposioToolkitsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposioToolkitsResponseDto {
@@ -1039,7 +973,6 @@ pub struct ComposioExecuteResponseDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ComposioConnectRequest)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposioConnectRequestDto {
@@ -1049,7 +982,6 @@ pub struct ComposioConnectRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = ComposioConnectResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposioConnectResponseDto {
@@ -1075,7 +1007,6 @@ pub struct GatewayResponsesRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[schema(as = UserEvent)]
 pub struct UserEventDto {
     pub seq: u64,
@@ -1084,7 +1015,6 @@ pub struct UserEventDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UserEventPayload {
     #[serde(rename_all = "camelCase")]

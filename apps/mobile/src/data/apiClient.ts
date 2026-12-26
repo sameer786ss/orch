@@ -2,6 +2,8 @@ import { fetch as expoFetch } from 'expo/fetch';
 import {
   OrchHttpError,
   createOrchClient,
+  isAbortError,
+  streamUserEvents,
   toOrchHttpError,
   type AuthExchangeResponseDto,
   type AuthUserDto,
@@ -23,7 +25,7 @@ import {
 } from '@orch/api-client';
 import { getClientConstants } from '@orch/api-client/pure';
 
-export { OrchHttpError };
+export { OrchHttpError, isAbortError };
 
 export type TokenProvider = (forceRefresh?: boolean) => Promise<string | null>;
 
@@ -125,61 +127,6 @@ async function parseErrorBody(res: Response): Promise<unknown> {
     return text ? JSON.parse(text) : undefined;
   } catch {
     return undefined;
-  }
-}
-
-function dispatchSseBlock(
-  rawBlock: string,
-  onEvent: (event: UserEventDto) => void,
-  onSseId?: (id: string) => void,
-): void {
-  if (!rawBlock.trim()) return;
-  let eventName = '';
-  const dataLines: string[] = [];
-
-  for (const line of rawBlock.split('\n')) {
-    if (!line || line.startsWith(':')) continue;
-    const colon = line.indexOf(':');
-    const field = colon >= 0 ? line.slice(0, colon) : line;
-    const rawValue = colon >= 0 ? line.slice(colon + 1) : '';
-    const value = rawValue.startsWith(' ') ? rawValue.slice(1) : rawValue;
-
-    if (field === 'event') {
-      eventName = value.trim();
-    } else if (field === 'data') {
-      dataLines.push(value);
-    } else if (field === 'id') {
-      const cleanId = value.trim();
-      if (cleanId && !cleanId.includes('\0')) {
-        onSseId?.(cleanId);
-      }
-    }
-  }
-
-  const data = dataLines.join('\n').trim();
-  if (!data || data === 'heartbeat' || eventName === 'heartbeat') {
-    return;
-  }
-  if (eventName === 'error') {
-    let parsedErr: unknown;
-    try {
-      parsedErr = JSON.parse(data);
-    } catch {
-      parsedErr = { error: data };
-    }
-    const status =
-      typeof (parsedErr as { status?: unknown })?.status === 'number'
-        ? (parsedErr as { status: number }).status
-        : 500;
-    throw toOrchHttpError(status, parsedErr);
-  }
-  try {
-    const parsed = JSON.parse(data) as UserEventDto;
-    if (parsed && typeof parsed === 'object' && 'type' in parsed) {
-      onEvent(parsed);
-    }
-  } catch {
-    // Ignore non-JSON proxy comments/keepalive payloads
   }
 }
 
@@ -405,73 +352,13 @@ export const orchApi = {
     lastEventId?: string | null,
     onSseId?: (id: string) => void,
   ): Promise<void> {
-    const url = `${getApiBaseUrl()}/v1/events`;
-    const openStream = async (forceRefresh: boolean) => {
-      const token = await getAccessToken(forceRefresh);
-      const headers: Record<string, string> = { Accept: 'text/event-stream' };
-      if (token) headers.Authorization = `Bearer ${token}`;
-      if (lastEventId) headers['Last-Event-ID'] = lastEventId;
-      return expoFetch(url, { headers, signal });
-    };
-
-    let res = await openStream(false);
-    if (res.status === 401 && activeTokenProvider && !signal.aborted) {
-      res = await openStream(true);
-    }
-
-    if (!res.ok) {
-      const errBody = await parseErrorBody(res as unknown as Response);
-      throw toOrchHttpError(res.status, errBody);
-    }
-    if (!res.body) {
-      throw new OrchHttpError(500, 'STREAM_UNAVAILABLE', 'Event stream body unavailable');
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const onAbort = () => {
-      void reader.cancel().catch(() => undefined);
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    let completed = false;
-    try {
-      while (!signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) {
-          completed = true;
-          break;
-        }
-        if (value) {
-          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-          let sepIdx = buffer.indexOf('\n\n');
-          while (sepIdx >= 0) {
-            const block = buffer.slice(0, sepIdx);
-            buffer = buffer.slice(sepIdx + 2);
-            dispatchSseBlock(block, onEvent, onSseId);
-            sepIdx = buffer.indexOf('\n\n');
-          }
-        }
-      }
-      buffer += decoder.decode().replace(/\r\n/g, '\n');
-      if (buffer.trim()) {
-        dispatchSseBlock(buffer, onEvent, onSseId);
-      }
-    } finally {
-      signal.removeEventListener('abort', onAbort);
-      if (!completed) {
-        void reader.cancel().catch(() => undefined);
-      }
-      reader.releaseLock();
+    const gen = await streamUserEvents(getOrchClient(), {
+      lastEventId,
+      signal,
+      onSseId,
+    });
+    for await (const ev of gen) {
+      onEvent(ev);
     }
   },
 };
-
-export function isAbortError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'))
-  );
-}

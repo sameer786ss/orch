@@ -1,19 +1,16 @@
 import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { FlashList } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { ThreadSummaryDto } from '@orch/api-client';
 import {
   OrchActionChip,
   OrchButton,
   OrchIconButton,
 } from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
-import { useIntervalTick } from '../components/Progress';
-import { confirmDeleteThread, RunRowItem } from '../components/RunList';
 import { OrchSectionLabel } from '../components/Rows';
+import { RunsList, type RunsListEntry } from '../components/RunList';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
@@ -40,22 +37,22 @@ export function WorkspaceScreen() {
   const deletingWorkspaceUri = useSessionStore((s) => s.deletingWorkspaceUri);
   const warmWorkspace = useSessionStore((s) => s.warmWorkspace);
   const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
-  const refreshWorkspaces = useSessionStore((s) => s.refreshWorkspaces);
   const bootstrap = useSessionStore((s) => s.bootstrap);
 
   const startNewChat = useChatStore((s) => s.startNewChat);
-  const deleteThread = useChatStore((s) => s.deleteThread);
 
   const [refreshing, setRefreshing] = useState(false);
-  const nowMs = useIntervalTick(true, 30_000);
 
   const workspace = useMemo(
     () => workspaces.find((w) => w.workspaceUri === workspaceUri) ?? null,
     [workspaces, workspaceUri],
   );
 
-  const wsThreads = useMemo(
-    () => threads.filter((t) => t.workspaceUri === workspaceUri),
+  const wsItems = useMemo<RunsListEntry[]>(
+    () =>
+      threads
+        .filter((t) => t.workspaceUri === workspaceUri)
+        .map((thread) => ({ kind: 'row', key: thread.id, thread })),
     [threads, workspaceUri],
   );
 
@@ -103,32 +100,16 @@ export function WorkspaceScreen() {
     });
   }, [navigation, workspace, deleting, colors.error, confirmDeleteWorkspace]);
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([refreshWorkspaces(), bootstrap(true)]);
+    await bootstrap(true);
     setRefreshing(false);
-  };
+  }, [bootstrap]);
 
   const handleNewRun = useCallback(() => {
     startNewChat(workspaceUri);
-    navigation.navigate('Chat', { workspaceUri });
+    navigation.navigate('Chat');
   }, [navigation, startNewChat, workspaceUri]);
-
-  const handleLongPress = useCallback(
-    (thread: ThreadSummaryDto) => {
-      navigation.navigate('RunActionsSheet', { thread });
-    },
-    [navigation],
-  );
-
-  const handleRequestDeleteThread = useCallback(
-    (thread: ThreadSummaryDto) => {
-      confirmDeleteThread(thread, (target) => {
-        void deleteThread(target.id);
-      });
-    },
-    [deleteThread],
-  );
 
   if (!workspace) {
     return (
@@ -158,18 +139,11 @@ export function WorkspaceScreen() {
         { backgroundColor: colors.background, paddingBottom: insets.bottom },
       ]}
     >
-      <FlashList
-        data={wsThreads}
-        keyExtractor={(item) => item.id}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleRefresh()}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-          />
-        }
-        ListHeaderComponent={
+      <RunsList
+        items={wsItems}
+        refreshing={refreshing}
+        onRefresh={() => void handleRefresh()}
+        header={
           <View style={styles.headerBlock}>
             <View
               style={[
@@ -232,16 +206,7 @@ export function WorkspaceScreen() {
             <OrchSectionLabel text="Runs in this workspace" />
           </View>
         }
-        renderItem={({ item }) => (
-          <RunRowItem
-            thread={item}
-            nowMs={nowMs}
-            onPress={() => navigation.navigate('Chat', { threadId: item.id })}
-            onLongPress={handleLongPress}
-            onRequestDelete={handleRequestDeleteThread}
-          />
-        )}
-        ListEmptyComponent={
+        empty={
           <OrchEmptyState
             glyph={Symbols.Stacks}
             title="No runs here yet"

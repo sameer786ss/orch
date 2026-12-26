@@ -181,7 +181,7 @@ export function FilesPanelContent({
             message={error}
             tone="error"
             actionLabel="Retry"
-            onAction={() => void loadWorkspaceDir(workspaceUri, requestDir)}
+            onAction={() => void loadWorkspaceDir(workspaceUri, requestDir, true)}
           />
         </View>
       ) : null}
@@ -261,7 +261,7 @@ export function FilesPanelContent({
           refreshControl={
             <RefreshControl
               refreshing={loading && entries.length > 0}
-              onRefresh={() => void loadWorkspaceDir(workspaceUri, requestDir)}
+              onRefresh={() => void loadWorkspaceDir(workspaceUri, requestDir, true)}
               tintColor={colors.primary}
               colors={[colors.primary]}
             />
@@ -283,16 +283,7 @@ export function FilesPanelContent({
               style={styles.row}
             >
               <View style={styles.rowInner}>
-                {item.isDir ? (
-                  <Symbol
-                    glyph={Symbols.FolderOpen}
-                    size={21}
-                    color={colors.primary}
-                    filled
-                  />
-                ) : (
-                  <FileIcon name={item.name} size={20} />
-                )}
+                <FileIcon name={item.name} isDir={item.isDir} size={20} />
                 <View style={styles.rowText}>
                   <Text
                     numberOfLines={1}

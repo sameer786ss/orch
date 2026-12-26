@@ -34,13 +34,16 @@ function glyphForToolIcon(icon: ToolIcon): string {
 
 const ToolCallRow = React.memo(function ToolCallRow({
   item,
+  expanded,
+  onToggleExpand,
   onOpenFile,
 }: {
   item: WorkedToolCallItemDto;
+  expanded: boolean;
+  onToggleExpand: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
   const { colors, extra } = useOrchTheme();
-  const [expanded, setExpanded] = useState(false);
 
   const statusColor =
     item.status === 'error' || item.status === 'denied'
@@ -54,6 +57,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
   const canOpenFile = Boolean(
     item.display.opensArtifact && item.display.fullPath,
   );
+  const hasResult = Boolean(item.result?.trim());
 
   return (
     <View
@@ -67,10 +71,10 @@ const ToolCallRow = React.memo(function ToolCallRow({
     >
       <Pressable
         onPress={() => {
-          if (item.result?.trim()) setExpanded((e) => !e);
+          if (hasResult) onToggleExpand(item.id);
         }}
         android_ripple={
-          item.result?.trim() ? { color: `${colors.onSurface}18`, foreground: true } : undefined
+          hasResult ? { color: `${colors.onSurface}18`, foreground: true } : undefined
         }
         style={styles.itemHeader}
       >
@@ -120,7 +124,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
           </Pressable>
         ) : null}
 
-        {item.result?.trim() ? (
+        {hasResult ? (
           <Symbol
             glyph={expanded ? Symbols.ExpandLess : Symbols.ExpandMore}
             size={18}
@@ -129,7 +133,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
         ) : null}
       </Pressable>
 
-      {expanded && Boolean(item.result?.trim()) ? (
+      {expanded && hasResult ? (
         <View style={styles.resultBox}>
           <View style={styles.resultActions}>
             <Text
@@ -167,16 +171,30 @@ export function WorkPanelContent({
   const { colors } = useOrchTheme();
   const activeThreadId = useChatStore((s) => s.activeThreadId);
   const blocks = useChatStore((s) => s.timeline.blocks);
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const toggleExpanded = React.useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
 
   const items = useMemo<WorkedItemDto[]>(() => {
     if (threadId && activeThreadId && threadId !== activeThreadId) {
       return [];
     }
-    const sorted = [...blocks].sort((a, b) => a.seq - b.seq);
-    const runWorkBlocks = sorted.filter(
-      (b): b is WorkedBlockDto =>
-        b.kind === 'worked' && (b.runId === runId || b.id === blockId),
-    );
+    const runWorkBlocks = blocks
+      .filter(
+        (b): b is WorkedBlockDto =>
+          b.kind === 'worked' && (b.runId === runId || b.id === blockId),
+      )
+      .sort((a, b) => a.seq - b.seq);
     const collected: WorkedItemDto[] = [];
     for (const b of runWorkBlocks) {
       if (b.items?.length) collected.push(...b.items);
@@ -198,6 +216,7 @@ export function WorkPanelContent({
     <FlashList
       data={items}
       keyExtractor={(item) => item.id}
+      getItemType={(item) => item.type}
       contentContainerStyle={styles.scrollContent}
       renderItem={({ item }) => {
         if (item.type === 'thought') {
@@ -235,7 +254,14 @@ export function WorkPanelContent({
             </View>
           );
         }
-        return <ToolCallRow item={item} onOpenFile={onOpenFile} />;
+        return (
+          <ToolCallRow
+            item={item}
+            expanded={expandedIds.has(item.id)}
+            onToggleExpand={toggleExpanded}
+            onOpenFile={onOpenFile}
+          />
+        );
       }}
     />
   );

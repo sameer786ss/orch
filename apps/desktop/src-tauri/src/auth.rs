@@ -4,14 +4,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::Utc;
-use orch_client::auth_http::{
-    RefreshTokenError, client_error_to_orch_error, exchange_auth_code_with_server,
-    refresh_firebase_id_token, sign_in_with_firebase_custom_token,
-};
-use orch_client::pkce::{build_auth_authorize_url, create_pkce_pair};
 use orch_protocol::{
     AuthUserDto, DEFAULT_CLOUD_API_URL, DEFAULT_WEB_APP_URL, DesktopAuthTokens, OrchError,
     OrchResult,
+};
+
+use crate::auth_client::{
+    RefreshTokenError, build_auth_authorize_url, create_pkce_pair, exchange_auth_code_with_server,
+    refresh_firebase_id_token, sign_in_with_firebase_custom_token,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -211,7 +211,7 @@ impl DesktopAuthVault {
         self.close_loopback().await;
         self.api_key()?;
 
-        let pkce = create_pkce_pair().map_err(client_error_to_orch_error)?;
+        let pkce = create_pkce_pair()?;
         let expected_state = pkce.state;
         let verifier = pkce.verifier;
         let challenge = pkce.challenge;
@@ -241,8 +241,7 @@ impl DesktopAuthVault {
             &challenge,
             &expected_state,
             "desktop",
-        )
-        .map_err(client_error_to_orch_error)?;
+        )?;
         *self.loopback.lock().await = Some(listener);
         Ok(auth_url)
     }
@@ -263,11 +262,9 @@ impl DesktopAuthVault {
         };
 
         let exchanged = exchange_auth_code_with_server(&self.http, DEFAULT_CLOUD_API_URL, code, &code_verifier)
-            .await
-            .map_err(client_error_to_orch_error)?;
+            .await?;
         let fb = sign_in_with_firebase_custom_token(&self.http, self.api_key()?, &exchanged.custom_token)
-            .await
-            .map_err(client_error_to_orch_error)?;
+            .await?;
 
         if self.epoch() != epoch {
             return Ok(());

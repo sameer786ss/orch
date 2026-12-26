@@ -1,12 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-import { FlashList, type ViewToken } from '@shopify/flash-list';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -22,8 +15,7 @@ import {
   type ArtifactRequest,
 } from '../data/artifactLoader';
 import { FileIcon } from '../icons/FileIcon';
-import { Symbol, Symbols } from '../icons/Symbols';
-import { OrchNative, type PdfPageDimension } from '../native/OrchNative';
+import { Symbols } from '../icons/Symbols';
 import {
   OrchDimens,
   OrchShapes,
@@ -141,165 +133,6 @@ function ZoomableStage({ children }: { children: React.ReactNode }) {
           {children}
         </Animated.View>
       </GestureDetector>
-    </View>
-  );
-}
-
-function PdfPageRow({
-  fileUri,
-  pageIndex,
-  aspectRatio,
-  targetWidth,
-}: {
-  fileUri: string;
-  pageIndex: number;
-  aspectRatio: number;
-  targetWidth: number;
-}) {
-  const { colors } = useOrchTheme();
-  const [renderedUri, setRenderedUri] = useState<string | null>(null);
-  const [renderError, setRenderError] = useState(false);
-  const pageHeight = Math.max(120, Math.round(targetWidth / Math.max(0.2, aspectRatio)));
-
-  useEffect(() => {
-    let cancelled = false;
-    setRenderedUri(null);
-    setRenderError(false);
-    void OrchNative.renderPdfPage(fileUri, pageIndex, Math.round(targetWidth * 2))
-      .then((uri) => {
-        if (!cancelled) setRenderedUri(uri);
-      })
-      .catch(() => {
-        if (!cancelled) setRenderError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [fileUri, pageIndex, targetWidth]);
-
-  return (
-    <View
-      style={[
-        styles.pdfPageBox,
-        {
-          width: targetWidth,
-          height: pageHeight,
-          backgroundColor: colors.surfaceContainerLow,
-        },
-      ]}
-    >
-      {renderedUri ? (
-        <Image
-          source={{ uri: renderedUri }}
-          contentFit="contain"
-          style={styles.fullImage}
-        />
-      ) : renderError ? (
-        <View style={styles.pdfError}>
-          <Symbol glyph={Symbols.Error} size={22} color={colors.error} />
-          <Text style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}>
-            Unable to render page {pageIndex + 1}
-          </Text>
-        </View>
-      ) : (
-        <OrchCenteredLoader />
-      )}
-    </View>
-  );
-}
-
-function PdfViewer({ fileUri }: { fileUri: string }) {
-  const { colors } = useOrchTheme();
-  const { width } = useWindowDimensions();
-  const [pages, setPages] = useState<PdfPageDimension[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [currentPage, setCurrentPage] = useState(1);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setCurrentPage(1);
-    void OrchNative.getPdfInfo(fileUri)
-      .then((info) => {
-        if (!cancelled) {
-          setPages(info.pages);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to open PDF');
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [fileUri]);
-
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 45 }).current;
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: Array<ViewToken<PdfPageDimension>> }) => {
-      const first = viewableItems[0];
-      if (first?.index != null) {
-        setCurrentPage(first.index + 1);
-      }
-    },
-    [],
-  );
-
-  if (loading) return <OrchCenteredLoader />;
-  if (error) {
-    return (
-      <View style={styles.padded}>
-        <OrchNotice message={error} tone="error" />
-      </View>
-    );
-  }
-
-  const targetWidth = Math.max(240, Math.min(720, width - 32));
-
-  return (
-    <View style={styles.flex}>
-      <ZoomableStage>
-        <View style={styles.flexFull}>
-          <FlashList
-            data={pages}
-            keyExtractor={(_, idx) => String(idx)}
-            contentContainerStyle={styles.pdfList}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
-            renderItem={({ item, index }) => (
-              <PdfPageRow
-                fileUri={fileUri}
-                pageIndex={index}
-                aspectRatio={item.aspectRatio}
-                targetWidth={targetWidth}
-              />
-            )}
-          />
-        </View>
-      </ZoomableStage>
-
-      {pages.length > 1 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.pagePill,
-            { backgroundColor: colors.surfaceContainerHighest },
-          ]}
-        >
-          <Text
-            style={[
-              OrchTextStyles.LabelSmallTabular,
-              { color: colors.onSurface },
-            ]}
-          >
-            {currentPage} / {pages.length}
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -443,8 +276,6 @@ export function ArtifactPanelContent({
             />
           </ZoomableStage>
         </View>
-      ) : content?.kind === 'Pdf' ? (
-        <PdfViewer fileUri={content.fileUri} />
       ) : content?.kind === 'Markdown' ? (
         <ScrollView contentContainerStyle={styles.markdownPad}>
           <ChatMarkdown
@@ -516,10 +347,6 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  flexFull: {
-    flex: 1,
-    width: '100%',
-  },
   padded: {
     padding: OrchDimens.PageGutter,
   },
@@ -552,31 +379,6 @@ const styles = StyleSheet.create({
   fullImage: {
     width: '100%',
     height: '100%',
-  },
-  pdfList: {
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-  },
-  pdfPageBox: {
-    borderRadius: OrchShapes.medium,
-    overflow: 'hidden',
-    alignSelf: 'center',
-    marginBottom: 12,
-  },
-  pdfError: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    padding: 16,
-  },
-  pagePill: {
-    position: 'absolute',
-    bottom: 14,
-    alignSelf: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: OrchShapes.extraExtraLarge,
   },
   markdownPad: {
     padding: OrchDimens.PageGutter,

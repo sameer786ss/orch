@@ -11,13 +11,20 @@ import { WorkPanelContent } from '../components/chat/WorkPanelContent';
 import { FilesPanelContent } from '../components/sheets/FilesPanelContent';
 import { TerminalPanelContent } from '../components/sheets/TerminalPanelContent';
 import { useChatStore } from '../data/chatStore';
+import { resolveChatWorkspaceUriSnapshot } from '../data/selectors';
 import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
 import type { InspectorTarget, RootStackParamList } from '../navigation/types';
 import { TerminalBackground, TerminalForeground } from '../theme/colors';
-import { useOrchTheme } from '../theme/theme';
+import { OrchDimens, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 import { workspaceDisplayName } from '../utils/workspaceDisplay';
+
+export function insertChatMention(filePath: string): void {
+  const cur = useChatStore.getState().promptText;
+  const sep = cur && !cur.endsWith(' ') && !cur.endsWith('\n') ? ' ' : '';
+  useChatStore.getState().setPromptText(`${cur}${sep}@${filePath} `);
+}
 
 export function inspectorHeaderMeta(
   target: InspectorTarget,
@@ -77,13 +84,13 @@ export function InspectorPanelBody({
           blockId={target.blockId}
           threadId={target.threadId}
           onOpenFile={(path, title) => {
-            const wsUri =
-              useChatStore.getState().draftWorkspaceUri ??
-              useSessionStore.getState().activeWorkspaceUri ??
-              null;
             onOpenArtifact({
               type: 'artifact',
-              request: { path, title, workspaceUri: wsUri },
+              request: {
+                path,
+                title,
+                workspaceUri: resolveChatWorkspaceUriSnapshot(),
+              },
               allowMention,
             });
           }}
@@ -106,6 +113,88 @@ export function InspectorPanelBody({
         />
       );
   }
+}
+
+export function DockedInspectorPane({
+  target,
+  workspaceName,
+  canGoBack,
+  onBack,
+  onClose,
+  onOpenArtifact,
+  onMentionPath,
+}: {
+  target: InspectorTarget;
+  workspaceName: string | undefined;
+  canGoBack: boolean;
+  onBack: () => void;
+  onClose: () => void;
+  onOpenArtifact: (nextTarget: InspectorTarget) => void;
+  onMentionPath: (path: string) => void;
+}) {
+  const { colors } = useOrchTheme();
+  const isTerminal = target.type === 'terminal';
+  const meta = inspectorHeaderMeta(target, workspaceName);
+  const fg = isTerminal ? TerminalForeground : colors.onSurface;
+  const subFg = isTerminal ? '#A9A29C' : colors.onSurfaceVariant;
+
+  return (
+    <View
+      style={[
+        styles.dockedPane,
+        {
+          borderLeftColor: colors.outlineVariant,
+          backgroundColor: isTerminal ? TerminalBackground : colors.background,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.dockedHeader,
+          {
+            borderBottomColor: isTerminal
+              ? 'rgba(255,255,255,0.08)'
+              : colors.outlineVariant,
+          },
+        ]}
+      >
+        {canGoBack ? (
+          <OrchIconButton
+            glyph={Symbols.ArrowBack}
+            size="extra-small"
+            color={fg}
+            accessibilityLabel="Back in inspector"
+            onPress={onBack}
+          />
+        ) : null}
+        <View style={styles.dockedTitleWrap}>
+          <Text numberOfLines={1} style={[OrchTextStyles.titleSmall, { color: fg }]}>
+            {meta.title}
+          </Text>
+          {meta.subtitle ? (
+            <Text numberOfLines={1} style={[OrchTextStyles.bodySmall, { color: subFg }]}>
+              {meta.subtitle}
+            </Text>
+          ) : null}
+        </View>
+        <OrchIconButton
+          glyph={Symbols.Close}
+          size="extra-small"
+          color={fg}
+          accessibilityLabel="Close panel"
+          onPress={onClose}
+        />
+      </View>
+      <View style={styles.body}>
+        <InspectorPanelBody
+          target={target}
+          allowMention
+          onOpenArtifact={onOpenArtifact}
+          onMentionPath={onMentionPath}
+        />
+      </View>
+    </View>
+  );
 }
 
 export function InspectorScreen() {
@@ -189,9 +278,7 @@ export function InspectorScreen() {
   ]);
 
   const handleMentionPath = (path: string) => {
-    const cur = useChatStore.getState().promptText;
-    const sep = cur && !cur.endsWith(' ') && !cur.endsWith('\n') ? ' ' : '';
-    useChatStore.getState().setPromptText(`${cur}${sep}@${path} `);
+    insertChatMention(path);
     if (hasChatInStack) {
       navigation.popTo('Chat');
     } else {
@@ -228,5 +315,21 @@ const styles = StyleSheet.create({
   },
   headerTitleWrap: {
     maxWidth: 220,
+  },
+  dockedPane: {
+    width: OrchDimens.SupportingPaneWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+  },
+  dockedHeader: {
+    height: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  dockedTitleWrap: {
+    flex: 1,
+    paddingHorizontal: 4,
   },
 });

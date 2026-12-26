@@ -84,9 +84,9 @@ function readEngineState(engine: PureTimelineEngine | undefined): TimelineSnapsh
   if (!engine) return EMPTY_TIMELINE;
   return {
     threadId: engine.threadId,
-    blocks: [...engine.blocks],
+    blocks: engine.blocks,
     activeRun: engine.activeRun,
-    pendingInteractions: [...engine.pendingInteractions],
+    pendingInteractions: engine.pendingInteractions,
     taskStatus: engine.taskStatus,
     promptTokens: engine.promptTokens,
     cachedTokens: engine.cachedTokens,
@@ -118,7 +118,6 @@ export interface ChatState {
   activeThreadLoading: boolean;
   activeThreadError: string | null;
   runError: string | null;
-  draftWorkspaceUri: string | null;
   draftModelId: string | null;
   draftThinkingLevel: ThinkingLevel | null;
   timeline: TimelineSnapshotState;
@@ -132,7 +131,6 @@ export interface ChatState {
 
   openThread(threadId: string, force?: boolean): Promise<void>;
   startNewChat(workspaceUri?: string | null): void;
-  setDraftWorkspace(workspaceUri: string): Promise<void>;
   setThreadModelAndThinking(modelId: string, thinking: ThinkingLevel): Promise<void>;
   setPromptText(text: string): void;
   attachFile(file: {
@@ -162,7 +160,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeThreadLoading: false,
   activeThreadError: null,
   runError: null,
-  draftWorkspaceUri: null,
   draftModelId: null,
   draftThinkingLevel: null,
   timeline: EMPTY_TIMELINE,
@@ -191,15 +188,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
 
     const prevDraftKey = draftKeyFor(prev.activeThreadId);
-    const nextDrafts = sameThread
-      ? prev.draftsByThread
-      : {
+    let nextDrafts = prev.draftsByThread;
+    if (!sameThread) {
+      const hasPrevDraft =
+        prev.promptText.length > 0 || prev.attachments.length > 0;
+      if (hasPrevDraft) {
+        nextDrafts = {
           ...prev.draftsByThread,
           [prevDraftKey]: {
             text: prev.promptText,
             attachments: prev.attachments,
           },
         };
+      } else if (prevDraftKey in prev.draftsByThread) {
+        const { [prevDraftKey]: _, ...rest } = prev.draftsByThread;
+        nextDrafts = rest;
+      }
+    }
     const restoredDraft = sameThread
       ? { text: prev.promptText, attachments: prev.attachments }
       : (nextDrafts[cleanId] ?? { text: '', attachments: [] });
@@ -294,22 +299,33 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const prev = get();
     const session = useSessionStore.getState();
     const prevDraftKey = draftKeyFor(prev.activeThreadId);
-    const nextDrafts =
-      prev.activeThreadId != null
-        ? {
-            ...prev.draftsByThread,
-            [prevDraftKey]: {
-              text: prev.promptText,
-              attachments: prev.attachments,
-            },
-          }
-        : prev.draftsByThread;
+    let nextDrafts = prev.draftsByThread;
+    if (prev.activeThreadId != null) {
+      const hasPrevDraft =
+        prev.promptText.length > 0 || prev.attachments.length > 0;
+      if (hasPrevDraft) {
+        nextDrafts = {
+          ...prev.draftsByThread,
+          [prevDraftKey]: {
+            text: prev.promptText,
+            attachments: prev.attachments,
+          },
+        };
+      } else if (prevDraftKey in prev.draftsByThread) {
+        const { [prevDraftKey]: _, ...rest } = prev.draftsByThread;
+        nextDrafts = rest;
+      }
+    }
 
     const resolvedWs =
       workspaceUri ??
       session.activeWorkspaceUri ??
       session.workspaces[0]?.workspaceUri ??
       null;
+
+    if (workspaceUri !== undefined && workspaceUri !== session.activeWorkspaceUri) {
+      void session.setActiveWorkspaceUri(resolvedWs);
+    }
 
     set({
       conversationKey: nextConversationKey(),
@@ -318,7 +334,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeThreadError: null,
       runError: null,
       pendingSend: null,
-      draftWorkspaceUri: resolvedWs,
       draftModelId: session.defaultModelId,
       draftThinkingLevel: session.thinkingEffort,
       timeline: EMPTY_TIMELINE,
@@ -330,12 +345,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (resolvedWs) {
       void useWorkspaceFilesStore.getState().loadWorkspaceIndex(resolvedWs);
     }
-  },
-
-  async setDraftWorkspace(workspaceUri) {
-    set({ draftWorkspaceUri: workspaceUri });
-    await useSessionStore.getState().setActiveWorkspaceUri(workspaceUri);
-    void useWorkspaceFilesStore.getState().loadWorkspaceIndex(workspaceUri);
   },
 
   async setThreadModelAndThinking(modelId, thinking) {
@@ -415,7 +424,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const startConvKey = state.conversationKey;
     const expectedThreadId = state.activeThreadId;
-    const attachmentInputs = toAttachmentInputs(pendingAttachments);
     const optimisticSend: PendingSendMessage = {
       key: `opt_${Date.now()}`,
       text: text || 'See attached files.',
@@ -436,6 +444,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
 
     try {
+      const attachmentInputs =
+        pendingAttachments.length > 0
+          ? await toAttachmentInputs(pendingAttachments)
+          : [];
       const session = useSessionStore.getState();
       let threadId = expectedThreadId;
       const modelId = state.draftModelId ?? session.defaultModelId;
@@ -443,7 +455,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
       if (!threadId) {
         const wsUri =
-          state.draftWorkspaceUri ??
           session.activeWorkspaceUri ??
           session.workspaces[0]?.workspaceUri ??
           null;
@@ -614,18 +625,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({ timeline: snapshot, runError: nextRunError });
     }
 
-    useSessionStore.getState().patchThread(targetThreadId, (t) => ({
-      ...t,
-      activeRunId: snapshot.activeRun?.id ?? null,
-      activeRunStatus: snapshot.activeRun?.status ?? null,
-      taskStatus: snapshot.taskStatus ?? t.taskStatus,
-      lastPromptTokens: snapshot.promptTokens || t.lastPromptTokens,
-      lastCachedTokens: snapshot.cachedTokens ?? t.lastCachedTokens,
-      updatedAt:
-        ev.type === 'run_started' || ev.type === 'run_finished'
-          ? new Date().toISOString()
-          : t.updatedAt,
-    }));
+    if (
+      ev.type === 'run_started' ||
+      ev.type === 'run_finished' ||
+      ev.type === 'interaction_required' ||
+      ev.type === 'interaction_resolved' ||
+      ev.type === 'usage_updated' ||
+      ev.type === 'status_updated'
+    ) {
+      useSessionStore.getState().patchThread(targetThreadId, (t) => ({
+        ...t,
+        activeRunId: snapshot.activeRun?.id ?? null,
+        activeRunStatus: snapshot.activeRun?.status ?? null,
+        taskStatus: snapshot.taskStatus ?? t.taskStatus,
+        lastPromptTokens: snapshot.promptTokens || t.lastPromptTokens,
+        lastCachedTokens: snapshot.cachedTokens ?? t.lastCachedTokens,
+        updatedAt:
+          ev.type === 'run_started' || ev.type === 'run_finished'
+            ? new Date().toISOString()
+            : t.updatedAt,
+      }));
+    }
   },
 
   clearIfActiveThread(threadId) {
@@ -661,7 +681,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeThreadError: null,
       runError: null,
       pendingSend: null,
-      draftWorkspaceUri: null,
       draftModelId: null,
       draftThinkingLevel: null,
       timeline: EMPTY_TIMELINE,

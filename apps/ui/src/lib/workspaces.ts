@@ -4,7 +4,7 @@ import type {
   ThreadSummaryDto,
   WorkspaceRefDto,
 } from "@orch/api-client";
-import { getClientConstants } from "@orch/api-client/core";
+import { getClientConstants } from "@orch/api-client/pure";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";

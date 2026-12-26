@@ -7,7 +7,7 @@ import {
   formatTokens,
   formatUsd,
   toRelativeWorkspacePath,
-} from "@orch/api-client/core";
+} from "@orch/api-client/pure";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
 

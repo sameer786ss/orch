@@ -112,7 +112,7 @@ export function TerminalPanelContent({
         };
         if (msg.type === 'ready') {
           readyRef.current = true;
-          const buffered = useTerminalStore.getState().buffer;
+          const buffered = useTerminalStore.getState().getBufferedOutput();
           if (buffered) {
             writeChunkToWebView(buffered);
           }

@@ -1,4 +1,4 @@
-import { basenameOfPath, fileExt } from "@orch/api-client/core";
+import { basenameOfPath, fileExt } from "@orch/api-client/pure";
 import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { LanguageRegistration, TokensResult } from "shiki";

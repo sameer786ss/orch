@@ -1,7 +1,5 @@
-import type { TerminalClientFrameDto, TerminalServerFrameDto } from "@orch/api-client";
+import { openTerminalWebSocket, type TerminalSocketHandle } from "@orch/api-client";
 import type { TerminalEvent } from "./types";
-
-const UTF8_ENCODER = new TextEncoder();
 
 export interface TerminalConnectionOptions {
   baseUrl: string;
@@ -12,7 +10,7 @@ export interface TerminalConnectionOptions {
 }
 
 export function createWebSocketTerminalTransport() {
-  const active = new Map<string, WebSocket>();
+  const active = new Map<string, TerminalSocketHandle>();
 
   return {
     async open(
@@ -20,100 +18,65 @@ export function createWebSocketTerminalTransport() {
       opts: TerminalConnectionOptions,
       onEvent: (ev: TerminalEvent) => void,
     ): Promise<void> {
-      const wsBase = opts.baseUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-      const url = new URL(`${wsBase}/v1/terminal/ws`);
-      if (opts.token) {
-        url.searchParams.set("token", opts.token);
-      }
-      url.searchParams.set("workspaceUri", opts.workspaceUri);
-      url.searchParams.set("cols", String(opts.cols));
-      url.searchParams.set("rows", String(opts.rows));
-
-      const ws = new WebSocket(url.toString());
-      ws.binaryType = "arraybuffer";
-      active.set(termId, ws);
-
-      const decoder = new TextDecoder("utf-8", { fatal: false });
-      let opened = false;
-      let exited = false;
-
       await new Promise<void>((resolve, reject) => {
-        const settleReject = (message: string) => {
-          if (active.get(termId) === ws) {
-            active.delete(termId);
-          }
-          reject(new Error(message));
-        };
-
-        ws.onopen = () => {
-          opened = true;
-          resolve();
-        };
-        ws.onerror = () => {
-          if (!opened) {
-            settleReject("Terminal WebSocket connection failed");
-          } else {
-            onEvent({ type: "error", message: "Terminal WebSocket error" });
-          }
-        };
-        ws.onmessage = (ev) => {
-          if (ev.data instanceof ArrayBuffer) {
-            const text = decoder.decode(ev.data, { stream: true });
-            if (text) onEvent({ type: "data", data: text });
-          } else if (typeof ev.data === "string") {
-            try {
-              const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
-              if (frame.type === "exit") {
-                exited = true;
-                const trailing = decoder.decode();
-                if (trailing) onEvent({ type: "data", data: trailing });
-                onEvent({ type: "exit", code: frame.code });
-              } else if (frame.type === "error") {
-                onEvent({ type: "error", message: frame.message });
-              }
-            } catch {
-              onEvent({ type: "data", data: ev.data });
+        let settled = false;
+        const handle = openTerminalWebSocket({
+          baseUrl: opts.baseUrl,
+          workspaceUri: opts.workspaceUri,
+          cols: opts.cols,
+          rows: opts.rows,
+          token: opts.token,
+          authInQuery: true,
+          onOpen: () => {
+            settled = true;
+            resolve();
+          },
+          onData: (data) => {
+            onEvent({ type: "data", data });
+          },
+          onExit: (code) => {
+            onEvent({ type: "exit", code });
+          },
+          onError: (message, opened) => {
+            if (!opened && !settled) {
+              settled = true;
+              if (active.get(termId) === handle) active.delete(termId);
+              reject(new Error(message));
+            } else {
+              onEvent({ type: "error", message: "Terminal WebSocket error" });
             }
-          }
-        };
-        ws.onclose = () => {
-          if (active.get(termId) === ws) {
-            active.delete(termId);
-          }
-          if (!opened) {
-            settleReject("Terminal WebSocket closed before connecting");
-            return;
-          }
-          const trailing = decoder.decode();
-          if (trailing) onEvent({ type: "data", data: trailing });
-          if (!exited) {
-            exited = true;
-            onEvent({ type: "exit", code: null });
-          }
-        };
+          },
+          onClose: ({ opened, exited }) => {
+            if (active.get(termId) === handle) {
+              active.delete(termId);
+            }
+            if (!opened && !settled) {
+              settled = true;
+              reject(new Error("Terminal WebSocket closed before connecting"));
+              return;
+            }
+            if (!exited) {
+              onEvent({ type: "exit", code: null });
+            }
+          },
+        });
+        active.set(termId, handle);
       });
     },
 
     write(termId: string, data: string): void {
-      const ws = active.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(UTF8_ENCODER.encode(data));
-      }
+      active.get(termId)?.write(data);
     },
 
     resize(termId: string, cols: number, rows: number): void {
-      const ws = active.get(termId);
-      if (ws?.readyState === WebSocket.OPEN) {
-        const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
-        ws.send(JSON.stringify(frame));
-      }
+      active.get(termId)?.resize(cols, rows);
     },
 
     close(termId: string): void {
-      const ws = active.get(termId);
-      if (!ws) return;
+      const handle = active.get(termId);
+      if (!handle) return;
       active.delete(termId);
-      ws.close();
+      handle.close();
     },
   };
 }
