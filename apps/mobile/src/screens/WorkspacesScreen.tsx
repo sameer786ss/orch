@@ -120,7 +120,7 @@ export function WorkspacesScreen({
                       </View>
                     ) : (
                       <OrchTile
-                        glyph={Symbols.Folder}
+                        glyph={Symbols.DeployedCode}
                         color={colors.primary}
                         size={40}
                       />
@@ -168,7 +168,7 @@ export function WorkspacesScreen({
         }}
         ListEmptyComponent={
           <OrchEmptyState
-            glyph={Symbols.Folder}
+            glyph={Symbols.DeployedCode}
             title="No workspaces yet"
             subtitle="Create a cloud sandbox or clone a GitHub repository."
             actionLabel="New workspace"

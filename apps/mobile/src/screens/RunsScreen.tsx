@@ -130,7 +130,7 @@ export function RunsScreen({
         )}
         ListEmptyComponent={
           <OrchEmptyState
-            glyph={Symbols.Forum}
+            glyph={Symbols.Stacks}
             title={filter === 'active' ? 'No active runs' : 'No runs yet'}
             subtitle={
               filter === 'active'

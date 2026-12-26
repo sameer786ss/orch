@@ -100,7 +100,7 @@ export function AccountSheet({
               value={themeMode}
               onChange={(next: ThemeMode) => void setThemeMode(next)}
               options={[
-                { value: 'system', label: 'Auto', glyph: Symbols.BrightnessAuto },
+                { value: 'system', label: 'Auto', glyph: Symbols.Contrast },
                 { value: 'light', label: 'Light', glyph: Symbols.LightMode },
                 { value: 'dark', label: 'Dark', glyph: Symbols.DarkMode },
               ]}
@@ -120,7 +120,7 @@ export function AccountSheet({
               }}
               style={styles.menuRow}
             >
-              <Symbol glyph={Symbols.BarChart} size={20} color={colors.onSurface} />
+              <Symbol glyph={Symbols.Memory} size={20} color={colors.onSurface} />
               <Text
                 style={[
                   OrchTextStyles.bodyLarge,
@@ -216,7 +216,7 @@ export function AccountSheet({
               style={styles.menuRow}
             >
               <Symbol
-                glyph={Symbols.Downloading}
+                glyph={Symbols.Download}
                 size={20}
                 color={manifest ? colors.primary : colors.onSurface}
               />

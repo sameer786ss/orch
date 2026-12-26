@@ -77,8 +77,8 @@ export function AuthScreen() {
             shape="round"
             loading={signingIn}
             disabled={signingIn}
-            buttonColor={colors.primary}
-            textColor={colors.onPrimary}
+            buttonColor={colors.inverseSurface}
+            textColor={colors.inverseOnSurface}
             onPress={() => void signIn()}
             icon={() => <GoogleLogoIcon size={18} />}
             style={styles.signInBtn}

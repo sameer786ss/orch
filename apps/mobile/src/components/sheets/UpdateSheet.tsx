@@ -80,7 +80,7 @@ export function UpdateSheet() {
           {status === 'ready' || status === 'needs_permission' ? (
             <OrchButton
               label="Install update"
-              glyph={Symbols.Downloading}
+              glyph={Symbols.Download}
               onPress={() => void triggerInstall()}
             />
           ) : status === 'error' ? (
@@ -98,7 +98,7 @@ export function UpdateSheet() {
                     ? 'Installing…'
                     : 'Download & install'
               }
-              glyph={Symbols.Downloading}
+              glyph={Symbols.Download}
               loading={status === 'downloading' || status === 'installing'}
               disabled={status === 'downloading' || status === 'installing'}
               onPress={() => void startDownload(false)}

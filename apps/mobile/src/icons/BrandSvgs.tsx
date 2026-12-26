@@ -34,3 +34,14 @@ export function GoogleLogoIcon({ size = 20 }: { size?: number }) {
     </Svg>
   );
 }
+
+export function CameraIcon({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        fill={color}
+        d="M9.4 4 7.7 6H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-3.7l-1.7-2H9.4ZM12 17a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-2a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"
+      />
+    </Svg>
+  );
+}

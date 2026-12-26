@@ -164,7 +164,7 @@ export function WorkspaceScreen({
         )}
         ListEmptyComponent={
           <OrchEmptyState
-            glyph={Symbols.Forum}
+            glyph={Symbols.Stacks}
             title="No runs here yet"
             subtitle="Start a run in this workspace to inspect or edit files."
             actionLabel="Start run"

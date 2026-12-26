@@ -162,7 +162,7 @@ function renderInlineTokens(
         return '\n';
       case 'strong':
         return (
-          <Text key={key} style={{ fontWeight: '700' }}>
+          <Text key={key} style={OrchTextStyles.BoldInline}>
             {renderInlineTokens((token as Tokens.Strong).tokens, colors, extra, key)}
           </Text>
         );

@@ -18,9 +18,9 @@ function glyphForToolIcon(icon: ToolIcon): string {
     case 'search':
       return Symbols.Search;
     case 'folder':
-      return Symbols.Folder;
+      return Symbols.FolderOpen;
     case 'globe':
-      return Symbols.Public;
+      return Symbols.Language;
     case 'book':
       return Symbols.Description;
     case 'cpu':
@@ -175,7 +175,7 @@ export function WorkPanelContent({
   if (items.length === 0) {
     return (
       <OrchEmptyState
-        glyph={Symbols.Psychology}
+        glyph={Symbols.Lightbulb}
         title="No activity yet"
         subtitle="Steps and tool output appear here as the run executes."
       />
@@ -196,7 +196,7 @@ export function WorkPanelContent({
             >
               <View style={styles.thoughtHeader}>
                 <Symbol
-                  glyph={Symbols.Psychology}
+                  glyph={Symbols.Lightbulb}
                   size={16}
                   color={colors.onSurfaceVariant}
                 />

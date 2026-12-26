@@ -98,7 +98,7 @@ export function WorkspacePickerSheet({
                     </View>
                   ) : (
                     <OrchTile
-                      glyph={Symbols.Folder}
+                      glyph={Symbols.FolderOpen}
                       color={colors.primary}
                       size={38}
                     />

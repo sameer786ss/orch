@@ -48,7 +48,7 @@ export function HomeTopBar({
       <View style={styles.topActions}>
         {hasUpdate && onOpenUpdates ? (
           <OrchIconButton
-            glyph={Symbols.Downloading}
+            glyph={Symbols.Download}
             variant="tonal"
             color={colors.primary}
             accessibilityLabel="App update available"
@@ -148,6 +148,16 @@ export function LauncherPill({
   );
 }
 
+const HOME_TABS: Array<{
+  key: HomeTab;
+  title: string;
+  glyph: string;
+}> = [
+  { key: 'runs', title: 'Runs', glyph: Symbols.Stacks },
+  { key: 'workspaces', title: 'Workspaces', glyph: Symbols.DeployedCode },
+  { key: 'connectors', title: 'Apps', glyph: Symbols.Extension },
+];
+
 export function OrchTabBar({
   activeTab,
   onSelectTab,
@@ -157,21 +167,11 @@ export function OrchTabBar({
 }) {
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
-  const routes: Array<{
-    key: HomeTab;
-    title: string;
-    glyph: string;
-  }> = [
-    { key: 'runs', title: 'Runs', glyph: Symbols.Forum },
-    { key: 'workspaces', title: 'Workspaces', glyph: Symbols.Folder },
-    { key: 'connectors', title: 'Apps', glyph: Symbols.Extension },
-  ];
-
-  const index = Math.max(0, routes.findIndex((r) => r.key === activeTab));
+  const index = Math.max(0, HOME_TABS.findIndex((r) => r.key === activeTab));
 
   return (
     <NavigationBar
-      navigationState={{ index, routes }}
+      navigationState={{ index, routes: HOME_TABS }}
       onTabPress={({ route }) => onSelectTab(route.key as HomeTab)}
       style={[
         styles.navBar,
@@ -185,7 +185,7 @@ export function OrchTabBar({
       activeIndicatorStyle={{ backgroundColor: colors.primaryContainer }}
       renderIcon={({ route, focused }) => (
         <Symbol
-          glyph={(route as (typeof routes)[number]).glyph}
+          glyph={(route as (typeof HOME_TABS)[number]).glyph}
           size={22}
           filled={focused}
           color={focused ? colors.primary : colors.onSurfaceVariant}
@@ -197,8 +197,8 @@ export function OrchTabBar({
             OrchTextStyles.labelSmall,
             {
               color: focused ? colors.onSurface : colors.onSurfaceVariant,
-              fontWeight: focused ? '600' : '500',
-            },
+              fontVariationSettings: focused ? "'wght' 600" : "'wght' 500",
+            } as object,
           ]}
         >
           {route.title}

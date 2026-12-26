@@ -7,6 +7,7 @@ import { OrchTile } from '../Identity';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
 import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
+import { CameraIcon } from '../../icons/BrandSvgs';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
@@ -148,7 +149,14 @@ export function AttachmentSheet({
           style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
         >
           <Pressable onPress={() => void handleCamera()} style={styles.tileTap}>
-            <OrchTile glyph={Symbols.PhotoCamera} color={colors.primary} size={44} />
+            <View
+              style={[
+                styles.cameraTile,
+                { backgroundColor: `${colors.primary}1F` },
+              ]}
+            >
+              <CameraIcon size={22} color={colors.primary} />
+            </View>
             <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
               Camera
             </Text>
@@ -162,7 +170,7 @@ export function AttachmentSheet({
           style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
         >
           <Pressable onPress={() => void handlePhotos()} style={styles.tileTap}>
-            <OrchTile glyph={Symbols.Image} color={colors.secondary} size={44} />
+            <OrchTile glyph={Symbols.PhotoLibrary} color={colors.secondary} size={44} />
             <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
               Photos
             </Text>
@@ -229,6 +237,13 @@ const styles = StyleSheet.create({
   },
   tileDisabled: {
     opacity: 0.45,
+  },
+  cameraTile: {
+    width: 44,
+    height: 44,
+    borderRadius: OrchShapes.medium,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tileTap: {
     alignItems: 'center',

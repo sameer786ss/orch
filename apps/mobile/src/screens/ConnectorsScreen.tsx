@@ -17,6 +17,28 @@ import { stackPosition, stackShape } from '../utils/stackShapes';
 
 type ConnectorFilter = 'all' | 'connected';
 
+function ToolkitLogo({ logo, primaryColor, bgColor }: { logo?: string | null; primaryColor: string; bgColor: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [logo]);
+
+  if (!logo || failed) {
+    return (
+      <OrchTile glyph={Symbols.Extension} color={primaryColor} size={40} />
+    );
+  }
+
+  return (
+    <Image
+      source={{ uri: logo }}
+      contentFit="contain"
+      onError={() => setFailed(true)}
+      style={[styles.logoImg, { backgroundColor: bgColor }]}
+    />
+  );
+}
+
 export function ConnectorsScreen({
   onStartNewRun,
 }: {
@@ -109,22 +131,11 @@ export function ConnectorsScreen({
                   { backgroundColor: colors.surfaceContainer },
                 ]}
               >
-                {item.logo ? (
-                  <Image
-                    source={{ uri: item.logo }}
-                    contentFit="contain"
-                    style={[
-                      styles.logoImg,
-                      { backgroundColor: colors.surfaceContainerHigh },
-                    ]}
-                  />
-                ) : (
-                  <OrchTile
-                    glyph={Symbols.Extension}
-                    color={colors.primary}
-                    size={40}
-                  />
-                )}
+                <ToolkitLogo
+                  logo={item.logo}
+                  primaryColor={colors.primary}
+                  bgColor={colors.surfaceContainerHigh}
+                />
                 <View style={styles.cardText}>
                   <Text
                     numberOfLines={1}

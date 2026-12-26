@@ -42,7 +42,7 @@ export function UsageSheet({
       <View style={styles.body}>
         {!budget && !timeline.threadId ? (
           <OrchEmptyState
-            glyph={Symbols.BarChart}
+            glyph={Symbols.Memory}
             title="No usage data yet"
             subtitle="Monthly spend and run token statistics will appear once loaded."
           />

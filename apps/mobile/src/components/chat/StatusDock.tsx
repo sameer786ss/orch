@@ -73,7 +73,7 @@ export function StatusDock({
                   ? Symbols.CheckCircle
                   : step.status === 'failed'
                     ? Symbols.Error
-                    : Symbols.Circle;
+                    : Symbols.RadioButtonUnchecked;
               const tint =
                 step.status === 'completed'
                   ? extra.success

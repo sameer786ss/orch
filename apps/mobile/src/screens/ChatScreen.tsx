@@ -34,6 +34,7 @@ import { OrchDimens, useOrchTheme } from '../theme/theme';
 import { workspaceDisplayName } from '../utils/workspaceDisplay';
 
 const SCROLL_BOTTOM_THRESHOLD = 48;
+const EMPTY_INDEXED_PATHS: string[] = [];
 
 export function ChatScreen({
   onBack,
@@ -130,7 +131,9 @@ export function ChatScreen({
   );
 
   const indexedPaths = useWorkspaceFilesStore((s) =>
-    resolvedWorkspaceUri ? s.indexedPaths[resolvedWorkspaceUri] ?? [] : [],
+    resolvedWorkspaceUri
+      ? s.indexedPaths[resolvedWorkspaceUri] ?? EMPTY_INDEXED_PATHS
+      : EMPTY_INDEXED_PATHS,
   );
 
   const running =
@@ -275,7 +278,7 @@ export function ChatScreen({
                 onDismiss={() => setMenuVisible(false)}
                 anchor={
                   <OrchIconButton
-                    glyph={Symbols.MoreVert}
+                    glyph={Symbols.MoreHoriz}
                     accessibilityLabel="More options"
                     onPress={() => setMenuVisible(true)}
                   />
@@ -294,7 +297,7 @@ export function ChatScreen({
                 <Menu.Item
                   title="Usage & budget"
                   leadingIcon={() => (
-                    <Symbol glyph={Symbols.BarChart} size={18} color={colors.onSurface} />
+                    <Symbol glyph={Symbols.Memory} size={18} color={colors.onSurface} />
                   )}
                   onPress={() => {
                     setMenuVisible(false);
@@ -361,7 +364,7 @@ export function ChatScreen({
                             ? workspaceDisplayName(activeWorkspace)
                             : 'Select workspace'
                         }
-                        glyph={Symbols.Folder}
+                        glyph={Symbols.FolderOpen}
                         onPress={onOpenWorkspacePicker}
                       />
                     </View>

@@ -112,7 +112,7 @@ export function FilesPanelContent({
               },
             ]}
           >
-            <Symbol glyph={Symbols.Home} size={15} color={colors.onSurface} />
+            <Symbol glyph={Symbols.FolderOpen} size={15} color={colors.onSurface} />
             <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurface }]}>
               root
             </Text>
@@ -251,7 +251,7 @@ export function FilesPanelContent({
               <View style={styles.rowInner}>
                 {item.isDir ? (
                   <Symbol
-                    glyph={Symbols.Folder}
+                    glyph={Symbols.FolderOpen}
                     size={21}
                     color={colors.primary}
                     filled
