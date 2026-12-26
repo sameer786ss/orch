@@ -291,7 +291,6 @@ export function OrchApp() {
                 sheetGrabberVisible: true,
                 sheetCornerRadius: LAYOUT.SHEET_TOP_RADIUS,
                 sheetInitialDetentIndex: 0,
-                sheetExpandsWhenScrolledToEdge: false,
                 contentStyle: { backgroundColor: colors.popover },
               }}
             >
@@ -309,11 +308,6 @@ export function OrchApp() {
                 name="WorkspacePickerSheet"
                 component={WorkspacePickerSheet}
                 options={{ sheetAllowedDetents: [0.52, 0.88] }}
-              />
-              <Stack.Screen
-                name="NewWorkspaceSheet"
-                component={NewWorkspaceSheet}
-                options={{ sheetAllowedDetents: [0.56, 0.9] }}
               />
               <Stack.Screen
                 name="AccountSheet"
@@ -336,14 +330,27 @@ export function OrchApp() {
                 options={{ sheetAllowedDetents: [0.52, 0.88] }}
               />
               <Stack.Screen
-                name="RenameRunSheet"
-                component={RenameRunSheet}
-                options={{ sheetAllowedDetents: 'fitToContents' }}
-              />
-              <Stack.Screen
                 name="UpdateSheet"
                 component={UpdateSheet}
                 options={{ sheetAllowedDetents: 'fitToContents' }}
+              />
+            </Stack.Group>
+
+            <Stack.Group
+              screenOptions={{
+                presentation: 'transparentModal',
+                headerShown: false,
+                animation: 'fade',
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            >
+              <Stack.Screen
+                name="NewWorkspaceSheet"
+                component={NewWorkspaceSheet}
+              />
+              <Stack.Screen
+                name="RenameRunSheet"
+                component={RenameRunSheet}
               />
             </Stack.Group>
           </>

@@ -583,16 +583,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async renameThread(threadId, title) {
     const trimmed = title.trim();
     if (!trimmed) return;
-    try {
-      const updated = await orchApi.updateThread(threadId, { title: trimmed });
-      useSessionStore.getState().upsertThread(updated);
-    } catch (err) {
-      useSessionStore
-        .getState()
-        .showSnackbar(
-          err instanceof Error ? err.message : 'Failed to rename run',
-        );
-    }
+    const updated = await orchApi.updateThread(threadId, { title: trimmed });
+    useSessionStore.getState().upsertThread(updated);
   },
 
   applyStreamEvent(ev) {

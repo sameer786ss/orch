@@ -178,6 +178,7 @@ export function TerminalPanelContent({
   return (
     <KeyboardAvoidingView
       behavior="padding"
+      automaticOffset
       className="bg-terminal flex-1"
     >
       <View className="border-terminal-divider flex-row items-center justify-between border-b px-3.5 py-1.5">

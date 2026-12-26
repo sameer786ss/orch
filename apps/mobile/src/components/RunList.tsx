@@ -119,6 +119,7 @@ const RunRowItem = React.memo(function RunRowItem({
 
   return (
     <SwipeToDeleteRow
+      itemKey={thread.id}
       borderRadius={14}
       onDelete={() => onRequestDelete(thread)}
     >
@@ -127,7 +128,7 @@ const RunRowItem = React.memo(function RunRowItem({
         onLongPress={() => onLongPress(thread)}
         className={cn(
           'rounded-md px-5 py-3.5 active:opacity-80',
-          selected && 'bg-surface-high'
+          selected ? 'bg-surface-high' : 'bg-background'
         )}
       >
         <View className="flex-row items-center gap-3">

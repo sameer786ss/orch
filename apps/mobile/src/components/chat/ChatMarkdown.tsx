@@ -20,10 +20,13 @@ const STREAM_THROTTLE_MS = 80;
 
 function useThrottledValue(value: string, delayMs: number): string {
   const [throttled, setThrottled] = useState(value);
+  const throttledRef = useRef(value);
   const lastUpdatedRef = useRef(Date.now());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (value === throttledRef.current) return;
+
     const now = Date.now();
     const elapsed = now - lastUpdatedRef.current;
     if (elapsed >= delayMs) {
@@ -32,6 +35,7 @@ function useThrottledValue(value: string, delayMs: number): string {
         timerRef.current = null;
       }
       lastUpdatedRef.current = now;
+      throttledRef.current = value;
       setThrottled(value);
       return;
     }
@@ -40,6 +44,7 @@ function useThrottledValue(value: string, delayMs: number): string {
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       lastUpdatedRef.current = Date.now();
+      throttledRef.current = value;
       setThrottled(value);
     }, delayMs - elapsed);
 

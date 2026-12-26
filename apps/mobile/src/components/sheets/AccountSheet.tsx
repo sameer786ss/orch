@@ -1,6 +1,5 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { PortalHost } from '@rn-primitives/portal';
 import Constants from 'expo-constants';
 import {
   Bell,
@@ -31,7 +30,8 @@ import type { ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import type { RootStackParamList } from '@/navigation/types';
 import { openExternalUri } from '@/utils/formatting';
-import { InlineConfirmDialog } from '../ConfirmDialog';
+import { showConfirmDialog } from '../ConfirmDialog';
+import { NoticeBanner } from '../NoticeBanner';
 import { SheetHeader } from '../SheetHeader';
 import { UserAvatar } from '../UserAvatar';
 
@@ -46,13 +46,15 @@ export function AccountSheet() {
 
   const themeMode = useSessionStore((s) => s.themeMode);
   const setThemeMode = useSessionStore((s) => s.setThemeMode);
-  const showSnackbar = useSessionStore((s) => s.showSnackbar);
 
   const manifest = useUpdateStore((s) => s.manifest);
   const checkNow = useUpdateStore((s) => s.checkNow);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<{
+    message: string;
+    tone: 'info' | 'error';
+  } | null>(null);
 
   const displayName = profile?.displayName || user?.displayName || 'Orch User';
   const email = profile?.email || user?.email || '';
@@ -78,198 +80,204 @@ export function AccountSheet() {
     }
     if (checkingUpdates) return;
     setCheckingUpdates(true);
+    setUpdateNotice(null);
     try {
       await checkNow(true);
       const { manifest: nextManifest, error } = useUpdateStore.getState();
       if (nextManifest) {
         openUpdateSheet();
       } else if (error) {
-        showSnackbar(error);
+        setUpdateNotice({ message: error, tone: 'error' });
       } else {
-        showSnackbar('You are on the latest version');
+        setUpdateNotice({ message: 'You are on the latest version.', tone: 'info' });
       }
     } finally {
       setCheckingUpdates(false);
     }
   };
 
+  const handleRequestSignOut = () => {
+    showConfirmDialog({
+      title: 'Sign out?',
+      description: 'You will need to sign in again to access your workspaces and runs.',
+      confirmLabel: 'Sign out',
+      destructive: true,
+      onConfirm: () => {
+        navigation.goBack();
+        void signOut();
+      },
+    });
+  };
+
   return (
-    <View className="bg-popover flex-1">
-      <ScrollView
-        className="flex-1"
-        contentContainerStyle={{
-          paddingTop: 6,
-          paddingBottom: Math.max(24, insets.bottom + 14),
-        }}
-        showsVerticalScrollIndicator={false}
-      >
-        <SheetHeader title="Account" />
-        <View className="gap-4 px-5">
-          <Card padding="compact" className="flex-row items-center gap-3">
-            <UserAvatar
-              photoUrl={photoUrl}
-              name={displayName}
-              email={email}
-              size={46}
-            />
-            <View className="flex-1 gap-0.5">
-              <Text numberOfLines={1} className="text-foreground text-base font-semibold">
-                {displayName}
-              </Text>
-              {email ? (
-                <Text numberOfLines={1} className="text-muted-foreground text-xs">
-                  {email}
-                </Text>
-              ) : null}
-            </View>
-          </Card>
-
-          <View className="gap-2">
-            <Text className="text-muted-foreground text-xs font-medium">
-              Appearance
+    <ScrollView
+      className="bg-popover flex-1"
+      contentContainerStyle={{
+        paddingTop: 6,
+        paddingBottom: Math.max(24, insets.bottom + 14),
+      }}
+      showsVerticalScrollIndicator={false}
+    >
+      <SheetHeader title="Account" />
+      <View className="gap-4 px-5">
+        <Card padding="compact" className="flex-row items-center gap-3">
+          <UserAvatar
+            photoUrl={photoUrl}
+            name={displayName}
+            email={email}
+            size={46}
+          />
+          <View className="flex-1 gap-0.5">
+            <Text numberOfLines={1} className="text-foreground text-base font-semibold">
+              {displayName}
             </Text>
-            <Tabs
-              value={themeMode}
-              onValueChange={(next) => void setThemeMode(next as ThemeMode)}
-            >
-              <TabsList>
-                {(
-                  [
-                    { value: 'system', label: 'Auto', icon: Monitor },
-                    { value: 'light', label: 'Light', icon: Sun },
-                    { value: 'dark', label: 'Dark', icon: Moon },
-                  ] as const
-                ).map((opt) => {
-                  const active = themeMode === opt.value;
-                  return (
-                    <TabsTrigger key={opt.value} value={opt.value}>
-                      <Icon
-                        as={opt.icon}
-                        className={cn(
-                          'size-4',
-                          active
-                            ? 'text-primary-container-foreground'
-                            : 'text-muted-foreground'
-                        )}
-                      />
-                      <Text>{opt.label}</Text>
-                    </TabsTrigger>
-                  );
-                })}
-              </TabsList>
-            </Tabs>
+            {email ? (
+              <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                {email}
+              </Text>
+            ) : null}
           </View>
+        </Card>
 
-          <Card padding="none">
-            <Pressable
-              onPress={() => navigation.replace('UsageSheet')}
-              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-            >
-              <Icon as={Cpu} className="text-foreground size-5" />
-              <Text className="text-foreground flex-1 text-[15.5px]">
-                Usage & budget
-              </Text>
-              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-            </Pressable>
-
-            <Separator />
-
-            <Pressable
-              onPress={() => navigation.replace('ToolRulesSheet')}
-              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-            >
-              <Icon as={Shield} className="text-foreground size-5" />
-              <Text className="text-foreground flex-1 text-[15.5px]">
-                Tool approval rules
-              </Text>
-              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-            </Pressable>
-
-            <Separator />
-
-            <Pressable
-              onPress={() => OrchNative.openAppNotificationSettings()}
-              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-            >
-              <Icon as={Bell} className="text-foreground size-5" />
-              <Text className="text-foreground flex-1 text-[15.5px]">
-                Notifications
-              </Text>
-              <Icon as={ExternalLink} className="text-muted-foreground size-4" />
-            </Pressable>
-
-            <Separator />
-
-            <Pressable
-              onPress={() => void handleUpdatesPress()}
-              disabled={checkingUpdates}
-              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-            >
-              {checkingUpdates ? (
-                <ActivityIndicator size={18} colorClassName="text-primary" />
-              ) : (
-                <Icon
-                  as={Download}
-                  className={cn(
-                    'size-5',
-                    manifest ? 'text-primary' : 'text-foreground'
-                  )}
-                />
-              )}
-              <Text
-                className={cn(
-                  'flex-1 text-[15.5px]',
-                  manifest ? 'text-primary font-medium' : 'text-foreground'
-                )}
-              >
-                {checkingUpdates
-                  ? 'Checking for updates…'
-                  : manifest
-                    ? `Update available (${manifest.versionName})`
-                    : 'Check for updates'}
-              </Text>
-              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-            </Pressable>
-          </Card>
-
-          <Button
-            variant="outline"
-            className="h-11 w-full"
-            onPress={() => setConfirmSignOutOpen(true)}
+        <View className="gap-2">
+          <Text className="text-muted-foreground text-xs font-medium">
+            Appearance
+          </Text>
+          <Tabs
+            value={themeMode}
+            onValueChange={(next) => void setThemeMode(next as ThemeMode)}
           >
-            <Icon as={LogOut} className="text-foreground size-4.5" />
-            <Text>Sign out</Text>
-          </Button>
+            <TabsList>
+              {(
+                [
+                  { value: 'system', label: 'Auto', icon: Monitor },
+                  { value: 'light', label: 'Light', icon: Sun },
+                  { value: 'dark', label: 'Dark', icon: Moon },
+                ] as const
+              ).map((opt) => {
+                const active = themeMode === opt.value;
+                return (
+                  <TabsTrigger key={opt.value} value={opt.value}>
+                    <Icon
+                      as={opt.icon}
+                      className={cn(
+                        'size-4',
+                        active
+                          ? 'text-primary-container-foreground'
+                          : 'text-muted-foreground'
+                      )}
+                    />
+                    <Text>{opt.label}</Text>
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+          </Tabs>
+        </View>
 
-          <View className="items-center gap-1 pt-0.5">
-            <Text className="text-muted-foreground text-xs">{versionLabel}</Text>
-            <View className="flex-row items-center gap-2">
-              <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
-                <Text className="text-muted-foreground text-xs underline">Terms</Text>
-              </Pressable>
-              <Text className="text-muted-foreground text-xs">·</Text>
-              <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
-                <Text className="text-muted-foreground text-xs underline">Privacy</Text>
-              </Pressable>
-            </View>
+        <Card padding="none">
+          <Pressable
+            onPress={() => navigation.replace('UsageSheet')}
+            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+          >
+            <Icon as={Cpu} className="text-foreground size-5" />
+            <Text className="text-foreground flex-1 text-[15.5px]">
+              Usage & budget
+            </Text>
+            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+          </Pressable>
+
+          <Separator />
+
+          <Pressable
+            onPress={() => navigation.replace('ToolRulesSheet')}
+            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+          >
+            <Icon as={Shield} className="text-foreground size-5" />
+            <Text className="text-foreground flex-1 text-[15.5px]">
+              Tool approval rules
+            </Text>
+            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+          </Pressable>
+
+          <Separator />
+
+          <Pressable
+            onPress={() => OrchNative.openAppNotificationSettings()}
+            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+          >
+            <Icon as={Bell} className="text-foreground size-5" />
+            <Text className="text-foreground flex-1 text-[15.5px]">
+              Notifications
+            </Text>
+            <Icon as={ExternalLink} className="text-muted-foreground size-4" />
+          </Pressable>
+
+          <Separator />
+
+          <Pressable
+            onPress={() => void handleUpdatesPress()}
+            disabled={checkingUpdates}
+            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+          >
+            {checkingUpdates ? (
+              <ActivityIndicator size={18} colorClassName="text-primary" />
+            ) : (
+              <Icon
+                as={Download}
+                className={cn(
+                  'size-5',
+                  manifest ? 'text-primary' : 'text-foreground'
+                )}
+              />
+            )}
+            <Text
+              className={cn(
+                'flex-1 text-[15.5px]',
+                manifest ? 'text-primary font-medium' : 'text-foreground'
+              )}
+            >
+              {checkingUpdates
+                ? 'Checking for updates…'
+                : manifest
+                  ? `Update available (${manifest.versionName})`
+                  : 'Check for updates'}
+            </Text>
+            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+          </Pressable>
+        </Card>
+
+        {updateNotice ? (
+          <NoticeBanner
+            message={updateNotice.message}
+            tone={updateNotice.tone}
+            actionLabel="Dismiss"
+            onAction={() => setUpdateNotice(null)}
+          />
+        ) : null}
+
+        <Button
+          variant="outline"
+          className="h-11 w-full"
+          onPress={handleRequestSignOut}
+        >
+          <Icon as={LogOut} className="text-foreground size-4.5" />
+          <Text>Sign out</Text>
+        </Button>
+
+        <View className="items-center gap-1 pt-0.5">
+          <Text className="text-muted-foreground text-xs">{versionLabel}</Text>
+          <View className="flex-row items-center gap-2">
+            <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
+              <Text className="text-muted-foreground text-xs underline">Terms</Text>
+            </Pressable>
+            <Text className="text-muted-foreground text-xs">·</Text>
+            <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
+              <Text className="text-muted-foreground text-xs underline">Privacy</Text>
+            </Pressable>
           </View>
         </View>
-      </ScrollView>
-
-      <InlineConfirmDialog
-        open={confirmSignOutOpen}
-        onOpenChange={setConfirmSignOutOpen}
-        portalHost="account-sheet"
-        title="Sign out?"
-        description="You will need to sign in again to access your workspaces and runs."
-        confirmLabel="Sign out"
-        destructive
-        onConfirm={() => {
-          navigation.goBack();
-          void signOut();
-        }}
-      />
-      <PortalHost name="account-sheet" />
-    </View>
+      </View>
+    </ScrollView>
   );
 }

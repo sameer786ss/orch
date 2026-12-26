@@ -1,4 +1,4 @@
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Download, RefreshCw } from 'lucide-react-native';
 import React, { useEffect } from 'react';
@@ -31,9 +31,7 @@ export function UpdateSheet() {
 
   const busy = status === 'downloading' || status === 'installing';
 
-  useEffect(() => {
-    navigation.setOptions({ gestureEnabled: !busy });
-  }, [navigation, busy]);
+  usePreventRemove(busy, () => {});
 
   useEffect(() => {
     if (!manifest) {

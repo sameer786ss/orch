@@ -23,7 +23,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  Keyboard,
   Pressable,
   View,
   type NativeScrollEvent,
@@ -38,6 +37,7 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import { EmptyState } from '@/components/EmptyState';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { CenteredLoader } from '@/components/StatusIndicators';
@@ -82,6 +82,7 @@ export function ChatScreen() {
   const pinnedToBottomRef = useRef(true);
   const userDraggingRef = useRef(false);
   const appliedParamsRef = useRef<string | null>(null);
+  const rowCountRef = useRef(0);
 
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [dockedStack, setDockedStack] = useState<InspectorTarget[]>([]);
@@ -91,30 +92,44 @@ export function ChatScreen() {
 
   useEffect(() => {
     focusedSv.value = isFocused;
-  }, [isFocused, focusedSv]);
+    if (!isFocused) {
+      kbHeightSv.value = 0;
+    }
+  }, [isFocused, focusedSv, kbHeightSv]);
+
+  const scrollPinnedOnKeyboardOpen = useCallback(() => {
+    if (pinnedToBottomRef.current && rowCountRef.current > 0) {
+      requestAnimationFrame(() => {
+        listRef.current?.scrollToEnd({ animated: false });
+      });
+    }
+  }, []);
 
   useKeyboardHandler(
     {
       onStart: (e) => {
         'worklet';
-        if (focusedSv.value) {
+        if (focusedSv.value || e.height === 0) {
           kbHeightSv.value = e.height;
         }
       },
       onMove: (e) => {
         'worklet';
-        if (focusedSv.value) {
+        if (focusedSv.value || e.height === 0) {
           kbHeightSv.value = e.height;
         }
       },
       onEnd: (e) => {
         'worklet';
-        if (focusedSv.value) {
+        if (focusedSv.value || e.height === 0) {
           kbHeightSv.value = e.height;
+        }
+        if (focusedSv.value && e.height > 0) {
+          scheduleOnRN(scrollPinnedOnKeyboardOpen);
         }
       },
     },
-    [],
+    [scrollPinnedOnKeyboardOpen],
   );
 
   const composerImeStyle = useAnimatedStyle(() => ({
@@ -176,24 +191,17 @@ export function ChatScreen() {
     () => rowsOfTimeline(timelineBlocks, activeRun?.id ?? null, running, pendingSend),
     [timelineBlocks, activeRun?.id, running, pendingSend],
   );
+  rowCountRef.current = rows.length;
 
   useEffect(() => {
     pinnedToBottomRef.current = true;
     userDraggingRef.current = false;
     setShowJumpToBottom(false);
-    setDockedStack([]);
   }, [activeThreadId, conversationKey]);
 
   useEffect(() => {
-    const sub = Keyboard.addListener('keyboardDidShow', () => {
-      if (isFocused && pinnedToBottomRef.current && rows.length > 0) {
-        requestAnimationFrame(() => {
-          listRef.current?.scrollToEnd({ animated: false });
-        });
-      }
-    });
-    return () => sub.remove();
-  }, [isFocused, rows.length]);
+    setDockedStack([]);
+  }, [conversationKey]);
 
   useEffect(() => {
     if (!pendingSend) return;
@@ -366,7 +374,7 @@ export function ChatScreen() {
                   <Icon as={MoreVertical} className="text-foreground size-5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={6} className="w-48">
+              <DropdownMenuContent align="end" sideOffset={6} insets={insets} className="w-48">
                 {resolvedWorkspaceUri ? (
                   <>
                     <DropdownMenuItem
@@ -441,6 +449,7 @@ export function ChatScreen() {
     });
   }, [
     navigation,
+    insets,
     title,
     subtitle,
     resolvedWorkspaceUri,

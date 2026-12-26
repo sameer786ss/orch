@@ -1,7 +1,7 @@
 import { formatTokens, getClientConstants } from '@orch/api-client/pure';
 import { Gauge } from 'lucide-react-native';
 import React from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
@@ -60,13 +60,9 @@ export function ContextSheet() {
       timeline.totalReasoningTokens > 0);
 
   return (
-    <ScrollView
-      className="bg-popover flex-1"
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(24, insets.bottom + 14),
-      }}
-      showsVerticalScrollIndicator={false}
+    <View
+      className="bg-popover pt-1.5"
+      style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
       <SheetHeader
         title="Context"
@@ -154,6 +150,6 @@ export function ContextSheet() {
           </Card>
         ) : null}
       </View>
-    </ScrollView>
+    </View>
   );
 }

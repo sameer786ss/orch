@@ -180,8 +180,10 @@ export const Composer = React.memo(function Composer({
       const current = useChatStore.getState().promptText;
       const safeStart = Math.max(0, Math.min(current.length, range.start));
       const safeEnd = Math.max(safeStart, Math.min(current.length, range.end));
-      const next = `${current.slice(0, safeStart)}@${filePath} ${current.slice(safeEnd)}`;
+      const inserted = `@${filePath} `;
+      const next = `${current.slice(0, safeStart)}${inserted}${current.slice(safeEnd)}`;
       setPromptText(next);
+      setCursorPos(safeStart + inserted.length);
     },
     [setPromptText],
   );
@@ -358,7 +360,6 @@ export const Composer = React.memo(function Composer({
                 accessibilityLabel={running ? 'Steer run' : 'Send message'}
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  dismissKeyboard();
                   void sendPrompt();
                 }}
               >

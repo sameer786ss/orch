@@ -3,59 +3,35 @@ import { TextClassContext } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 import * as AlertDialogPrimitive from '@rn-primitives/alert-dialog';
 import * as React from 'react';
-import { Platform, Pressable, View, type ViewProps } from 'react-native';
-import Animated, { FadeIn, FadeOut, ReduceMotion } from 'react-native-reanimated';
-import { FullWindowOverlay as RNFullWindowOverlay } from 'react-native-screens';
+import { Modal, View, type ViewProps } from 'react-native';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AlertDialog = AlertDialogPrimitive.Root;
-const FullWindowOverlay = Platform.OS === 'ios' ? RNFullWindowOverlay : React.Fragment;
-
-function AlertDialogOverlay({
-  className,
-  children,
-  ...props
-}: Omit<React.ComponentProps<typeof AlertDialogPrimitive.Overlay>, 'asChild'> & {
-  children?: React.ReactNode;
-}) {
-  return (
-    <FullWindowOverlay>
-      <AlertDialogPrimitive.Overlay
-        className={cn(
-          'absolute inset-0 z-50 flex items-center justify-center bg-black/50 p-2',
-          className
-        )}
-        {...props}
-        asChild>
-        <AnimatedPressable
-          entering={FadeIn.duration(200).delay(50).reduceMotion(ReduceMotion.System)}
-          exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}>
-          <>{children}</>
-        </AnimatedPressable>
-      </AlertDialogPrimitive.Overlay>
-    </FullWindowOverlay>
-  );
-}
 
 function AlertDialogContent({
   className,
-  portalHost,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
-  portalHost?: string;
-}) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+  const { open, onOpenChange } = AlertDialogPrimitive.useRootContext();
+
   return (
-    <AlertDialogPrimitive.Portal hostName={portalHost}>
-      <AlertDialogOverlay>
+    <Modal
+      visible={open}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="fade"
+      onRequestClose={() => onOpenChange(false)}
+    >
+      <AlertDialogPrimitive.Overlay className="flex-1 items-center justify-center bg-black/50 p-4">
         <AlertDialogPrimitive.Content
           className={cn(
-            'bg-popover border-border z-50 flex w-full max-w-sm flex-col gap-4 rounded-2xl border p-6',
+            'bg-popover border-border flex w-full max-w-sm flex-col gap-4 rounded-2xl border p-6',
             className
           )}
           {...props}
         />
-      </AlertDialogOverlay>
-    </AlertDialogPrimitive.Portal>
+      </AlertDialogPrimitive.Overlay>
+    </Modal>
   );
 }
 

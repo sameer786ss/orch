@@ -1,5 +1,5 @@
 import { Shield, Trash2 } from 'lucide-react-native';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,9 @@ import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
+import { showConfirmDialog } from '../ConfirmDialog';
 import { EmptyState } from '../EmptyState';
+import { NoticeBanner } from '../NoticeBanner';
 import { SheetHeader } from '../SheetHeader';
 import { CenteredLoader } from '../StatusIndicators';
 
@@ -18,6 +20,7 @@ export function ToolRulesSheet() {
   const deletingPolicyId = useSessionStore((s) => s.deletingPolicyId);
   const loadPolicies = useSessionStore((s) => s.loadPolicies);
   const deletePolicy = useSessionStore((s) => s.deletePolicy);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void loadPolicies();
@@ -36,7 +39,15 @@ export function ToolRulesSheet() {
         title="Tool approval rules"
         subtitle="Commands always allowed inside their workspace"
       />
-      <View className="px-5 pb-3">
+      <View className="gap-3 px-5 pb-3">
+        {deleteError ? (
+          <NoticeBanner
+            message={deleteError}
+            tone="error"
+            actionLabel="Dismiss"
+            onAction={() => setDeleteError(null)}
+          />
+        ) : null}
         {policiesLoading && policies.length === 0 ? (
           <View className="min-h-[140px]">
             <CenteredLoader />
@@ -73,7 +84,22 @@ export function ToolRulesSheet() {
                     size="icon-xs"
                     disabled={deleting}
                     accessibilityLabel="Delete tool rule"
-                    onPress={() => void deletePolicy(p.id)}
+                    onPress={() =>
+                      showConfirmDialog({
+                        title: 'Remove tool rule?',
+                        description: `Stop automatically allowing "${p.pattern}" in this workspace?`,
+                        confirmLabel: 'Remove',
+                        destructive: true,
+                        onConfirm: () => {
+                          setDeleteError(null);
+                          void deletePolicy(p.id).catch((err) => {
+                            setDeleteError(
+                              err instanceof Error ? err.message : 'Failed to delete rule',
+                            );
+                          });
+                        },
+                      })
+                    }
                   >
                     {deleting ? (
                       <ActivityIndicator size={16} colorClassName="text-destructive" />

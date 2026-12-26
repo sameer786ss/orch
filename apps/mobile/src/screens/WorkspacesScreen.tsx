@@ -90,8 +90,9 @@ export function WorkspacesScreen() {
           return (
             <View className="mb-2 px-5">
               <SwipeToDeleteRow
+                itemKey={item.workspaceUri}
                 enabled={!deleting}
-                borderRadius={18}
+                borderRadius={28}
                 onDelete={() => confirmDelete(item)}
               >
                 <Pressable
@@ -102,7 +103,6 @@ export function WorkspacesScreen() {
                       workspaceUri: item.workspaceUri,
                     });
                   }}
-                  onLongPress={() => confirmDelete(item)}
                   className={cn(
                     'overflow-hidden rounded-2xl border px-4 py-3.5 active:opacity-85',
                     selected

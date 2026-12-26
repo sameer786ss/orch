@@ -464,9 +464,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }));
     } catch (err) {
       set({ deletingPolicyId: null });
-      get().showSnackbar(
-        err instanceof Error ? err.message : 'Failed to delete rule',
-      );
+      throw err;
     }
   },
 

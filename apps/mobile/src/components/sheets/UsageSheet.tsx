@@ -4,7 +4,7 @@ import {
 } from '@orch/api-client/pure';
 import { Wallet } from 'lucide-react-native';
 import React from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
@@ -24,13 +24,9 @@ export function UsageSheet() {
   const budgetPct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
 
   return (
-    <ScrollView
-      className="bg-popover flex-1"
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(24, insets.bottom + 14),
-      }}
-      showsVerticalScrollIndicator={false}
+    <View
+      className="bg-popover pt-1.5"
+      style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
       <SheetHeader title="Usage & budget" />
       <View className="gap-3 px-5">
@@ -72,6 +68,6 @@ export function UsageSheet() {
           </Card>
         )}
       </View>
-    </ScrollView>
+    </View>
   );
 }

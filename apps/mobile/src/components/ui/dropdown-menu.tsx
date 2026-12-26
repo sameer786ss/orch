@@ -3,19 +3,16 @@ import { cn } from '@/lib/utils';
 import * as DropdownMenuPrimitive from '@rn-primitives/dropdown-menu';
 import * as React from 'react';
 import {
-  Platform,
   Pressable,
   type StyleProp,
   StyleSheet,
   type ViewStyle,
 } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
-import { FullWindowOverlay as RNFullWindowOverlay } from 'react-native-screens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const DropdownMenu = DropdownMenuPrimitive.Root;
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
-const FullWindowOverlay = Platform.OS === 'ios' ? RNFullWindowOverlay : React.Fragment;
 
 function DropdownMenuContent({
   className,
@@ -30,31 +27,29 @@ function DropdownMenuContent({
 }) {
   return (
     <DropdownMenuPrimitive.Portal hostName={portalHost}>
-      <FullWindowOverlay>
-        <DropdownMenuPrimitive.Overlay
-          style={
-            overlayStyle
-              ? StyleSheet.flatten([
-                  StyleSheet.absoluteFill,
-                  overlayStyle as typeof StyleSheet.absoluteFill,
-                ])
-              : StyleSheet.absoluteFill
-          }
-          className={overlayClassName}
-          asChild>
-          <AnimatedPressable entering={FadeIn.reduceMotion(ReduceMotion.System)}>
-            <TextClassContext.Provider value="text-popover-foreground">
-              <DropdownMenuPrimitive.Content
-                className={cn(
-                  'bg-popover border-border min-w-44 overflow-hidden rounded-xl border p-1 shadow-lg',
-                  className
-                )}
-                {...props}
-              />
-            </TextClassContext.Provider>
-          </AnimatedPressable>
-        </DropdownMenuPrimitive.Overlay>
-      </FullWindowOverlay>
+      <DropdownMenuPrimitive.Overlay
+        style={
+          overlayStyle
+            ? StyleSheet.flatten([
+                StyleSheet.absoluteFill,
+                overlayStyle as typeof StyleSheet.absoluteFill,
+              ])
+            : StyleSheet.absoluteFill
+        }
+        className={overlayClassName}
+        asChild>
+        <AnimatedPressable entering={FadeIn.reduceMotion(ReduceMotion.System)}>
+          <TextClassContext.Provider value="text-popover-foreground">
+            <DropdownMenuPrimitive.Content
+              className={cn(
+                'bg-popover border-border min-w-44 overflow-hidden rounded-xl border p-1 shadow-lg',
+                className
+              )}
+              {...props}
+            />
+          </TextClassContext.Provider>
+        </AnimatedPressable>
+      </DropdownMenuPrimitive.Overlay>
     </DropdownMenuPrimitive.Portal>
   );
 }

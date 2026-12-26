@@ -8,7 +8,7 @@ import {
   FileText,
   Image as ImageIcon,
 } from 'lucide-react-native';
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '@/components/ui/card';
@@ -34,6 +34,7 @@ export function AttachmentSheet() {
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
   const attachFile = useChatStore((s) => s.attachFile);
   const { model, modelId, thinkingLevel } = useActiveChatModel();
+  const [error, setError] = useState<string | null>(null);
 
   const supportsImages = model?.modalities?.image ?? true;
   const modelLabel = model?.name ?? modelId;
@@ -42,13 +43,14 @@ export function AttachmentSheet() {
 
   const handleCamera = async () => {
     if (!supportsImages) {
-      showSnackbar(`${modelLabel} does not support images`);
+      setError(`${modelLabel} does not support images.`);
       return;
     }
+    setError(null);
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        showSnackbar('Camera permission is required');
+        setError('Camera permission is required.');
         return;
       }
       const res = await ImagePicker.launchCameraAsync({
@@ -58,22 +60,27 @@ export function AttachmentSheet() {
       if (res.canceled || !res.assets[0]) return;
       navigation.goBack();
       const asset = res.assets[0];
-      await attachFile({
-        uri: asset.uri,
-        name: asset.fileName ?? `photo_${Date.now()}.jpg`,
-        mime: asset.mimeType ?? 'image/jpeg',
-        sizeBytes: asset.fileSize,
-      });
+      try {
+        await attachFile({
+          uri: asset.uri,
+          name: asset.fileName ?? `photo_${Date.now()}.jpg`,
+          mime: asset.mimeType ?? 'image/jpeg',
+          sizeBytes: asset.fileSize,
+        });
+      } catch (err) {
+        showSnackbar(err instanceof Error ? err.message : 'Failed to attach photo');
+      }
     } catch (err) {
-      showSnackbar(err instanceof Error ? err.message : 'Camera capture failed');
+      setError(err instanceof Error ? err.message : 'Camera capture failed');
     }
   };
 
   const handlePhotos = async () => {
     if (!supportsImages) {
-      showSnackbar(`${modelLabel} does not support images`);
+      setError(`${modelLabel} does not support images.`);
       return;
     }
+    setError(null);
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -101,11 +108,12 @@ export function AttachmentSheet() {
         showSnackbar(firstError);
       }
     } catch (err) {
-      showSnackbar(err instanceof Error ? err.message : 'Failed to attach image');
+      setError(err instanceof Error ? err.message : 'Failed to attach image');
     }
   };
 
   const handleFiles = async () => {
+    setError(null);
     try {
       const res = await DocumentPicker.getDocumentAsync({
         multiple: true,
@@ -132,7 +140,7 @@ export function AttachmentSheet() {
         showSnackbar(firstError);
       }
     } catch (err) {
-      showSnackbar(err instanceof Error ? err.message : 'Failed to attach file');
+      setError(err instanceof Error ? err.message : 'Failed to attach file');
     }
   };
 
@@ -144,6 +152,15 @@ export function AttachmentSheet() {
       <SheetHeader title="Add to prompt" />
 
       <View className="gap-3 px-5">
+        {error ? (
+          <NoticeBanner
+            tone="error"
+            message={error}
+            actionLabel="Dismiss"
+            onAction={() => setError(null)}
+          />
+        ) : null}
+
         <View className="flex-row gap-2.5">
           <Pressable
             onPress={() => void handleCamera()}
