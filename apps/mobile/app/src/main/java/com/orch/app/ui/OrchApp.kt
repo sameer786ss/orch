@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -267,13 +268,14 @@ fun OrchApp(
         }
     }
 
-    val latestAcceptAttachments by rememberUpdatedState<(List<Uri>) -> Unit> { uris ->
+    val acceptAttachments: (List<Uri>) -> Unit = { uris ->
         val owner = pickerOwner
         pickerOwner = null
         if (chatOpen) {
             vm.chatController.addAttachments(uris, owner)
         }
     }
+    val latestAcceptAttachments by rememberUpdatedState(acceptAttachments)
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         latestAcceptAttachments(uris)
     }
