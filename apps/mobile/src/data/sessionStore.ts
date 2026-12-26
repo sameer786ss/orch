@@ -15,7 +15,7 @@ import {
   sortThreadsDesc,
   upsertThreadInList,
 } from '@orch/api-client/pure';
-import type { ThemeMode } from '../theme/theme';
+import type { ThemeMode } from '@/lib/theme';
 import { orchApi } from './apiClient';
 import { useAuthStore } from './authStore';
 import { OrchPreferences } from './preferences';

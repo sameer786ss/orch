@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
 import {
   formatDurationSeconds,
   formatTokens,
 } from '@orch/api-client/pure';
+import { Image } from 'expo-image';
+import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
+import React, { useState } from 'react';
+import { Pressable, Text as RNText, View } from 'react-native';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
 import {
   MAX_WORKED_FILE_CHIPS,
   USER_MESSAGE_COLLAPSED_LINES,
@@ -12,13 +20,11 @@ import {
   type ChatRow,
   type CompactionBlockDto,
   type UserBubbleAttachment,
-} from '../../data/chatRows';
-import { FileIcon } from '../../icons/FileIcon';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { OrchCopyButton } from '../CopyButton';
-import { OrchRunStatusIndicator, useIntervalTick } from '../Progress';
+} from '@/data/chatRows';
+import { FileIcon } from '@/icons/FileIcon';
+import { cn } from '@/lib/utils';
+import { CopyButton } from '../CopyButton';
+import { RunStatusIndicator, useIntervalTick } from '../StatusIndicators';
 import { ChatMarkdown } from './ChatMarkdown';
 
 function formatMessageClock(ms: number): string {
@@ -28,12 +34,11 @@ function formatMessageClock(ms: number): string {
 }
 
 function LiveElapsed({ startedAt }: { startedAt: number }) {
-  const { colors } = useOrchTheme();
   const nowMs = useIntervalTick(true, 1000);
   const label = formatDurationSeconds(Math.max(0, nowMs - startedAt), true);
   if (!label) return null;
   return (
-    <Text style={[OrchTextStyles.LabelSmallTabular, { color: colors.onSurfaceVariant }]}>
+    <Text className="text-muted-foreground text-xs font-medium tabular-nums">
       {label}
     </Text>
   );
@@ -50,22 +55,16 @@ const UserBubble = React.memo(function UserBubble({
   pending?: boolean;
   onOpenAttachment?: (att: UserBubbleAttachment) => void;
 }) {
-  const { colors } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
   const lines = (text || '').split('\n');
   const needsCollapse =
     lines.length > USER_MESSAGE_COLLAPSED_LINES || (text?.length ?? 0) > 420;
 
   return (
-    <View style={[styles.userOuter, pending && styles.optimisticFade]}>
-      <View
-        style={[
-          styles.userBubble,
-          { backgroundColor: colors.surfaceContainerHigh },
-        ]}
-      >
+    <View className={cn('my-1.5 items-end px-5', pending && 'opacity-78')}>
+      <View className="bg-surface-high max-w-[88%] gap-2 rounded-3xl px-4 py-2.5">
         {attachments.length > 0 ? (
-          <View style={styles.userAttachments}>
+          <View className="flex-row flex-wrap gap-1.5">
             {attachments.map((att, idx) => {
               const isImg = att.mime.startsWith('image/');
               return (
@@ -73,25 +72,18 @@ const UserBubble = React.memo(function UserBubble({
                   key={`${att.name}:${idx}`}
                   disabled={!onOpenAttachment}
                   onPress={() => onOpenAttachment?.(att)}
-                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                  style={[
-                    styles.attChip,
-                    { backgroundColor: colors.surfaceContainerHighest },
-                  ]}
+                  className="bg-surface-highest max-w-[200px] flex-row items-center gap-1.5 overflow-hidden rounded-lg px-2 py-1 active:opacity-80"
                 >
                   {isImg ? (
                     <Image
                       source={{ uri: att.uri }}
                       contentFit="cover"
-                      style={styles.attThumb}
+                      style={{ width: 24, height: 24, borderRadius: 6 }}
                     />
                   ) : (
                     <FileIcon name={att.name} size={18} />
                   )}
-                  <Text
-                    numberOfLines={1}
-                    style={[OrchTextStyles.labelSmall, { color: colors.onSurface }]}
-                  >
+                  <Text numberOfLines={1} className="text-foreground text-xs font-medium">
                     {att.name}
                   </Text>
                 </Pressable>
@@ -102,18 +94,18 @@ const UserBubble = React.memo(function UserBubble({
 
         {text.trim() ? (
           <>
-            <Text
+            <RNText
               selectable
               numberOfLines={
                 needsCollapse && !expanded ? USER_MESSAGE_COLLAPSED_LINES : undefined
               }
-              style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
+              className="text-foreground text-[15.5px] leading-5.5"
             >
               {text}
-            </Text>
+            </RNText>
             {needsCollapse ? (
               <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={6}>
-                <Text style={[OrchTextStyles.labelMedium, { color: colors.primary }]}>
+                <Text className="text-primary text-xs font-semibold">
                   {expanded ? 'Show less' : 'Show more'}
                 </Text>
               </Pressable>
@@ -146,70 +138,49 @@ const WorkSummaryRow = React.memo(function WorkSummaryRow({
   onOpenWorkPanel: (runId: string, blockId: string) => void;
   onOpenFile: (fullPath: string, label: string) => void;
 }) {
-  const { colors } = useOrchTheme();
   const visibleFiles = changedFiles.slice(0, MAX_WORKED_FILE_CHIPS);
   const overflowCount = Math.max(0, changedFiles.length - MAX_WORKED_FILE_CHIPS);
 
-  const indicatorColor = live
-    ? colors.primary
+  const indicatorColorClass = live
+    ? 'text-primary'
     : hasFailure
-      ? colors.error
-      : colors.onSurfaceVariant;
+      ? 'text-destructive'
+      : 'text-muted-foreground';
 
   return (
-    <View style={styles.workWrap}>
+    <View className="my-1 gap-1.5 px-5">
       <Pressable
         onPress={() => onOpenWorkPanel(runId, blockId)}
-        android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-        style={({ pressed }) => [
-          styles.workTrigger,
-          pressed && { opacity: 0.78 },
-        ]}
+        className="flex-row items-center gap-2 rounded-lg py-1 active:opacity-75"
       >
-        <OrchRunStatusIndicator
+        <RunStatusIndicator
           running={live}
-          color={indicatorColor}
-          halo={live}
+          colorClassName={indicatorColorClass}
           size={15}
         />
         <Text
           numberOfLines={1}
-          style={[
-            OrchTextStyles.labelMedium,
-            styles.workLabel,
-            { color: live ? colors.onSurface : colors.onSurfaceVariant },
-          ]}
+          className={cn(
+            'flex-1 text-xs font-medium',
+            live ? 'text-foreground' : 'text-muted-foreground'
+          )}
         >
           {statusText}
         </Text>
         {live ? <LiveElapsed startedAt={startedAt} /> : null}
-        <Symbol
-          glyph={Symbols.ChevronRight}
-          size={16}
-          color={colors.onSurfaceVariant}
-        />
+        <Icon as={ChevronRight} className="text-muted-foreground size-4" />
       </Pressable>
 
       {changedFiles.length > 0 ? (
-        <View style={styles.changedFilesRow}>
+        <View className="flex-row flex-wrap gap-1.5 pl-6.5">
           {visibleFiles.map((f) => (
             <Pressable
               key={f.fullPath}
               onPress={() => onOpenFile(f.fullPath, f.label)}
-              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-              style={[
-                styles.changedFileChip,
-                {
-                  backgroundColor: colors.surfaceContainer,
-                  borderColor: colors.outlineVariant,
-                },
-              ]}
+              className="border-border bg-card max-w-[190px] flex-row items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 active:opacity-80"
             >
               <FileIcon name={f.label} size={15} />
-              <Text
-                numberOfLines={1}
-                style={[OrchTextStyles.labelSmall, { color: colors.onSurface }]}
-              >
+              <Text numberOfLines={1} className="text-foreground text-xs font-medium">
                 {f.label}
               </Text>
             </Pressable>
@@ -217,18 +188,9 @@ const WorkSummaryRow = React.memo(function WorkSummaryRow({
           {overflowCount > 0 ? (
             <Pressable
               onPress={() => onOpenWorkPanel(runId, blockId)}
-              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-              style={[
-                styles.changedFileChip,
-                {
-                  backgroundColor: colors.surfaceContainer,
-                  borderColor: colors.outlineVariant,
-                },
-              ]}
+              className="border-border bg-card flex-row items-center rounded-lg border px-2 py-1 active:opacity-80"
             >
-              <Text
-                style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}
-              >
+              <Text className="text-muted-foreground text-xs font-medium">
                 +{overflowCount}
               </Text>
             </Pressable>
@@ -244,7 +206,6 @@ const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
 }: {
   block: CompactionBlockDto;
 }) {
-  const { colors } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
   const running = block.status === 'running';
   const beforeStr = formatTokens(block.tokensBefore);
@@ -252,57 +213,43 @@ const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
     block.tokensAfter != null ? formatTokens(block.tokensAfter) : '…';
 
   return (
-    <View
-      style={[
-        styles.compactionCard,
-        {
-          backgroundColor: colors.surfaceContainer,
-          borderColor: colors.outlineVariant,
-        },
-      ]}
+    <Collapsible
+      open={expanded && Boolean(block.summary)}
+      onOpenChange={(next) => {
+        if (block.summary) setExpanded(next);
+      }}
+      className="border-border bg-card mx-5 my-1 overflow-hidden rounded-xl border px-3 py-2"
     >
-      <Pressable
-        onPress={() => {
-          if (block.summary) setExpanded((e) => !e);
-        }}
-        android_ripple={
-          block.summary ? { color: `${colors.onSurface}18`, foreground: true } : undefined
-        }
-        style={styles.compactionHeader}
-      >
-        <OrchRunStatusIndicator
-          running={running}
-          color={running ? colors.primary : colors.onSurfaceVariant}
-          halo={running}
-          size={14}
-        />
-        <Text
-          numberOfLines={1}
-          style={[
-            OrchTextStyles.labelMedium,
-            styles.workLabel,
-            { color: colors.onSurfaceVariant },
-          ]}
-        >
-          {running
-            ? 'Compacting context…'
-            : `Context compacted · ${beforeStr} → ${afterStr}`}
-        </Text>
-        {block.summary ? (
-          <Symbol
-            glyph={expanded ? Symbols.ExpandLess : Symbols.ExpandMore}
-            size={18}
-            color={colors.onSurfaceVariant}
+      <CollapsibleTrigger asChild disabled={!block.summary}>
+        <Pressable className="flex-row items-center gap-2 active:opacity-80">
+          <RunStatusIndicator
+            running={running}
+            colorClassName={running ? 'text-primary' : 'text-muted-foreground'}
+            size={14}
           />
-        ) : null}
-      </Pressable>
+          <Text
+            numberOfLines={1}
+            className="text-muted-foreground flex-1 text-xs font-medium"
+          >
+            {running
+              ? 'Compacting context…'
+              : `Context compacted · ${beforeStr} → ${afterStr}`}
+          </Text>
+          {block.summary ? (
+            <Icon
+              as={expanded ? ChevronUp : ChevronDown}
+              className="text-muted-foreground size-4.5"
+            />
+          ) : null}
+        </Pressable>
+      </CollapsibleTrigger>
 
-      {expanded && Boolean(block.summary) ? (
-        <View style={styles.compactionBody}>
-          <ChatMarkdown markdown={block.summary ?? ''} />
-        </View>
+      {block.summary ? (
+        <CollapsibleContent className="pt-2">
+          <ChatMarkdown markdown={block.summary} />
+        </CollapsibleContent>
       ) : null}
-    </View>
+    </Collapsible>
   );
 });
 
@@ -319,8 +266,6 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
   onOpenWorkspaceFile: (fullPath: string, title: string) => void;
   onOpenUserAttachment: (att: UserBubbleAttachment) => void;
 }) {
-  const { colors } = useOrchTheme();
-
   switch (row.type) {
     case 'user':
       return (
@@ -356,7 +301,7 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
       return <CompactionSummaryRow block={row.block} />;
     case 'bot':
       return (
-        <View style={styles.botWrap}>
+        <View className="my-1 px-5">
           <ChatMarkdown
             markdown={row.text}
             workspaceUri={workspaceUri}
@@ -366,19 +311,9 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
       );
     case 'pending':
       return (
-        <View style={styles.pendingWrap}>
-          <OrchRunStatusIndicator
-            running
-            color={colors.primary}
-            halo
-            size={15}
-          />
-          <Text
-            style={[
-              OrchTextStyles.labelMedium,
-              { color: colors.onSurfaceVariant },
-            ]}
-          >
+        <View className="flex-row items-center gap-2 px-5 py-2">
+          <RunStatusIndicator running colorClassName="text-primary" size={15} />
+          <Text className="text-muted-foreground text-xs font-medium">
             {row.label}
           </Text>
         </View>
@@ -386,127 +321,13 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
     case 'copy': {
       const clock = formatMessageClock(row.timestampMs);
       return (
-        <View style={styles.copyRow}>
-          <OrchCopyButton
-            text={row.turnText}
-            accessibilityLabel="Copy response"
-          />
+        <View className="flex-row items-center gap-2 px-4.5 pt-0.5 pb-2.5">
+          <CopyButton text={row.turnText} accessibilityLabel="Copy response" />
           {clock ? (
-            <Text
-              style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}
-            >
-              {clock}
-            </Text>
+            <Text className="text-muted-foreground text-xs">{clock}</Text>
           ) : null}
         </View>
       );
     }
   }
-});
-
-const styles = StyleSheet.create({
-  userOuter: {
-    alignItems: 'flex-end',
-    paddingHorizontal: OrchDimens.PageGutter,
-    marginVertical: 6,
-  },
-  optimisticFade: {
-    opacity: 0.78,
-  },
-  userBubble: {
-    maxWidth: '88%',
-    borderRadius: OrchShapes.extraLarge,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    gap: 8,
-  },
-  userAttachments: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  attChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: OrchShapes.small,
-    maxWidth: 200,
-    overflow: 'hidden',
-  },
-  attThumb: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-  },
-  workWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    marginVertical: 4,
-    gap: 6,
-  },
-  workTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-    borderRadius: OrchShapes.small,
-    overflow: 'hidden',
-  },
-  workLabel: {
-    flex: 1,
-  },
-  changedFilesRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingLeft: 26,
-  },
-  changedFileChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: OrchShapes.small,
-    borderWidth: 1,
-    maxWidth: 190,
-    overflow: 'hidden',
-  },
-  compactionCard: {
-    marginHorizontal: OrchDimens.PageGutter,
-    marginVertical: 4,
-    borderRadius: OrchShapes.medium,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    overflow: 'hidden',
-  },
-  compactionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  compactionBody: {
-    paddingTop: 8,
-  },
-  botWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    marginVertical: 4,
-  },
-  pendingWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 8,
-  },
-  copyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: OrchDimens.PageGutter - 2,
-    paddingTop: 2,
-    paddingBottom: 10,
-  },
 });

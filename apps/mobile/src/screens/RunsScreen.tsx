@@ -1,28 +1,26 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { OrchFilterChip } from '../components/Actions';
-import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { OrchCenteredLoader } from '../components/Progress';
-import {
-  isThreadRunning,
-  RunsList,
-  type RunsListEntry,
-} from '../components/RunList';
-import { useChatStore } from '../data/chatStore';
-import { useSessionStore } from '../data/sessionStore';
-import { Symbol, Symbols } from '../icons/Symbols';
-import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
+import { Layers, Plus } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { EmptyState } from '@/components/EmptyState';
+import { NoticeBanner } from '@/components/NoticeBanner';
+import { RunsList, isThreadRunning, type RunsListEntry } from '@/components/RunList';
+import { CenteredLoader } from '@/components/StatusIndicators';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
+import { useSessionStore } from '@/data/sessionStore';
+import { LAYOUT } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
 
 type RunFilter = 'all' | 'active';
 
 export function RunsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
 
   const threads = useSessionStore((s) => s.threads);
   const bootstrapping = useSessionStore((s) => s.bootstrapping);
@@ -67,11 +65,11 @@ export function RunsScreen() {
   }, [navigation, startNewChat]);
 
   if (!bootstrapped && bootstrapping) {
-    return <OrchCenteredLoader />;
+    return <CenteredLoader />;
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View className="bg-background flex-1">
       <RunsList
         items={items}
         selectedThreadId={activeThreadId}
@@ -79,21 +77,42 @@ export function RunsScreen() {
         onRefresh={() => void handleRefresh()}
         header={
           <View>
-            <View style={styles.filtersRow}>
-              <OrchFilterChip
-                label="All"
-                selected={filter === 'all'}
-                onPress={() => setFilter('all')}
-              />
-              <OrchFilterChip
-                label="Running"
-                selected={filter === 'active'}
-                onPress={() => setFilter('active')}
-              />
+            <View className="flex-row gap-2 px-5 pt-1 pb-2">
+              {(
+                [
+                  { value: 'all', label: 'All' },
+                  { value: 'active', label: 'Running' },
+                ] as const
+              ).map((opt) => {
+                const selected = filter === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => setFilter(opt.value)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    className={cn(
+                      'min-h-9 items-center justify-center rounded-full border px-3.5 py-1.5 active:opacity-80',
+                      selected
+                        ? 'bg-surface-highest border-transparent'
+                        : 'border-input bg-transparent'
+                    )}
+                  >
+                    <Text
+                      className={cn(
+                        'text-xs font-medium',
+                        selected ? 'text-foreground' : 'text-muted-foreground'
+                      )}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
             {bootstrapError ? (
-              <View style={styles.noticePad}>
-                <OrchNotice
+              <View className="px-5 pb-2">
+                <NoticeBanner
                   message={bootstrapError}
                   tone="error"
                   actionLabel="Retry"
@@ -104,8 +123,8 @@ export function RunsScreen() {
           </View>
         }
         empty={
-          <OrchEmptyState
-            glyph={Symbols.Stacks}
+          <EmptyState
+            icon={Layers}
             title={filter === 'active' ? 'No active runs' : 'No runs yet'}
             subtitle={
               filter === 'active'
@@ -116,71 +135,20 @@ export function RunsScreen() {
             onAction={handleStartNewRun}
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={{ paddingBottom: LAYOUT.LIST_BOTTOM_PAD }}
       />
 
-      <View
-        style={[
-          styles.fabWrap,
-          { backgroundColor: colors.primaryContainer },
-        ]}
+      <Button
+        variant="tonal"
+        onPress={handleStartNewRun}
+        accessibilityLabel="New run"
+        className="absolute right-5 bottom-4 h-13 rounded-2xl px-4.5 shadow-lg"
       >
-        <Pressable
-          onPress={handleStartNewRun}
-          android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
-          accessibilityRole="button"
-          accessibilityLabel="New run"
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-        >
-          <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
-          <Text
-            style={[
-              OrchTextStyles.labelLarge,
-              { color: colors.onPrimaryContainer },
-            ]}
-          >
-            New run
-          </Text>
-        </Pressable>
-      </View>
+        <Icon as={Plus} className="text-primary-container-foreground size-5.5" />
+        <Text className="text-primary-container-foreground text-sm font-semibold">
+          New run
+        </Text>
+      </Button>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  filtersRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingTop: 4,
-    paddingBottom: 8,
-  },
-  noticePad: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 8,
-  },
-  listContent: {
-    paddingBottom: OrchDimens.ListBottom,
-  },
-  fabWrap: {
-    position: 'absolute',
-    right: 20,
-    bottom: 16,
-    borderRadius: OrchShapes.large,
-    elevation: 4,
-    overflow: 'hidden',
-  },
-  fab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 52,
-    paddingHorizontal: 18,
-  },
-  fabPressed: {
-    opacity: 0.88,
-  },
-});

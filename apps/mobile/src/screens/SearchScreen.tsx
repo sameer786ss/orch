@@ -1,27 +1,27 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Boxes, ChevronRight, Search } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchSearchField } from '../components/Fields';
-import { OrchEmptyState } from '../components/Feedback';
-import { OrchSectionLabel } from '../components/Rows';
-import { RunsList, type RunsListEntry } from '../components/RunList';
-import { useSessionStore } from '../data/sessionStore';
-import { GitHubIcon } from '../icons/BrandSvgs';
-import { Symbol, Symbols } from '../icons/Symbols';
-import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
+import { EmptyState } from '@/components/EmptyState';
+import { RunsList, type RunsListEntry } from '@/components/RunList';
+import { SearchBar } from '@/components/SearchBar';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { GitHubIcon } from '@/icons/BrandSvgs';
+import { useAppTheme } from '@/lib/theme';
+import type { RootStackParamList } from '@/navigation/types';
 import {
   workspaceDisplayName,
   workspaceSecondaryLabel,
-} from '../utils/workspaceDisplay';
+} from '@/utils/workspaceDisplay';
 
 export function SearchScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const threads = useSessionStore((s) => s.threads);
   const workspaces = useSessionStore((s) => s.workspaces);
@@ -64,13 +64,11 @@ export function SearchScreen() {
 
   return (
     <View
-      style={[
-        styles.root,
-        { backgroundColor: colors.background, paddingBottom: insets.bottom },
-      ]}
+      className="bg-background flex-1"
+      style={{ paddingBottom: insets.bottom }}
     >
-      <View style={styles.searchWrap}>
-        <OrchSearchField
+      <View className="px-5 pt-1 pb-2.5">
+        <SearchBar
           value={query}
           onChangeText={setQuery}
           placeholder="Search runs and workspaces"
@@ -85,11 +83,12 @@ export function SearchScreen() {
         keyboardDismissMode="on-drag"
         header={
           matchingWorkspaces.length > 0 ? (
-            <View style={styles.wsSection}>
-              <OrchSectionLabel
-                text="Workspaces"
-                style={styles.sectionHeader}
-              />
+            <View className="pb-1">
+              <View className="px-5 pt-3 pb-1.5">
+                <Text className="text-muted-foreground text-sm font-semibold">
+                  Workspaces
+                </Text>
+              </View>
               {matchingWorkspaces.map((ws) => (
                 <Pressable
                   key={ws.workspaceUri}
@@ -98,40 +97,25 @@ export function SearchScreen() {
                       workspaceUri: ws.workspaceUri,
                     })
                   }
-                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                  style={styles.wsRow}
+                  className="flex-row items-center gap-3 overflow-hidden rounded-md px-5 py-2.5 active:opacity-80"
                 >
                   {ws.repoUrl ? (
-                    <GitHubIcon size={20} color={colors.onSurface} />
+                    <GitHubIcon size={20} color={colors.foreground} />
                   ) : (
-                    <Symbol
-                      glyph={Symbols.DeployedCode}
-                      size={20}
-                      color={colors.primary}
-                    />
+                    <Icon as={Boxes} className="text-primary size-5" />
                   )}
-                  <View style={styles.wsText}>
+                  <View className="flex-1 gap-0.5">
                     <Text
                       numberOfLines={1}
-                      style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                      className="text-foreground text-[15px] font-semibold"
                     >
                       {workspaceDisplayName(ws)}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        OrchTextStyles.bodySmall,
-                        { color: colors.onSurfaceVariant },
-                      ]}
-                    >
+                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
                       {workspaceSecondaryLabel(ws)}
                     </Text>
                   </View>
-                  <Symbol
-                    glyph={Symbols.ChevronRight}
-                    size={18}
-                    color={colors.onSurfaceVariant}
-                  />
+                  <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
                 </Pressable>
               ))}
             </View>
@@ -139,8 +123,8 @@ export function SearchScreen() {
         }
         empty={
           hasAnyResults ? null : (
-            <OrchEmptyState
-              glyph={Symbols.Search}
+            <EmptyState
+              icon={Search}
               title="No matching runs or workspaces"
               subtitle={
                 trimmed
@@ -150,41 +134,8 @@ export function SearchScreen() {
             />
           )
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={{ paddingBottom: 24 }}
       />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  searchWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingTop: 4,
-    paddingBottom: 10,
-  },
-  wsSection: {
-    paddingBottom: 4,
-  },
-  sectionHeader: {
-    paddingHorizontal: OrchDimens.PageGutter,
-  },
-  wsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 11,
-    borderRadius: OrchShapes.medium,
-    overflow: 'hidden',
-  },
-  wsText: {
-    flex: 1,
-    gap: 2,
-  },
-  listContent: {
-    paddingBottom: 24,
-  },
-});

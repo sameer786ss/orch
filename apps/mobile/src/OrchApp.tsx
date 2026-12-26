@@ -1,21 +1,19 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
-  DarkTheme,
-  DefaultTheme,
   NavigationContainer,
   createNavigationContainerRef,
   useNavigation,
-  type Theme as NavigationTheme,
 } from '@react-navigation/native';
 import {
   createNativeStackNavigator,
   type NativeStackNavigationProp,
 } from '@react-navigation/native-stack';
+import { Boxes, Download, Layers, Puzzle, Search, type LucideIcon } from 'lucide-react-native';
+import React, { useEffect, useRef } from 'react';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchIconButton } from './components/Actions';
-import { OrchAvatar } from './components/Identity';
+import { OrchNative } from '../modules/orch-native';
+import { UserAvatar } from './components/UserAvatar';
 import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
 import { ModelSheet } from './components/sheets/ModelSheet';
@@ -25,11 +23,13 @@ import { ToolRulesSheet } from './components/sheets/ToolRulesSheet';
 import { UpdateSheet } from './components/sheets/UpdateSheet';
 import { UsageSheet } from './components/sheets/UsageSheet';
 import { WorkspacePickerSheet } from './components/sheets/WorkspacePickerSheet';
+import { Button } from './components/ui/button';
+import { Icon } from './components/ui/icon';
 import { useAuthStore } from './data/authStore';
 import { useUpdateStore } from './data/updateStore';
-import { Symbol, Symbols } from './icons/Symbols';
+import { LAYOUT, NAV_THEME, useAppTheme } from './lib/theme';
+import { cn } from './lib/utils';
 import type { HomeTabsParamList, RootStackParamList } from './navigation/types';
-import { OrchNative } from '../modules/orch-native';
 import { AuthScreen } from './screens/AuthScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConnectorsScreen } from './screens/ConnectorsScreen';
@@ -38,32 +38,28 @@ import { RunsScreen } from './screens/RunsScreen';
 import { SearchScreen } from './screens/SearchScreen';
 import { WorkspaceScreen } from './screens/WorkspaceScreen';
 import { WorkspacesScreen } from './screens/WorkspacesScreen';
-import { OrchDimens, useOrchTheme } from './theme/theme';
-import { OrchTextStyles } from './theme/typography';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tabs = createBottomTabNavigator<HomeTabsParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 function TabBarIconBadge({
-  glyph,
+  icon,
   focused,
   color,
-  activePillColor,
 }: {
-  glyph: string;
+  icon: LucideIcon;
   focused: boolean;
   color: string;
-  activePillColor: string;
 }) {
   return (
     <View
-      style={[
-        styles.tabPill,
-        focused && { backgroundColor: activePillColor },
-      ]}
+      className={cn(
+        'h-7.5 w-14 items-center justify-center rounded-full',
+        focused && 'bg-surface-highest'
+      )}
     >
-      <Symbol glyph={glyph} size={22} color={color} filled={focused} />
+      <Icon as={icon} size={21} color={color} />
     </View>
   );
 }
@@ -71,35 +67,38 @@ function TabBarIconBadge({
 function HomeHeaderActions() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
   const manifest = useUpdateStore((s) => s.manifest);
 
   return (
-    <View style={styles.headerActions}>
+    <View className="flex-row items-center gap-1">
       {manifest ? (
-        <OrchIconButton
-          glyph={Symbols.Download}
+        <Button
           variant="tonal"
-          color={colors.primary}
+          size="icon-sm"
           accessibilityLabel="App update available"
           onPress={() => navigation.navigate('UpdateSheet')}
-        />
+        >
+          <Icon as={Download} className="text-primary size-4.5" />
+        </Button>
       ) : null}
-      <OrchIconButton
-        glyph={Symbols.Search}
+      <Button
+        variant="ghost"
+        size="icon-sm"
         accessibilityLabel="Search"
         onPress={() => navigation.navigate('Search')}
-      />
+      >
+        <Icon as={Search} className="text-foreground size-5" />
+      </Button>
       <Pressable
         onPress={() => navigation.navigate('AccountSheet')}
         accessibilityRole="button"
         accessibilityLabel="Account"
         hitSlop={6}
-        style={styles.avatarTap}
+        className="ml-1 rounded-full active:opacity-80"
       >
-        <OrchAvatar
+        <UserAvatar
           photoUrl={profile?.photoUrl ?? user?.photoURL}
           name={profile?.displayName ?? user?.displayName}
           email={profile?.email ?? user?.email}
@@ -111,7 +110,7 @@ function HomeHeaderActions() {
 }
 
 function HomeTabsNavigator() {
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
 
   return (
@@ -120,17 +119,18 @@ function HomeTabsNavigator() {
         headerShown: true,
         headerShadowVisible: false,
         headerStyle: { backgroundColor: colors.background },
-        headerTintColor: colors.onBackground,
+        headerTintColor: colors.foreground,
         headerTitleStyle: {
-          ...OrchTextStyles.titleLarge,
-          color: colors.onBackground,
+          fontWeight: '600',
+          fontSize: 19,
+          color: colors.foreground,
         },
         headerRightContainerStyle: { paddingRight: 14 },
         headerRight: () => <HomeHeaderActions />,
         lazy: true,
         tabBarShowLabel: false,
         tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.onSurfaceVariant,
+        tabBarInactiveTintColor: colors.mutedForeground,
         tabBarStyle: {
           backgroundColor: colors.background,
           borderTopWidth: 0,
@@ -152,12 +152,7 @@ function HomeTabsNavigator() {
           title: 'Runs',
           tabBarAccessibilityLabel: 'Runs',
           tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge
-              glyph={Symbols.Stacks}
-              focused={focused}
-              color={color}
-              activePillColor={colors.surfaceContainerHighest}
-            />
+            <TabBarIconBadge icon={Layers} focused={focused} color={color} />
           ),
         }}
       />
@@ -168,12 +163,7 @@ function HomeTabsNavigator() {
           title: 'Workspaces',
           tabBarAccessibilityLabel: 'Workspaces',
           tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge
-              glyph={Symbols.DeployedCode}
-              focused={focused}
-              color={color}
-              activePillColor={colors.surfaceContainerHighest}
-            />
+            <TabBarIconBadge icon={Boxes} focused={focused} color={color} />
           ),
         }}
       />
@@ -184,12 +174,7 @@ function HomeTabsNavigator() {
           title: 'Apps',
           tabBarAccessibilityLabel: 'Apps',
           tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge
-              glyph={Symbols.Extension}
-              focused={focused}
-              color={color}
-              activePillColor={colors.surfaceContainerHighest}
-            />
+            <TabBarIconBadge icon={Puzzle} focused={focused} color={color} />
           ),
         }}
       />
@@ -198,7 +183,7 @@ function HomeTabsNavigator() {
 }
 
 export function OrchApp() {
-  const { dark, colors } = useOrchTheme();
+  const { scheme, colors } = useAppTheme();
   const user = useAuthStore((s) => s.user);
   const pendingUpdatePrompt = useUpdateStore((s) => s.pendingPrompt);
   const consumeUpdatePrompt = useUpdateStore((s) => s.consumePrompt);
@@ -247,27 +232,10 @@ export function OrchApp() {
     }
   }, [user, pendingUpdatePrompt, consumeUpdatePrompt]);
 
-  const navTheme = useMemo<NavigationTheme>(() => {
-    const base = dark ? DarkTheme : DefaultTheme;
-    return {
-      ...base,
-      dark,
-      colors: {
-        ...base.colors,
-        primary: colors.primary,
-        background: colors.background,
-        card: colors.surface,
-        text: colors.onSurface,
-        border: colors.outlineVariant,
-        notification: colors.error,
-      },
-    };
-  }, [dark, colors]);
-
   return (
     <NavigationContainer
       ref={navigationRef}
-      theme={navTheme}
+      theme={NAV_THEME[scheme]}
       onReady={() => {
         navReadyRef.current = true;
         flushPendingThread();
@@ -282,10 +250,11 @@ export function OrchApp() {
           headerShown: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: colors.background },
-          headerTintColor: colors.onBackground,
+          headerTintColor: colors.foreground,
           headerTitleStyle: {
-            ...OrchTextStyles.titleMedium,
-            color: colors.onBackground,
+            fontWeight: '600',
+            fontSize: 16,
+            color: colors.foreground,
           },
           contentStyle: { backgroundColor: colors.background },
         }}
@@ -319,10 +288,10 @@ export function OrchApp() {
                 presentation: 'formSheet',
                 headerShown: false,
                 sheetGrabberVisible: true,
-                sheetCornerRadius: OrchDimens.SheetTopRadius,
+                sheetCornerRadius: LAYOUT.SHEET_TOP_RADIUS,
                 sheetInitialDetentIndex: 0,
                 sheetExpandsWhenScrolledToEdge: false,
-                contentStyle: { backgroundColor: colors.surfaceContainerLow },
+                contentStyle: { backgroundColor: colors.popover },
               }}
             >
               <Stack.Screen
@@ -377,22 +346,3 @@ export function OrchApp() {
     </NavigationContainer>
   );
 }
-
-const styles = StyleSheet.create({
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  avatarTap: {
-    marginLeft: 4,
-    borderRadius: 20,
-  },
-  tabPill: {
-    width: 56,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

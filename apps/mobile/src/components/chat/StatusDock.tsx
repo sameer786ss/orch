@@ -1,17 +1,28 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ThreadStatusDto } from '@orch/api-client';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { OrchLoader } from '../Progress';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+} from 'lucide-react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { LAYOUT } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 
 export const StatusDock = React.memo(function StatusDock({
   status,
 }: {
   status: ThreadStatusDto | null;
 }) {
-  const { colors, extra } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
 
   if (!status || status.steps.length === 0) return null;
@@ -22,134 +33,88 @@ export const StatusDock = React.memo(function StatusDock({
     status.steps.find((s) => s.status === 'pending');
 
   return (
-    <View style={styles.outer}>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceContainer,
-            borderColor: colors.outlineVariant,
-          },
-        ]}
+    <View
+      className="w-full self-center px-2.5 pb-1.5"
+      style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
+    >
+      <Collapsible
+        open={expanded}
+        onOpenChange={setExpanded}
+        className="border-border bg-card overflow-hidden rounded-2xl border px-3.5 py-2.5"
       >
-        <Pressable
-          onPress={() => setExpanded((e) => !e)}
-          android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-          style={styles.headerRow}
-        >
-          {currentStep?.status === 'in_progress' ? (
-            <OrchLoader size={14} color={colors.primary} />
-          ) : (
-            <Symbol
-              glyph={Symbols.CheckCircle}
-              size={16}
-              color={doneCount === totalCount ? extra.success : colors.onSurfaceVariant}
-              filled={doneCount === totalCount}
+        <CollapsibleTrigger asChild>
+          <Pressable className="flex-row items-center gap-2 active:opacity-80">
+            {currentStep?.status === 'in_progress' ? (
+              <ActivityIndicator size={14} colorClassName="text-primary" animating />
+            ) : (
+              <Icon
+                as={CheckCircle2}
+                className={cn(
+                  'size-4',
+                  doneCount === totalCount
+                    ? 'text-success'
+                    : 'text-muted-foreground'
+                )}
+              />
+            )}
+            <Text
+              numberOfLines={1}
+              className="text-foreground flex-1 text-xs font-medium"
+            >
+              {status.title || currentStep?.title || 'Task progress'}
+            </Text>
+            <Text className="text-muted-foreground text-xs">
+              {doneCount}/{totalCount}
+            </Text>
+            <Icon
+              as={expanded ? ChevronUp : ChevronDown}
+              className="text-muted-foreground size-4.5"
             />
-          )}
-          <Text
-            numberOfLines={1}
-            style={[
-              OrchTextStyles.labelMedium,
-              styles.title,
-              { color: colors.onSurface },
-            ]}
-          >
-            {status.title || currentStep?.title || 'Task progress'}
-          </Text>
-          <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
-            {doneCount}/{totalCount}
-          </Text>
-          <Symbol
-            glyph={expanded ? Symbols.ExpandLess : Symbols.ExpandMore}
-            size={18}
-            color={colors.onSurfaceVariant}
-          />
-        </Pressable>
+          </Pressable>
+        </CollapsibleTrigger>
 
-        {expanded ? (
-          <View style={styles.stepsList}>
-            {status.steps.map((step) => {
-              const glyph =
-                step.status === 'completed'
-                  ? Symbols.CheckCircle
-                  : step.status === 'failed'
-                    ? Symbols.Error
-                    : Symbols.RadioButtonUnchecked;
-              const tint =
-                step.status === 'completed'
-                  ? extra.success
-                  : step.status === 'failed'
-                    ? colors.error
-                    : step.status === 'in_progress'
-                      ? colors.primary
-                      : colors.onSurfaceVariant;
-              return (
-                <View key={step.id} style={styles.stepRow}>
-                  {step.status === 'in_progress' ? (
-                    <OrchLoader size={13} color={colors.primary} />
-                  ) : (
-                    <Symbol
-                      glyph={glyph}
-                      size={15}
-                      color={tint}
-                      filled={step.status === 'completed'}
-                    />
+        <CollapsibleContent className="gap-1.5 pt-2">
+          {status.steps.map((step) => {
+            const StepIcon =
+              step.status === 'completed'
+                ? CheckCircle2
+                : step.status === 'failed'
+                  ? AlertCircle
+                  : Circle;
+            const iconColorClass =
+              step.status === 'completed'
+                ? 'text-success'
+                : step.status === 'failed'
+                  ? 'text-destructive'
+                  : step.status === 'in_progress'
+                    ? 'text-primary'
+                    : 'text-muted-foreground';
+
+            return (
+              <View key={step.id} className="flex-row items-center gap-2">
+                {step.status === 'in_progress' ? (
+                  <ActivityIndicator size={13} colorClassName="text-primary" animating />
+                ) : (
+                  <Icon
+                    as={StepIcon}
+                    className={cn('size-3.5', iconColorClass)}
+                  />
+                )}
+                <Text
+                  className={cn(
+                    'flex-1 text-xs',
+                    step.status === 'completed'
+                      ? 'text-muted-foreground'
+                      : 'text-foreground'
                   )}
-                  <Text
-                    style={[
-                      OrchTextStyles.bodySmall,
-                      {
-                        color:
-                          step.status === 'completed'
-                            ? colors.onSurfaceVariant
-                            : colors.onSurface,
-                        flex: 1,
-                      },
-                    ]}
-                  >
-                    {step.title}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
-      </View>
+                >
+                  {step.title}
+                </Text>
+              </View>
+            );
+          })}
+        </CollapsibleContent>
+      </Collapsible>
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  outer: {
-    paddingHorizontal: OrchDimens.DockGutter,
-    paddingBottom: 6,
-    maxWidth: OrchDimens.DockMaxWidth,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  card: {
-    borderRadius: OrchShapes.large,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    overflow: 'hidden',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    flex: 1,
-  },
-  stepsList: {
-    paddingTop: 8,
-    gap: 6,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
 });

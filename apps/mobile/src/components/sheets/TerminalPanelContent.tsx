@@ -1,5 +1,6 @@
+import { RefreshCw, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -7,17 +8,14 @@ import {
   type WebViewMessageEvent,
   type WebViewProps,
 } from 'react-native-webview';
-import { OrchIconButton } from '../Actions';
-import { OrchNotice } from '../Feedback';
-import { OrchLoader, OrchStatusDot } from '../Progress';
-import { useTerminalStore } from '../../data/terminalStore';
-import { Symbols } from '../../icons/Symbols';
-import {
-  TerminalBackground,
-  TerminalForeground,
-} from '../../theme/colors';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useTerminalStore } from '@/data/terminalStore';
+import { useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import { NoticeBanner } from '../NoticeBanner';
+import { StatusDot } from '../StatusIndicators';
 
 const TERMINAL_HTML_URI = 'file:///android_asset/terminal/index.html';
 
@@ -45,7 +43,7 @@ export function TerminalPanelContent({
 }: {
   workspaceUri: string;
 }) {
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
@@ -151,14 +149,16 @@ export function TerminalPanelContent({
     void connect(workspaceUri, cols, rows, true);
   }, [connect, workspaceUri]);
 
-  const statusColor =
+  const statusColorClass =
     status === 'connected'
-      ? '#46D486'
+      ? 'text-success'
       : status === 'error'
-        ? colors.error
+        ? 'text-destructive'
         : status === 'exited'
-          ? colors.onSurfaceVariant
-          : colors.primary;
+          ? 'text-muted-foreground'
+          : 'text-primary';
+
+  const statusDotClass = statusColorClass.replace(/^text-/, 'bg-');
 
   const statusLabel =
     status === 'connected'
@@ -178,31 +178,23 @@ export function TerminalPanelContent({
   return (
     <KeyboardAvoidingView
       behavior="padding"
-      style={[styles.root, { backgroundColor: TerminalBackground }]}
+      className="bg-terminal flex-1"
     >
-      <View
-        style={[
-          styles.statusBar,
-          { borderBottomColor: 'rgba(255,255,255,0.08)' },
-        ]}
-      >
-        <View style={styles.statusLeft}>
+      <View className="border-terminal-divider flex-row items-center justify-between border-b px-3.5 py-1.5">
+        <View className="flex-row items-center gap-2">
           {status === 'connecting' ? (
-            <OrchLoader size={12} color={statusColor} />
+            <ActivityIndicator size={12} colorClassName={statusColorClass} />
           ) : (
-            <OrchStatusDot color={statusColor} size={8} />
+            <StatusDot colorClassName={statusDotClass} size={8} />
           )}
-          <Text
-            style={[OrchTextStyles.labelSmall, { color: TerminalForeground }]}
-          >
+          <Text className="text-terminal-foreground text-xs font-medium">
             {statusLabel}
           </Text>
         </View>
-        <View style={styles.statusActions}>
-          <OrchIconButton
-            glyph={Symbols.Delete}
-            size="extra-small"
-            color={TerminalForeground}
+        <View className="flex-row items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-xs"
             accessibilityLabel="Clear terminal"
             onPress={() => {
               clearBuffer();
@@ -210,20 +202,23 @@ export function TerminalPanelContent({
                 'window.orchTerm && window.orchTerm.clear(); true;',
               );
             }}
-          />
-          <OrchIconButton
-            glyph={Symbols.Refresh}
-            size="extra-small"
-            color={TerminalForeground}
+          >
+            <Icon as={Trash2} className="text-terminal-foreground size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
             accessibilityLabel="Reconnect terminal"
             onPress={handleReconnect}
-          />
+          >
+            <Icon as={RefreshCw} className="text-terminal-foreground size-4" />
+          </Button>
         </View>
       </View>
 
       {error ? (
-        <View style={styles.errBox}>
-          <OrchNotice
+        <View className="px-5 pt-2">
+          <NoticeBanner
             message={error}
             tone="error"
             actionLabel="Retry"
@@ -242,38 +237,34 @@ export function TerminalPanelContent({
         domStorageEnabled
         keyboardDisplayRequiresUserAction={false}
         onMessage={handleMessage}
-        style={[styles.webview, { backgroundColor: TerminalBackground }]}
+        style={{ flex: 1, backgroundColor: colors.terminal }}
       />
 
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
-        style={[
-          styles.quickBar,
-          { borderTopColor: 'rgba(255,255,255,0.08)' },
-        ]}
-        contentContainerStyle={[
-          styles.quickBarContent,
-          { paddingBottom: Math.max(8, insets.bottom) },
-        ]}
+        className="border-terminal-divider grow-0 border-t"
+        contentContainerStyle={{
+          paddingHorizontal: 10,
+          paddingTop: 8,
+          gap: 6,
+          alignItems: 'center',
+          paddingBottom: Math.max(8, insets.bottom),
+        }}
       >
         <Pressable
           onPress={toggleCtrl}
-          style={[
-            styles.keyChip,
-            {
-              backgroundColor: ctrlActive ? colors.primary : '#1F1C1A',
-            },
-          ]}
+          className={cn(
+            'rounded-lg px-3 py-1.5',
+            ctrlActive ? 'bg-primary' : 'bg-terminal-chip'
+          )}
         >
           <Text
-            style={[
-              OrchTextStyles.labelSmall,
-              {
-                color: ctrlActive ? colors.onPrimary : TerminalForeground,
-              },
-            ]}
+            className={cn(
+              'text-xs font-medium',
+              ctrlActive ? 'text-primary-foreground' : 'text-terminal-foreground'
+            )}
           >
             Ctrl
           </Text>
@@ -281,20 +272,16 @@ export function TerminalPanelContent({
 
         <Pressable
           onPress={toggleAlt}
-          style={[
-            styles.keyChip,
-            {
-              backgroundColor: altActive ? colors.primary : '#1F1C1A',
-            },
-          ]}
+          className={cn(
+            'rounded-lg px-3 py-1.5',
+            altActive ? 'bg-primary' : 'bg-terminal-chip'
+          )}
         >
           <Text
-            style={[
-              OrchTextStyles.labelSmall,
-              {
-                color: altActive ? colors.onPrimary : TerminalForeground,
-              },
-            ]}
+            className={cn(
+              'text-xs font-medium',
+              altActive ? 'text-primary-foreground' : 'text-terminal-foreground'
+            )}
           >
             Alt
           </Text>
@@ -304,12 +291,9 @@ export function TerminalPanelContent({
           <Pressable
             key={k.label}
             onPress={() => sendInput(k.seq)}
-            style={({ pressed }) => [
-              styles.keyChip,
-              { backgroundColor: pressed ? '#35312E' : '#1F1C1A' },
-            ]}
+            className="bg-terminal-chip active:bg-terminal-chip-pressed rounded-lg px-3 py-1.5"
           >
-            <Text style={[OrchTextStyles.labelSmall, { color: TerminalForeground }]}>
+            <Text className="text-terminal-foreground text-xs font-medium">
               {k.label}
             </Text>
           </Pressable>
@@ -318,49 +302,3 @@ export function TerminalPanelContent({
     </KeyboardAvoidingView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  statusBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  statusLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  errBox: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingTop: 8,
-  },
-  webview: {
-    flex: 1,
-  },
-  quickBar: {
-    flexGrow: 0,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  quickBarContent: {
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    gap: 6,
-    alignItems: 'center',
-  },
-  keyChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: OrchShapes.small,
-  },
-});

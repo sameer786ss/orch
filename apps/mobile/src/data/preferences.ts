@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ThemeMode } from '../theme/theme';
+import type { ThemeMode } from '@/lib/theme';
 
 const KEY_THEME_MODE = 'theme_mode';
 

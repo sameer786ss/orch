@@ -1,23 +1,23 @@
-import React, { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Download, RefreshCw } from 'lucide-react-native';
+import React, { useEffect } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchButton } from '../Actions';
-import { OrchNotice } from '../Feedback';
-import { OrchProgressBar } from '../Progress';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useUpdateStore } from '../../data/updateStore';
-import { Symbols } from '../../icons/Symbols';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { formatBytes } from '../../utils/formatting';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Progress } from '@/components/ui/progress';
+import { Text } from '@/components/ui/text';
+import { useUpdateStore } from '@/data/updateStore';
+import type { RootStackParamList } from '@/navigation/types';
+import { formatBytes } from '@/utils/formatting';
+import { NoticeBanner } from '../NoticeBanner';
+import { SheetHeader } from '../SheetHeader';
 
 export function UpdateSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
   const status = useUpdateStore((s) => s.status);
   const manifest = useUpdateStore((s) => s.manifest);
@@ -43,8 +43,8 @@ export function UpdateSheet() {
 
   if (!manifest) return null;
 
-  const progress =
-    totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0;
+  const progressPct =
+    totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
 
   const handleDismiss = () => {
     if (busy) return;
@@ -54,115 +54,77 @@ export function UpdateSheet() {
 
   return (
     <View
-      style={[
-        styles.root,
-        {
-          backgroundColor: colors.surfaceContainerLow,
-          paddingBottom: Math.max(20, insets.bottom + 14),
-        },
-      ]}
+      className="bg-popover pt-1.5"
+      style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title={`Orch ${manifest.versionName}`}
         subtitle={`New Android arm64 release (${formatBytes(manifest.sizeBytes || totalBytes)})`}
       />
-      <View style={styles.body}>
-        {error ? <OrchNotice message={error} tone="error" /> : null}
+      <View className="gap-3.5 px-5">
+        {error ? <NoticeBanner message={error} tone="error" /> : null}
 
         {status === 'downloading' ? (
-          <View
-            style={[
-              styles.progressCard,
-              { backgroundColor: colors.surfaceContainerHigh },
-            ]}
-          >
-            <View style={styles.progressHeader}>
-              <Text
-                style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}
-              >
+          <Card className="bg-surface-high gap-2.5 rounded-2xl border-0 p-3.5 shadow-none">
+            <View className="w-full flex-row items-center justify-between">
+              <Text className="text-foreground text-xs font-medium">
                 Downloading APK…
               </Text>
-              <Text
-                style={[
-                  OrchTextStyles.labelSmall,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
+              <Text className="text-muted-foreground text-xs">
                 {formatBytes(downloadedBytes)} /{' '}
                 {formatBytes(totalBytes || manifest.sizeBytes)}
               </Text>
             </View>
-            <OrchProgressBar progress={progress} />
-          </View>
+            <Progress value={progressPct} className="bg-surface-highest h-1.5" />
+          </Card>
         ) : null}
 
         {status === 'needs_permission' ? (
-          <OrchNotice
+          <NoticeBanner
             tone="warning"
             message="Enable 'Allow from this source' in Android Settings, then return and tap Install."
           />
         ) : null}
 
-        <View style={styles.actions}>
+        <View className="flex-row justify-end gap-2">
           {!busy ? (
-            <OrchButton label="Later" variant="text" onPress={handleDismiss} />
+            <Button variant="ghost" className="rounded-full" onPress={handleDismiss}>
+              <Text className="text-primary">Later</Text>
+            </Button>
           ) : null}
 
           {status === 'ready' || status === 'needs_permission' ? (
-            <OrchButton
-              label="Install update"
-              glyph={Symbols.Download}
-              onPress={() => void triggerInstall()}
-            />
+            <Button className="rounded-full" onPress={() => void triggerInstall()}>
+              <Icon as={Download} className="text-primary-foreground size-4" />
+              <Text>Install update</Text>
+            </Button>
           ) : status === 'error' ? (
-            <OrchButton
-              label="Retry"
-              glyph={Symbols.Refresh}
-              onPress={() => void retry()}
-            />
+            <Button className="rounded-full" onPress={() => void retry()}>
+              <Icon as={RefreshCw} className="text-primary-foreground size-4" />
+              <Text>Retry</Text>
+            </Button>
           ) : (
-            <OrchButton
-              label={
-                status === 'downloading'
+            <Button
+              className="rounded-full"
+              disabled={busy}
+              onPress={() => void startDownload(false)}
+            >
+              {busy ? (
+                <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+              ) : (
+                <Icon as={Download} className="text-primary-foreground size-4" />
+              )}
+              <Text>
+                {status === 'downloading'
                   ? 'Downloading…'
                   : status === 'installing'
                     ? 'Installing…'
-                    : 'Download & install'
-              }
-              glyph={Symbols.Download}
-              loading={busy}
-              disabled={busy}
-              onPress={() => void startDownload(false)}
-            />
+                    : 'Download & install'}
+              </Text>
+            </Button>
           )}
         </View>
       </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    paddingTop: 6,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 14,
-  },
-  progressCard: {
-    borderRadius: OrchShapes.large,
-    padding: 14,
-    gap: 10,
-  },
-  progressHeader: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-  },
-});

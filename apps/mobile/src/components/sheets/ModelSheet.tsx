@@ -1,24 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ThinkingLevel } from '@orch/api-client';
 import { formatTokens } from '@orch/api-client/pure';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { CheckCircle2 } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchSegmentedControl } from '../Actions';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useChatStore } from '../../data/chatStore';
-import { useActiveChatModel } from '../../data/selectors';
-import { useSessionStore } from '../../data/sessionStore';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
+import { Icon } from '@/components/ui/icon';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
+import { useActiveChatModel } from '@/data/selectors';
+import { useSessionStore } from '@/data/sessionStore';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
+import { SheetHeader } from '../SheetHeader';
 
 export function ModelSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
 
   const models = useSessionStore((s) => s.models);
@@ -52,46 +52,64 @@ export function ModelSheet() {
     void setThreadModelAndThinking(modelId, clampedLevel);
   };
 
+  const activeThinkingValue = supportedLevels.includes(selectedThinking)
+    ? selectedThinking
+    : supportedLevels[0]!;
+
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      className="bg-popover flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
       }}
       showsVerticalScrollIndicator={false}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title="Model & reasoning"
         subtitle="Applies to this run and becomes your default"
       />
-      <View style={styles.body}>
+      <View className="gap-4 px-5">
         {supportedLevels.length > 1 ? (
-          <View style={styles.effortSection}>
-            <Text
-              style={[
-                OrchTextStyles.labelMedium,
-                { color: colors.onSurfaceVariant },
-              ]}
-            >
+          <View className="gap-2">
+            <Text className="text-muted-foreground text-xs font-medium">
               Thinking effort
             </Text>
-            <OrchSegmentedControl<ThinkingLevel>
-              value={
-                supportedLevels.includes(selectedThinking)
-                  ? selectedThinking
-                  : supportedLevels[0]!
+            <Tabs
+              value={activeThinkingValue}
+              onValueChange={(next) =>
+                applySelection(selectedModelId, next as ThinkingLevel)
               }
-              onChange={(next) => applySelection(selectedModelId, next)}
-              options={supportedLevels.map((lvl) => ({
-                value: lvl,
-                label: lvl.charAt(0).toUpperCase() + lvl.slice(1),
-              }))}
-            />
+            >
+              <TabsList className="bg-surface-high border-border h-11 w-full rounded-full border p-1">
+                {supportedLevels.map((lvl) => {
+                  const active = activeThinkingValue === lvl;
+                  return (
+                    <TabsTrigger
+                      key={lvl}
+                      value={lvl}
+                      className={cn(
+                        'flex-1 rounded-full py-1.5',
+                        active && 'bg-primary-container border-transparent'
+                      )}
+                    >
+                      <Text
+                        className={cn(
+                          'text-xs font-medium',
+                          active ? 'text-foreground' : 'text-muted-foreground'
+                        )}
+                      >
+                        {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
+                      </Text>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
           </View>
         ) : null}
 
-        <View style={styles.list}>
+        <View className="gap-2">
           {models.map((m) => {
             const selected = m.id === selectedModelId;
             return (
@@ -101,44 +119,25 @@ export function ModelSheet() {
                   applySelection(m.id, selectedThinking);
                   navigation.goBack();
                 }}
-                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                style={[
-                  styles.modelCard,
-                  {
-                    backgroundColor: selected
-                      ? colors.surfaceContainerHighest
-                      : colors.surfaceContainerHigh,
-                    borderColor: selected ? colors.primary : 'transparent',
-                  },
-                ]}
+                className={cn(
+                  'overflow-hidden rounded-2xl border px-3.5 py-3 active:opacity-85',
+                  selected
+                    ? 'border-primary bg-surface-highest'
+                    : 'bg-surface-high border-transparent'
+                )}
               >
-                <View style={styles.modelRow}>
-                  <View style={styles.modelInfo}>
-                    <Text
-                      style={[
-                        OrchTextStyles.titleSmall,
-                        { color: colors.onSurface },
-                      ]}
-                    >
+                <View className="flex-row items-center gap-3">
+                  <View className="flex-1 gap-0.5">
+                    <Text className="text-foreground text-[15px] font-semibold">
                       {m.name}
                     </Text>
-                    <Text
-                      style={[
-                        OrchTextStyles.bodySmall,
-                        { color: colors.onSurfaceVariant },
-                      ]}
-                    >
+                    <Text className="text-muted-foreground text-xs">
                       {m.provider} · {formatTokens(m.contextWindow)} context
                       {m.modalities.image ? ' · Vision' : ''}
                     </Text>
                   </View>
                   {selected ? (
-                    <Symbol
-                      glyph={Symbols.CheckCircle}
-                      size={20}
-                      color={colors.primary}
-                      filled
-                    />
+                    <Icon as={CheckCircle2} className="text-primary size-5" />
                   ) : null}
                 </View>
               </Pressable>
@@ -149,35 +148,3 @@ export function ModelSheet() {
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 16,
-  },
-  effortSection: {
-    gap: 8,
-  },
-  list: {
-    gap: 8,
-  },
-  modelCard: {
-    borderRadius: OrchShapes.large,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  modelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  modelInfo: {
-    flex: 1,
-    gap: 2,
-  },
-});

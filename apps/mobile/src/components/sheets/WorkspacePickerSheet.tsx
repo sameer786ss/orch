@@ -1,27 +1,29 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { CheckCircle2, FolderOpen, Plus } from 'lucide-react-native';
+import React from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchButton } from '../Actions';
-import { OrchEmptyState } from '../Feedback';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useSessionStore } from '../../data/sessionStore';
-import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
-import { GitHubIcon } from '../../icons/BrandSvgs';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
+import { GitHubIcon } from '@/icons/BrandSvgs';
+import { useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
 import {
   workspaceDisplayName,
   workspaceSecondaryLabel,
-} from '../../utils/workspaceDisplay';
+} from '@/utils/workspaceDisplay';
+import { EmptyState } from '../EmptyState';
+import { SheetHeader } from '../SheetHeader';
 
 export function WorkspacePickerSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
 
   const workspaces = useSessionStore((s) => s.workspaces);
@@ -31,29 +33,30 @@ export function WorkspacePickerSheet() {
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      className="bg-popover flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
       }}
       showsVerticalScrollIndicator={false}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title="Workspace"
         trailing={
-          <OrchButton
-            label="New"
-            variant="tonal"
-            size="extra-small"
-            glyph={Symbols.Add}
+          <Button
+            variant="secondary"
+            size="xs"
             onPress={() => navigation.replace('NewWorkspaceSheet')}
-          />
+          >
+            <Icon as={Plus} className="text-secondary-foreground size-3.5" />
+            <Text>New</Text>
+          </Button>
         }
       />
-      <View style={styles.list}>
+      <View className="gap-2 px-5">
         {workspaces.length === 0 ? (
-          <OrchEmptyState
-            glyph={Symbols.FolderOpen}
+          <EmptyState
+            icon={FolderOpen}
             title="No workspaces yet"
             subtitle="Create a sandbox or clone a GitHub repo to get started."
             actionLabel="New workspace"
@@ -70,51 +73,29 @@ export function WorkspacePickerSheet() {
                   void loadWorkspaceIndex(ws.workspaceUri);
                   navigation.goBack();
                 }}
-                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                style={[
-                  styles.rowCard,
-                  {
-                    backgroundColor: selected
-                      ? colors.surfaceContainerHighest
-                      : colors.surfaceContainerHigh,
-                    borderColor: selected ? colors.primary : 'transparent',
-                  },
-                ]}
+                className={cn(
+                  'overflow-hidden rounded-2xl border px-4 py-3 active:opacity-85',
+                  selected
+                    ? 'border-primary bg-surface-highest'
+                    : 'bg-surface-high border-transparent'
+                )}
               >
-                <View style={styles.rowTap}>
+                <View className="flex-row items-center gap-3">
                   {ws.repoUrl ? (
-                    <GitHubIcon size={22} color={colors.onSurface} />
+                    <GitHubIcon size={22} color={colors.foreground} />
                   ) : (
-                    <Symbol
-                      glyph={Symbols.FolderOpen}
-                      color={colors.primary}
-                      size={22}
-                    />
+                    <Icon as={FolderOpen} className="text-primary size-5.5" />
                   )}
-                  <View style={styles.rowText}>
-                    <Text
-                      numberOfLines={1}
-                      style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-                    >
+                  <View className="flex-1 gap-0.5">
+                    <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
                       {workspaceDisplayName(ws)}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        OrchTextStyles.bodySmall,
-                        { color: colors.onSurfaceVariant },
-                      ]}
-                    >
+                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
                       {workspaceSecondaryLabel(ws)}
                     </Text>
                   </View>
                   {selected ? (
-                    <Symbol
-                      glyph={Symbols.CheckCircle}
-                      size={20}
-                      color={colors.primary}
-                      filled
-                    />
+                    <Icon as={CheckCircle2} className="text-primary size-5" />
                   ) : null}
                 </View>
               </Pressable>
@@ -125,29 +106,3 @@ export function WorkspacePickerSheet() {
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  list: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 8,
-  },
-  rowCard: {
-    borderRadius: OrchShapes.large,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  rowTap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-});

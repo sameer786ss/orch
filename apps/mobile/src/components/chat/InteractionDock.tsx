@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 import type { ApprovalDecision, InteractionDto } from '@orch/api-client';
 import { approvalOptionsForCommand } from '@orch/api-client/pure';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
-import { OrchActionChip, OrchButton } from '../Actions';
-import { OrchField } from '../Fields';
+import { HelpCircle, Terminal } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Text as RNText, View } from 'react-native';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
+import { FONT_MONO, LAYOUT, useAppTheme } from '@/lib/theme';
 
 export const InteractionDock = React.memo(function InteractionDock({
   interactions,
@@ -24,7 +26,7 @@ export const InteractionDock = React.memo(function InteractionDock({
     payload: { decision?: ApprovalDecision; answer?: string },
   ) => Promise<void>;
 }) {
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const [answerText, setAnswerText] = useState('');
   const [pendingOption, setPendingOption] = useState<string | null>(null);
   const current = interactions[0];
@@ -54,179 +56,149 @@ export const InteractionDock = React.memo(function InteractionDock({
   if (current.kind === 'approval') {
     const options = approvalOptionsForCommand(workspaceLabel);
     return (
-      <View style={styles.outer}>
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: colors.surfaceContainerHigh,
-              borderColor: colors.outline,
-            },
-          ]}
-        >
-          <View style={styles.headerRow}>
-            <Symbol glyph={Symbols.Terminal} size={18} color={colors.secondary} />
-            <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface, flex: 1 }]}>
+      <View
+        className="w-full self-center px-2.5 pb-1.5"
+        style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
+      >
+        <Card className="border-input bg-surface-high gap-2.5 rounded-3xl border p-3.5 shadow-none">
+          <View className="flex-row items-center gap-2">
+            <Icon as={Terminal} className="text-warning size-4.5" />
+            <Text className="text-foreground flex-1 text-[15px] font-semibold">
               Approval required · {current.toolName}
             </Text>
             {interactions.length > 1 ? (
-              <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
+              <Text className="text-muted-foreground text-xs">
                 1 of {interactions.length}
               </Text>
             ) : null}
           </View>
 
-          <View
-            style={[
-              styles.commandBox,
-              { backgroundColor: colors.surfaceContainerLow },
-            ]}
-          >
-            <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
+          <View className="bg-surface-low gap-1 rounded-xl px-2.5 py-2">
+            <RNText
+              selectable
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 12.5,
+                lineHeight: 20,
+                color: colors.foreground,
+              }}
+            >
               {current.command}
-            </Text>
+            </RNText>
             {current.cwd ? (
-              <Text
-                numberOfLines={1}
-                style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}
-              >
+              <Text numberOfLines={1} className="text-muted-foreground text-xs">
                 {current.cwd}
               </Text>
             ) : null}
           </View>
 
-          <View style={styles.actionsWrap}>
-            {options.map((opt) => (
-              <OrchButton
-                key={opt.decision}
-                label={opt.label}
-                size="extra-small"
-                variant={
-                  opt.decision === 'allow_once'
-                    ? 'filled'
-                    : opt.decision === 'deny'
-                      ? 'outlined'
-                      : 'tonal'
-                }
-                loading={busy && respondingDecision === opt.decision}
-                disabled={busy}
-                onPress={() =>
-                  void onRespond(current.id, { decision: opt.decision }).catch(() => {})
-                }
-              />
-            ))}
+          <View className="flex-row flex-wrap gap-2">
+            {options.map((opt) => {
+              const variant =
+                opt.decision === 'allow_once'
+                  ? 'default'
+                  : opt.decision === 'deny'
+                    ? 'outline'
+                    : 'secondary';
+              const isLoading = busy && respondingDecision === opt.decision;
+
+              return (
+                <Button
+                  key={opt.decision}
+                  variant={variant}
+                  size="xs"
+                  disabled={busy}
+                  onPress={() =>
+                    void onRespond(current.id, { decision: opt.decision }).catch(() => {})
+                  }
+                >
+                  {isLoading ? (
+                    <ActivityIndicator
+                      size={14}
+                      colorClassName={
+                        variant === 'default'
+                          ? 'text-primary-foreground'
+                          : 'text-foreground'
+                      }
+                    />
+                  ) : null}
+                  <Text>{opt.label}</Text>
+                </Button>
+              );
+            })}
           </View>
-        </View>
+        </Card>
       </View>
     );
   }
 
   return (
-    <View style={styles.outer}>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceContainerHigh,
-            borderColor: colors.outline,
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <Symbol glyph={Symbols.Help} size={18} color={colors.primary} />
-          <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface, flex: 1 }]}>
+    <View
+      className="w-full self-center px-2.5 pb-1.5"
+      style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
+    >
+      <Card className="border-input bg-surface-high gap-2.5 rounded-3xl border p-3.5 shadow-none">
+        <View className="flex-row items-center gap-2">
+          <Icon as={HelpCircle} className="text-primary size-4.5" />
+          <Text className="text-foreground flex-1 text-[15px] font-semibold">
             {current.question}
           </Text>
           {interactions.length > 1 ? (
-            <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
+            <Text className="text-muted-foreground text-xs">
               1 of {interactions.length}
             </Text>
           ) : null}
         </View>
 
         {current.options.length > 0 ? (
-          <View style={styles.optionsWrap}>
-            {current.options.map((opt) => (
-              <OrchActionChip
-                key={opt}
-                label={opt}
-                loading={busy && pendingOption === opt}
-                disabled={busy}
-                onPress={() => void submitAnswer(opt, opt)}
-              />
-            ))}
+          <View className="flex-row flex-wrap gap-2">
+            {current.options.map((opt) => {
+              const isLoading = busy && pendingOption === opt;
+              return (
+                <Button
+                  key={opt}
+                  variant="secondary"
+                  size="xs"
+                  disabled={busy}
+                  onPress={() => void submitAnswer(opt, opt)}
+                >
+                  {isLoading ? (
+                    <ActivityIndicator size={13} colorClassName="text-foreground" />
+                  ) : null}
+                  <Text>{opt}</Text>
+                </Button>
+              );
+            })}
           </View>
         ) : null}
 
         {current.allowFreeText ? (
-          <View style={styles.replyRow}>
-            <View style={styles.replyField}>
-              <OrchField
-                value={answerText}
-                onChangeText={setAnswerText}
-                placeholder="Type an answer…"
-                autoCapitalize="sentences"
-                autoCorrect
-                disabled={busy}
-                returnKeyType="send"
-                onSubmitEditing={() => void submitAnswer(answerText)}
-              />
-            </View>
-            <OrchButton
-              label="Reply"
-              size="medium"
-              loading={busy && !pendingOption}
+          <View className="flex-row items-center gap-2">
+            <Input
+              value={answerText}
+              onChangeText={setAnswerText}
+              placeholder="Type an answer…"
+              autoCapitalize="sentences"
+              autoCorrect
+              editable={!busy}
+              returnKeyType="send"
+              onSubmitEditing={() => void submitAnswer(answerText)}
+              className="bg-surface-low flex-1"
+            />
+            <Button
+              size="default"
+              className="h-11 rounded-full px-5"
               disabled={busy || !answerText.trim()}
               onPress={() => void submitAnswer(answerText)}
-            />
+            >
+              {busy && !pendingOption ? (
+                <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+              ) : null}
+              <Text>Reply</Text>
+            </Button>
           </View>
         ) : null}
-      </View>
+      </Card>
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  outer: {
-    paddingHorizontal: OrchDimens.DockGutter,
-    paddingBottom: 6,
-    maxWidth: OrchDimens.DockMaxWidth,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  card: {
-    borderRadius: OrchShapes.extraLarge,
-    borderWidth: 1,
-    padding: 14,
-    gap: 10,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  commandBox: {
-    borderRadius: OrchShapes.small,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 4,
-  },
-  actionsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  optionsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  replyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  replyField: {
-    flex: 1,
-  },
 });

@@ -1,19 +1,18 @@
+import { basenameOfPath } from '@orch/api-client/pure';
+import { Image } from 'expo-image';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
-  Text,
+  Text as RNText,
   View,
   type ImageStyle,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
-import { basenameOfPath } from '@orch/api-client/pure';
-import { OrchShapes, useOrchTheme } from '../../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
-import { openExternalUri } from '../../utils/formatting';
+import { FONT_MONO, useAppTheme } from '@/lib/theme';
+import { openExternalUri } from '@/utils/formatting';
 import { CodeBlockView } from '../CodeBlockView';
 
 const STREAM_THROTTLE_MS = 80;
@@ -121,19 +120,13 @@ function splitMarkdownSegments(source: string): string[] {
 class OrchMarkdownRenderer extends Renderer {
   private onLinkPressHandler: (href: string) => void;
   private onImagePressHandler: (uri: string, title?: string) => void;
-  private surfaceLowColor: string;
-  private borderColor: string;
 
   constructor(opts: {
     selectable?: boolean;
-    surfaceLowColor: string;
-    borderColor: string;
     onLinkPress: (href: string) => void;
     onImagePress: (uri: string, title?: string) => void;
   }) {
     super({ selectable: opts.selectable ?? true });
-    this.surfaceLowColor = opts.surfaceLowColor;
-    this.borderColor = opts.borderColor;
     this.onLinkPressHandler = opts.onLinkPress;
     this.onImagePressHandler = opts.onImagePress;
   }
@@ -145,7 +138,7 @@ class OrchMarkdownRenderer extends Renderer {
     _textStyle?: TextStyle,
   ): React.ReactNode {
     return (
-      <View key={this.getKey()} style={styles.blockGap}>
+      <View key={this.getKey()} className="my-1.5">
         <CodeBlockView code={text} language={language} />
       </View>
     );
@@ -158,7 +151,7 @@ class OrchMarkdownRenderer extends Renderer {
     title?: string,
   ): React.ReactNode {
     return (
-      <Text
+      <RNText
         key={this.getKey()}
         selectable
         accessibilityRole="link"
@@ -167,7 +160,7 @@ class OrchMarkdownRenderer extends Renderer {
         style={textStyle}
       >
         {children}
-      </Text>
+      </RNText>
     );
   }
 
@@ -180,32 +173,26 @@ class OrchMarkdownRenderer extends Renderer {
     const cleanUri = uri.trim();
     if (!/^https?:\/\//i.test(cleanUri)) {
       return (
-        <Text
+        <RNText
           key={this.getKey()}
           onPress={() => this.onLinkPressHandler(cleanUri)}
-          style={styles.fallbackImgLink}
+          className="text-primary underline"
         >
           {alt || title || cleanUri}
-        </Text>
+        </RNText>
       );
     }
     return (
       <Pressable
         key={this.getKey()}
         onPress={() => this.onImagePressHandler(cleanUri, alt || title)}
-        style={[
-          styles.inlineImageWrap,
-          {
-            backgroundColor: this.surfaceLowColor,
-            borderColor: this.borderColor,
-          },
-        ]}
+        className="border-border bg-surface-low my-1.5 h-55 w-full overflow-hidden rounded-md border"
       >
         <Image
           source={{ uri: cleanUri }}
           contentFit="contain"
           accessibilityLabel={alt || title || 'Image'}
-          style={styles.inlineImage}
+          style={{ width: '100%', height: '100%' }}
         />
       </Pressable>
     );
@@ -250,16 +237,16 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   onOpenWorkspaceFile?: (path: string, title: string) => void;
   onOpenImage?: (uri: string, title?: string) => void;
 }) {
-  const { colors, extra, dark } = useOrchTheme();
+  const { colors, isDark } = useAppTheme();
   const throttledMarkdown = useThrottledValue(markdown || '', STREAM_THROTTLE_MS);
 
   const mdTheme = useMemo<MdTheme>(
     () => ({
       colors: {
-        code: colors.surfaceContainerLow,
+        code: colors.surfaceLow,
         link: colors.primary,
-        text: colors.onSurface,
-        border: colors.outlineVariant,
+        text: colors.foreground,
+        border: colors.border,
       },
     }),
     [colors],
@@ -268,8 +255,9 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   const mdStyles = useMemo<MarkedStyles>(
     () => ({
       text: {
-        ...OrchTextStyles.bodyLarge,
-        color: colors.onSurface,
+        fontSize: 15.5,
+        lineHeight: 22,
+        color: colors.foreground,
       },
       paragraph: {
         paddingVertical: 0,
@@ -277,47 +265,56 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
         marginBottom: 8,
       },
       strong: {
-        ...OrchTextStyles.BoldInline,
-        color: colors.onSurface,
+        fontWeight: '700',
+        color: colors.foreground,
       },
       h1: {
-        ...OrchTextStyles.headlineSmall,
-        color: colors.onSurface,
+        fontWeight: '600',
+        fontSize: 22,
+        lineHeight: 28,
+        color: colors.foreground,
         marginTop: 10,
         marginBottom: 6,
         paddingBottom: 0,
         borderBottomWidth: 0,
       },
       h2: {
-        ...OrchTextStyles.titleLarge,
-        color: colors.onSurface,
+        fontWeight: '600',
+        fontSize: 19,
+        lineHeight: 24,
+        color: colors.foreground,
         marginTop: 8,
         marginBottom: 4,
         paddingBottom: 0,
         borderBottomWidth: 0,
       },
       h3: {
-        ...OrchTextStyles.titleMedium,
-        color: colors.onSurface,
+        fontWeight: '600',
+        fontSize: 16,
+        lineHeight: 22,
+        color: colors.foreground,
         marginTop: 6,
         marginBottom: 2,
       },
       h4: {
-        ...OrchTextStyles.titleSmall,
-        color: colors.onSurface,
+        fontWeight: '600',
+        fontSize: 15,
+        lineHeight: 20,
+        color: colors.foreground,
         marginTop: 4,
         marginBottom: 2,
       },
       codespan: {
-        ...CodeTextStyle,
+        fontFamily: FONT_MONO,
         fontStyle: 'normal',
         fontSize: 13,
         lineHeight: 19,
-        color: extra.inlineCode,
-        backgroundColor: colors.surfaceContainerHigh,
+        color: colors.inlineCode,
+        backgroundColor: colors.surfaceHigh,
       },
       link: {
-        ...OrchTextStyles.bodyLarge,
+        fontSize: 15.5,
+        lineHeight: 22,
         fontStyle: 'normal',
         color: colors.primary,
         textDecorationLine: 'underline',
@@ -325,7 +322,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
       blockquote: {
         borderLeftColor: colors.primary,
         borderLeftWidth: 3,
-        backgroundColor: colors.surfaceContainerLow,
+        backgroundColor: colors.surfaceLow,
         paddingLeft: 12,
         paddingRight: 10,
         paddingVertical: 6,
@@ -338,39 +335,38 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
         marginBottom: 6,
       },
       li: {
-        ...OrchTextStyles.bodyLarge,
-        color: colors.onSurface,
+        fontSize: 15.5,
+        lineHeight: 22,
+        color: colors.foreground,
       },
       hr: {
-        backgroundColor: colors.outlineVariant,
+        backgroundColor: colors.border,
         borderBottomWidth: 0,
         height: StyleSheet.hairlineWidth,
         marginVertical: 8,
       },
       table: {
-        borderColor: colors.outlineVariant,
+        borderColor: colors.border,
         borderWidth: 1,
-        borderRadius: OrchShapes.small,
+        borderRadius: 10,
         marginVertical: 6,
       },
       tableRow: {
-        borderBottomColor: colors.outlineVariant,
+        borderBottomColor: colors.border,
       },
       tableCell: {
-        borderColor: colors.outlineVariant,
+        borderColor: colors.border,
         paddingHorizontal: 10,
         paddingVertical: 6,
       },
     }),
-    [colors, extra],
+    [colors],
   );
 
   const renderer = useMemo(
     () =>
       new OrchMarkdownRenderer({
         selectable: true,
-        surfaceLowColor: colors.surfaceContainerLow,
-        borderColor: colors.outlineVariant,
         onLinkPress: (href) => {
           const trimmed = href.trim();
           if (!trimmed) return;
@@ -390,13 +386,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
           }
         },
       }),
-    [
-      colors.surfaceContainerLow,
-      colors.outlineVariant,
-      workspaceUri,
-      onOpenWorkspaceFile,
-      onOpenImage,
-    ],
+    [workspaceUri, onOpenWorkspaceFile, onOpenImage],
   );
 
   const segments = useMemo(
@@ -407,12 +397,12 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   if (segments.length === 0) return null;
 
   return (
-    <View style={styles.root}>
+    <View>
       {segments.map((seg, idx) => (
         <MarkdownSegment
           key={idx}
           markdown={seg}
-          dark={dark}
+          dark={isDark}
           mdTheme={mdTheme}
           mdStyles={mdStyles}
           renderer={renderer}
@@ -420,26 +410,4 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
       ))}
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  root: {},
-  blockGap: {
-    marginVertical: 6,
-  },
-  inlineImageWrap: {
-    borderRadius: OrchShapes.medium,
-    borderWidth: 1,
-    overflow: 'hidden',
-    height: 220,
-    width: '100%',
-    marginVertical: 6,
-  },
-  inlineImage: {
-    width: '100%',
-    height: '100%',
-  },
-  fallbackImgLink: {
-    textDecorationLine: 'underline',
-  },
 });

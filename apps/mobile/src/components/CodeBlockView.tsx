@@ -1,12 +1,11 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Prism, useTokenize, type Token } from 'prism-react-renderer';
 import { fileExt } from '@orch/api-client/pure';
-import type { SyntaxPalette } from '../theme/colors';
-import { OrchShapes, useOrchTheme } from '../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../theme/typography';
-import { OrchCopyButton } from './CopyButton';
-import { OrchNotice } from './Feedback';
+import { Prism, useTokenize, type Token } from 'prism-react-renderer';
+import React, { useMemo } from 'react';
+import { ScrollView, Text as RNText, View } from 'react-native';
+import { Text } from '@/components/ui/text';
+import { FONT_MONO, useAppTheme, type SyntaxPalette } from '@/lib/theme';
+import { CopyButton } from './CopyButton';
+import { NoticeBanner } from './NoticeBanner';
 
 const MAX_HIGHLIGHT_CHARS = 60_000;
 const MAX_HIGHLIGHT_LINES = 1500;
@@ -170,7 +169,15 @@ function HighlightedLinesText({
   textColor: string;
 }) {
   return (
-    <Text selectable style={[CodeTextStyle, { color: textColor }]}>
+    <RNText
+      selectable
+      style={{
+        fontFamily: FONT_MONO,
+        fontSize: 12.5,
+        lineHeight: 20,
+        color: textColor,
+      }}
+    >
       {lines.map((lineTokens, idx) => (
         <React.Fragment key={idx}>
           {idx > 0 ? '\n' : null}
@@ -179,14 +186,14 @@ function HighlightedLinesText({
             : lineTokens.map((tok, tIdx) => {
                 const color = colorForTokenTypes(tok.types, syntax);
                 return (
-                  <Text key={tIdx} style={color ? { color } : undefined}>
+                  <RNText key={tIdx} style={color ? { color } : undefined}>
                     {tok.content}
-                  </Text>
+                  </RNText>
                 );
               })}
         </React.Fragment>
       ))}
-    </Text>
+    </RNText>
   );
 }
 
@@ -199,46 +206,29 @@ export const CodeBlockView = React.memo(function CodeBlockView({
   language?: string;
   lineNumbers?: boolean;
 }) {
-  const { colors, extra } = useOrchTheme();
+  const { colors } = useAppTheme();
   const { lines } = usePrismLines(code, language);
 
   return (
-    <View
-      style={[
-        styles.codeBlock,
-        {
-          backgroundColor: colors.surfaceContainerLow,
-          borderColor: colors.outlineVariant,
-        },
-      ]}
-    >
-      <View
-        style={[
-          styles.codeHeader,
-          { borderBottomColor: colors.outlineVariant },
-        ]}
-      >
-        <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
+    <View className="border-border bg-surface-low overflow-hidden rounded-md border">
+      <View className="border-border flex-row items-center justify-between border-b px-3 py-1.5">
+        <Text className="text-muted-foreground text-xs font-medium">
           {language?.trim() || 'code'}
         </Text>
-        <OrchCopyButton text={code} size={15} accessibilityLabel="Copy code" />
+        <CopyButton text={code} size={14} accessibilityLabel="Copy code" />
       </View>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.codeScrollContent}
+        contentContainerClassName="px-3 py-2.5"
       >
         {lineNumbers ? (
-          <View style={styles.codeWithNumbers}>
-            <View style={styles.lineNumbersCol}>
+          <View className="flex-row items-start">
+            <View className="mr-3">
               {lines.map((_, idx) => (
                 <Text
                   key={idx}
-                  style={[
-                    CodeTextStyle,
-                    styles.lineNum,
-                    { color: colors.onSurfaceVariant },
-                  ]}
+                  className="text-muted-foreground/65 font-mono text-[12.5px] leading-5"
                 >
                   {String(idx + 1).padStart(3, ' ')}
                 </Text>
@@ -246,15 +236,15 @@ export const CodeBlockView = React.memo(function CodeBlockView({
             </View>
             <HighlightedLinesText
               lines={lines}
-              syntax={extra.syntax}
-              textColor={colors.onSurface}
+              syntax={colors.syntax}
+              textColor={colors.foreground}
             />
           </View>
         ) : (
           <HighlightedLinesText
             lines={lines}
-            syntax={extra.syntax}
-            textColor={colors.onSurface}
+            syntax={colors.syntax}
+            textColor={colors.foreground}
           />
         )}
       </ScrollView>
@@ -271,7 +261,7 @@ export const FullCodeViewer = React.memo(function FullCodeViewer({
   fileName: string;
   truncated?: boolean;
 }) {
-  const { colors, extra } = useOrchTheme();
+  const { colors } = useAppTheme();
   const { lines } = usePrismLines(text, undefined, fileName);
 
   const gutterNumbers = useMemo(
@@ -280,91 +270,31 @@ export const FullCodeViewer = React.memo(function FullCodeViewer({
   );
 
   return (
-    <View style={styles.flex}>
+    <View className="flex-1">
       {truncated ? (
-        <View style={styles.noticePad}>
-          <OrchNotice
+        <View className="px-4 pt-3">
+          <NoticeBanner
             tone="warning"
             message="Showing preview (large file truncated)."
           />
         </View>
       ) : null}
-      <ScrollView
-        style={styles.flex}
-        contentContainerStyle={styles.fullVerticalContent}
-      >
+      <ScrollView className="flex-1" contentContainerClassName="py-3">
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator
-          contentContainerStyle={styles.fullHorizontalContent}
+          contentContainerClassName="flex-row items-start pr-5"
         >
-          <Text
-            style={[
-              CodeTextStyle,
-              styles.fullGutter,
-              { color: colors.onSurfaceVariant },
-            ]}
-          >
+          <Text className="text-muted-foreground/55 w-11.5 pr-3 text-right font-mono text-[12.5px] leading-5">
             {gutterNumbers}
           </Text>
           <HighlightedLinesText
             lines={lines}
-            syntax={extra.syntax}
-            textColor={colors.onSurface}
+            syntax={colors.syntax}
+            textColor={colors.foreground}
           />
         </ScrollView>
       </ScrollView>
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  noticePad: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-  },
-  codeBlock: {
-    borderRadius: OrchShapes.medium,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  codeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  codeScrollContent: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  codeWithNumbers: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  lineNumbersCol: {
-    marginRight: 12,
-  },
-  lineNum: {
-    opacity: 0.65,
-  },
-  fullVerticalContent: {
-    paddingVertical: 12,
-  },
-  fullHorizontalContent: {
-    paddingRight: 20,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  fullGutter: {
-    width: 46,
-    paddingRight: 12,
-    textAlign: 'right',
-    opacity: 0.55,
-  },
 });

@@ -1,13 +1,3 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  Keyboard,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
 import {
   useIsFocused,
   useNavigation,
@@ -15,6 +5,29 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import {
+  AlertCircle,
+  ArrowDown,
+  FolderOpen,
+  Plus,
+  Terminal,
+} from 'lucide-react-native';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Keyboard,
+  Pressable,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import {
   KeyboardController,
   useKeyboardHandler,
@@ -24,34 +37,28 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { OrchActionChip, OrchIconButton } from '../components/Actions';
-import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { OrchCenteredLoader } from '../components/Progress';
-import { Composer } from '../components/chat/Composer';
-import { InteractionDock } from '../components/chat/InteractionDock';
-import { ChatRowRenderer } from '../components/chat/MessageRows';
-import { StatusDock } from '../components/chat/StatusDock';
-import {
-  DockedInspectorPane,
-  insertChatMention,
-} from './InspectorScreen';
+import { EmptyState } from '@/components/EmptyState';
+import { NoticeBanner } from '@/components/NoticeBanner';
+import { CenteredLoader } from '@/components/StatusIndicators';
+import { Composer } from '@/components/chat/Composer';
+import { InteractionDock } from '@/components/chat/InteractionDock';
+import { ChatRowRenderer } from '@/components/chat/MessageRows';
+import { StatusDock } from '@/components/chat/StatusDock';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
 import {
   rowsOfTimeline,
   type ChatRow,
   type UserBubbleAttachment,
-} from '../data/chatRows';
-import { useChatStore } from '../data/chatStore';
-import { useChatScreenContext } from '../data/selectors';
-import { Symbols } from '../icons/Symbols';
-import type { InspectorTarget, RootStackParamList } from '../navigation/types';
-import {
-  OrchDimens,
-  useOrchAdaptiveInfo,
-  useOrchTheme,
-} from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
-import { workspaceDisplayName } from '../utils/workspaceDisplay';
+} from '@/data/chatRows';
+import { useChatStore } from '@/data/chatStore';
+import { useChatScreenContext } from '@/data/selectors';
+import { LAYOUT, useAdaptiveLayout } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { InspectorTarget, RootStackParamList } from '@/navigation/types';
+import { workspaceDisplayName } from '@/utils/workspaceDisplay';
+import { DockedInspectorPane, insertChatMention } from './InspectorScreen';
 
 const SCROLL_BOTTOM_THRESHOLD = 48;
 
@@ -60,8 +67,7 @@ export function ChatScreen() {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'Chat'>>();
   const isFocused = useIsFocused();
-  const { colors } = useOrchTheme();
-  const { expanded } = useOrchAdaptiveInfo();
+  const { expanded } = useAdaptiveLayout();
   const insets = useSafeAreaInsets();
 
   const listRef = useRef<FlashListRef<ChatRow>>(null);
@@ -138,7 +144,6 @@ export function ChatScreen() {
     thinkingLevel,
   } = useChatScreenContext();
 
-  // Sync incoming threadId navigation param only when it actually changes
   const paramThreadId = route.params?.threadId;
   useEffect(() => {
     if (!paramThreadId || appliedParamsRef.current === paramThreadId) return;
@@ -150,7 +155,6 @@ export function ChatScreen() {
 
   const dockedTarget = dockedStack[dockedStack.length - 1] ?? null;
 
-  // Hand docked inspector over to stack screen cleanly if device folds to compact
   useEffect(() => {
     if (!expanded && dockedTarget) {
       setDockedStack([]);
@@ -175,7 +179,6 @@ export function ChatScreen() {
     setDockedStack([]);
   }, [activeThreadId, conversationKey]);
 
-  // Follow bottom smoothly once after keyboard opens when already pinned
   useEffect(() => {
     const sub = Keyboard.addListener('keyboardDidShow', () => {
       if (isFocused && pinnedToBottomRef.current && rows.length > 0) {
@@ -187,7 +190,6 @@ export function ChatScreen() {
     return () => sub.remove();
   }, [isFocused, rows.length]);
 
-  // Scroll to bottom once when user submits a prompt (streaming growth is handled by FlashList maintainVisibleContentPosition)
   useEffect(() => {
     if (!pendingSend) return;
     pinnedToBottomRef.current = true;
@@ -341,33 +343,22 @@ export function ChatScreen() {
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
-        <View style={styles.nativeHeaderTitle}>
-          <Text
-            numberOfLines={1}
-            style={[OrchTextStyles.titleMedium, { color: colors.onSurface }]}
-          >
+        <View className="max-w-[200px]">
+          <Text numberOfLines={1} className="text-foreground text-base font-semibold">
             {title}
           </Text>
-          <Text
-            numberOfLines={1}
-            style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
-          >
+          <Text numberOfLines={1} className="text-muted-foreground text-xs">
             {subtitle}
           </Text>
         </View>
       ),
       headerRight: () => (
-        <View style={styles.topActions}>
+        <View className="flex-row items-center gap-0.5">
           {resolvedWorkspaceUri ? (
             <>
-              <OrchIconButton
-                glyph={Symbols.FolderOpen}
-                selected={dockedTarget?.type === 'files'}
-                color={
-                  dockedTarget?.type === 'files'
-                    ? colors.primary
-                    : colors.onSurface
-                }
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 accessibilityLabel="Workspace files"
                 onPress={() =>
                   openInspectorTarget({
@@ -375,15 +366,20 @@ export function ChatScreen() {
                     workspaceUri: resolvedWorkspaceUri,
                   })
                 }
-              />
-              <OrchIconButton
-                glyph={Symbols.Terminal}
-                selected={dockedTarget?.type === 'terminal'}
-                color={
-                  dockedTarget?.type === 'terminal'
-                    ? colors.primary
-                    : colors.onSurface
-                }
+              >
+                <Icon
+                  as={FolderOpen}
+                  className={cn(
+                    'size-5',
+                    dockedTarget?.type === 'files'
+                      ? 'text-primary'
+                      : 'text-foreground'
+                  )}
+                />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 accessibilityLabel="Sandbox terminal"
                 onPress={() =>
                   openInspectorTarget({
@@ -391,16 +387,29 @@ export function ChatScreen() {
                     workspaceUri: resolvedWorkspaceUri,
                   })
                 }
-              />
+              >
+                <Icon
+                  as={Terminal}
+                  className={cn(
+                    'size-5',
+                    dockedTarget?.type === 'terminal'
+                      ? 'text-primary'
+                      : 'text-foreground'
+                  )}
+                />
+              </Button>
             </>
           ) : null}
 
           {activeThreadId ? (
-            <OrchIconButton
-              glyph={Symbols.Add}
+            <Button
+              variant="ghost"
+              size="icon-sm"
               accessibilityLabel="New run"
               onPress={() => startNewChat(resolvedWorkspaceUri)}
-            />
+            >
+              <Icon as={Plus} className="text-foreground size-5" />
+            </Button>
           ) : null}
         </View>
       ),
@@ -409,9 +418,6 @@ export function ChatScreen() {
     navigation,
     title,
     subtitle,
-    colors.onSurface,
-    colors.onSurfaceVariant,
-    colors.primary,
     resolvedWorkspaceUri,
     activeThreadId,
     startNewChat,
@@ -420,15 +426,18 @@ export function ChatScreen() {
   ]);
 
   return (
-    <View style={[styles.flex, { backgroundColor: colors.background }]}>
-      <View style={styles.splitRow}>
-        <Animated.View style={[styles.flex, composerImeStyle]}>
-          <View style={styles.centerColumn}>
+    <View className="bg-background flex-1">
+      <View className="flex-1 flex-row">
+        <Animated.View className="flex-1" style={composerImeStyle}>
+          <View
+            className="w-full flex-1 self-center"
+            style={{ maxWidth: LAYOUT.CONTENT_MAX_WIDTH }}
+          >
             {activeThreadLoading && rows.length === 0 ? (
-              <OrchCenteredLoader />
+              <CenteredLoader />
             ) : activeThreadError && rows.length === 0 ? (
-              <OrchEmptyState
-                glyph={Symbols.Error}
+              <EmptyState
+                icon={AlertCircle}
                 title="Couldn't load run"
                 subtitle={activeThreadError}
                 actionLabel="Retry"
@@ -460,10 +469,10 @@ export function ChatScreen() {
                 ListEmptyComponent={
                   <Pressable
                     onPress={() => void KeyboardController.dismiss()}
-                    style={styles.emptyWrap}
+                    className="items-center justify-center py-12"
                   >
-                    <OrchEmptyState
-                      glyph={Symbols.Terminal}
+                    <EmptyState
+                      icon={Terminal}
                       title="What should we build?"
                       subtitle={
                         activeWorkspace
@@ -472,42 +481,50 @@ export function ChatScreen() {
                       }
                     />
                     {!activeThreadId && workspaces.length > 0 ? (
-                      <View style={styles.wsPickerRow}>
-                        <OrchActionChip
-                          label={
-                            activeWorkspace
-                              ? workspaceDisplayName(activeWorkspace)
-                              : 'Select workspace'
-                          }
-                          glyph={Symbols.FolderOpen}
+                      <View className="mt-1">
+                        <Button
+                          variant="outline"
+                          size="xs"
                           onPress={() =>
                             navigation.navigate('WorkspacePickerSheet')
                           }
-                        />
+                        >
+                          <Icon as={FolderOpen} className="text-muted-foreground size-4" />
+                          <Text>
+                            {activeWorkspace
+                              ? workspaceDisplayName(activeWorkspace)
+                              : 'Select workspace'}
+                          </Text>
+                        </Button>
                       </View>
                     ) : null}
                   </Pressable>
                 }
-                contentContainerStyle={styles.listContent}
+                contentContainerStyle={{ paddingTop: 8, paddingBottom: 12 }}
               />
             )}
 
             {showJumpToBottom ? (
-              <View style={styles.jumpBtnWrap}>
-                <OrchIconButton
-                  glyph={Symbols.ArrowDownward}
-                  variant="tonal"
-                  size="small"
+              <View className="absolute right-3.5 bottom-2.5">
+                <Button
+                  variant="secondary"
+                  size="icon-sm"
                   accessibilityLabel="Scroll to bottom"
                   onPress={() => scrollToBottom(true)}
-                />
+                  className="shadow-md"
+                >
+                  <Icon as={ArrowDown} className="text-foreground size-4.5" />
+                </Button>
               </View>
             ) : null}
           </View>
 
           {runError && (activeThreadError == null || rows.length > 0) ? (
-            <View style={styles.errorWrap}>
-              <OrchNotice message={runError} tone="error" />
+            <View
+              className="w-full self-center px-2.5 pb-1.5"
+              style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
+            >
+              <NoticeBanner message={runError} tone="error" />
             </View>
           ) : null}
 
@@ -550,51 +567,3 @@ export function ChatScreen() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  splitRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  nativeHeaderTitle: {
-    maxWidth: 200,
-  },
-  topActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  centerColumn: {
-    flex: 1,
-    width: '100%',
-    maxWidth: OrchDimens.ContentMaxWidth,
-    alignSelf: 'center',
-  },
-  listContent: {
-    paddingTop: 8,
-    paddingBottom: 12,
-  },
-  emptyWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 48,
-  },
-  wsPickerRow: {
-    marginTop: 4,
-  },
-  jumpBtnWrap: {
-    position: 'absolute',
-    right: 14,
-    bottom: 10,
-  },
-  errorWrap: {
-    paddingHorizontal: OrchDimens.DockGutter,
-    paddingBottom: 6,
-    maxWidth: OrchDimens.DockMaxWidth,
-    width: '100%',
-    alignSelf: 'center',
-  },
-});

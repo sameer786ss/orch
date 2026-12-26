@@ -1,34 +1,55 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
 import type { ToolIcon, WorkedItemDto, WorkedToolCallItemDto } from '@orch/api-client';
-import { type WorkedBlockDto } from '../../data/chatRows';
-import { useChatStore } from '../../data/chatStore';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
-import { OrchCopyButton } from '../CopyButton';
-import { OrchEmptyState } from '../Feedback';
+import { FlashList } from '@shopify/flash-list';
+import {
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Globe,
+  Lightbulb,
+  ListChecks,
+  Pencil,
+  Search,
+  Terminal,
+  type LucideIcon,
+} from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, Text as RNText, View } from 'react-native';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { type WorkedBlockDto } from '@/data/chatRows';
+import { useChatStore } from '@/data/chatStore';
+import { FONT_MONO, useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import { CopyButton } from '../CopyButton';
+import { EmptyState } from '../EmptyState';
 
-function glyphForToolIcon(icon: ToolIcon): string {
+function iconForTool(icon: ToolIcon): LucideIcon {
   switch (icon) {
     case 'terminal':
-      return Symbols.Terminal;
+      return Terminal;
     case 'search':
-      return Symbols.Search;
+      return Search;
     case 'folder':
-      return Symbols.FolderOpen;
+      return FolderOpen;
     case 'globe':
-      return Symbols.Language;
+      return Globe;
     case 'book':
-      return Symbols.Description;
+      return FileText;
     case 'cpu':
-      return Symbols.Memory;
+      return Cpu;
     case 'tasks':
-      return Symbols.Checklist;
+      return ListChecks;
     case 'file':
     default:
-      return Symbols.Edit;
+      return Pencil;
   }
 }
 
@@ -43,16 +64,16 @@ const ToolCallRow = React.memo(function ToolCallRow({
   onToggleExpand: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
-  const { colors, extra } = useOrchTheme();
+  const { colors } = useAppTheme();
 
-  const statusColor =
+  const statusColorClass =
     item.status === 'error' || item.status === 'denied'
-      ? colors.error
+      ? 'text-destructive'
       : item.status === 'waiting_approval'
-        ? colors.secondary
+        ? 'text-warning'
         : item.status === 'completed'
-          ? extra.success
-          : colors.primary;
+          ? 'text-success'
+          : 'text-primary';
 
   const canOpenFile = Boolean(
     item.display.opensArtifact && item.display.fullPath,
@@ -60,100 +81,79 @@ const ToolCallRow = React.memo(function ToolCallRow({
   const hasResult = Boolean(item.result?.trim());
 
   return (
-    <View
-      style={[
-        styles.itemCard,
-        {
-          backgroundColor: colors.surfaceContainer,
-          borderColor: colors.outlineVariant,
-        },
-      ]}
+    <Collapsible
+      open={expanded && hasResult}
+      onOpenChange={() => {
+        if (hasResult) onToggleExpand(item.id);
+      }}
+      className="border-border bg-card mb-2 overflow-hidden rounded-xl border p-3"
     >
-      <Pressable
-        onPress={() => {
-          if (hasResult) onToggleExpand(item.id);
-        }}
-        android_ripple={
-          hasResult ? { color: `${colors.onSurface}18`, foreground: true } : undefined
-        }
-        style={styles.itemHeader}
-      >
-        <Symbol
-          glyph={glyphForToolIcon(item.display.icon)}
-          size={17}
-          color={statusColor}
-        />
-        <View style={styles.itemText}>
-          <Text
-            numberOfLines={1}
-            style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-          >
-            {item.display.label}
-          </Text>
-          {item.display.targetText ? (
-            <Text
-              numberOfLines={1}
-              style={[
-                OrchTextStyles.bodySmall,
-                { color: colors.onSurfaceVariant },
-              ]}
-            >
-              {item.display.targetText}
-              {item.display.lineRange ? ` (${item.display.lineRange})` : ''}
-            </Text>
-          ) : null}
-        </View>
-
-        {canOpenFile ? (
-          <Pressable
-            onPress={() =>
-              onOpenFile(
-                item.display.fullPath!,
-                item.display.filename || item.display.label,
-              )
-            }
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel="Open file"
-          >
-            <Symbol
-              glyph={Symbols.OpenInNew}
-              size={17}
-              color={colors.primary}
-            />
-          </Pressable>
-        ) : null}
-
-        {hasResult ? (
-          <Symbol
-            glyph={expanded ? Symbols.ExpandLess : Symbols.ExpandMore}
-            size={18}
-            color={colors.onSurfaceVariant}
+      <CollapsibleTrigger asChild disabled={!hasResult}>
+        <Pressable className="flex-row items-center gap-2.5 active:opacity-80">
+          <Icon
+            as={iconForTool(item.display.icon)}
+            className={cn('size-4.5', statusColorClass)}
           />
-        ) : null}
-      </Pressable>
-
-      {expanded && hasResult ? (
-        <View style={styles.resultBox}>
-          <View style={styles.resultActions}>
-            <Text
-              style={[
-                OrchTextStyles.labelSmall,
-                { color: colors.onSurfaceVariant },
-              ]}
-            >
-              Output
+          <View className="flex-1 gap-0.5">
+            <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
+              {item.display.label}
             </Text>
-            <OrchCopyButton text={item.result ?? ''} size={14} />
+            {item.display.targetText ? (
+              <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                {item.display.targetText}
+                {item.display.lineRange ? ` (${item.display.lineRange})` : ''}
+              </Text>
+            ) : null}
+          </View>
+
+          {canOpenFile ? (
+            <Pressable
+              onPress={() =>
+                onOpenFile(
+                  item.display.fullPath!,
+                  item.display.filename || item.display.label,
+                )
+              }
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Open file"
+              className="active:opacity-70"
+            >
+              <Icon as={ExternalLink} className="text-primary size-4.5" />
+            </Pressable>
+          ) : null}
+
+          {hasResult ? (
+            <Icon
+              as={expanded ? ChevronUp : ChevronDown}
+              className="text-muted-foreground size-4.5"
+            />
+          ) : null}
+        </Pressable>
+      </CollapsibleTrigger>
+
+      {hasResult ? (
+        <CollapsibleContent className="gap-1 pt-2">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-muted-foreground text-xs font-medium">Output</Text>
+            <CopyButton text={item.result ?? ''} size={14} />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
+            <RNText
+              selectable
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 12.5,
+                lineHeight: 20,
+                color: colors.foreground,
+              }}
+            >
               {item.result}
-            </Text>
+            </RNText>
           </ScrollView>
-        </View>
+        </CollapsibleContent>
       ) : null}
-    </View>
+    </Collapsible>
   );
 });
 
@@ -168,7 +168,6 @@ export function WorkPanelContent({
   threadId?: string | null;
   onOpenFile: (path: string, title: string) => void;
 }) {
-  const { colors } = useOrchTheme();
   const activeThreadId = useChatStore((s) => s.activeThreadId);
   const blocks = useChatStore((s) => s.timeline.blocks);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -204,8 +203,8 @@ export function WorkPanelContent({
 
   if (items.length === 0) {
     return (
-      <OrchEmptyState
-        glyph={Symbols.Lightbulb}
+      <EmptyState
+        icon={Lightbulb}
         title="No activity yet"
         subtitle="Steps and tool output appear here as the run executes."
       />
@@ -217,38 +216,18 @@ export function WorkPanelContent({
       data={items}
       keyExtractor={(item) => item.id}
       getItemType={(item) => item.type}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
       renderItem={({ item }) => {
         if (item.type === 'thought') {
           return (
-            <View
-              style={[
-                styles.thoughtCard,
-                { backgroundColor: colors.surfaceContainerLow },
-              ]}
-            >
-              <View style={styles.thoughtHeader}>
-                <Symbol
-                  glyph={Symbols.Lightbulb}
-                  size={16}
-                  color={colors.onSurfaceVariant}
-                />
-                <Text
-                  style={[
-                    OrchTextStyles.labelSmall,
-                    { color: colors.onSurfaceVariant },
-                  ]}
-                >
+            <View className="bg-surface-low mb-2 gap-1.5 rounded-xl p-3">
+              <View className="flex-row items-center gap-1.5">
+                <Icon as={Lightbulb} className="text-muted-foreground size-4" />
+                <Text className="text-muted-foreground text-xs font-medium">
                   Reasoning
                 </Text>
               </View>
-              <Text
-                selectable
-                style={[
-                  OrchTextStyles.bodySmall,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
+              <Text selectable className="text-muted-foreground text-xs leading-4.5">
                 {item.text}
               </Text>
             </View>
@@ -266,47 +245,3 @@ export function WorkPanelContent({
     />
   );
 }
-
-const styles = StyleSheet.create({
-  scrollContent: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 24,
-  },
-  thoughtCard: {
-    borderRadius: OrchShapes.medium,
-    padding: 12,
-    gap: 6,
-    marginBottom: 8,
-  },
-  thoughtHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  itemCard: {
-    borderRadius: OrchShapes.medium,
-    borderWidth: 1,
-    padding: 12,
-    gap: 8,
-    marginBottom: 8,
-    overflow: 'hidden',
-  },
-  itemHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  itemText: {
-    flex: 1,
-    gap: 2,
-  },
-  resultBox: {
-    paddingTop: 6,
-    gap: 4,
-  },
-  resultActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-});

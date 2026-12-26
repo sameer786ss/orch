@@ -1,27 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Symbol, Symbols } from '../icons/Symbols';
-import { useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
+import { Check, Copy } from 'lucide-react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable } from 'react-native';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { cn } from '@/lib/utils';
 
-export function OrchCopyButton({
+export function CopyButton({
   text,
   label,
-  size = 17,
-  color,
+  size = 16,
   accessibilityLabel = 'Copy',
-  style,
+  className,
 }: {
   text: string;
   label?: string;
   size?: number;
-  color?: string;
   accessibilityLabel?: string;
-  style?: StyleProp<ViewStyle>;
+  className?: string;
 }) {
-  const { colors } = useOrchTheme();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -39,45 +37,32 @@ export function OrchCopyButton({
     timerRef.current = setTimeout(() => setCopied(false), 1600);
   };
 
-  const fg = copied ? colors.primary : (color ?? colors.onSurfaceVariant);
-
   return (
     <Pressable
       onPress={() => void handlePress()}
       hitSlop={8}
-      android_ripple={{ color: `${fg}24`, borderless: true }}
       accessibilityRole="button"
       accessibilityLabel={copied ? 'Copied' : accessibilityLabel}
-      style={({ pressed }) => [
-        styles.button,
-        pressed && styles.pressed,
-        style,
-      ]}
+      className={cn(
+        'flex-row items-center gap-1 rounded-lg px-1.5 py-1.5 active:opacity-70',
+        className
+      )}
     >
-      <Symbol
-        glyph={copied ? Symbols.Check : Symbols.ContentCopy}
+      <Icon
+        as={copied ? Check : Copy}
         size={size}
-        color={fg}
+        className={copied ? 'text-primary' : 'text-muted-foreground'}
       />
       {label ? (
-        <Text style={[OrchTextStyles.labelSmall, { color: fg }]}>
+        <Text
+          className={cn(
+            'text-xs font-medium',
+            copied ? 'text-primary' : 'text-muted-foreground'
+          )}
+        >
           {copied ? 'Copied' : label}
         </Text>
       ) : null}
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  button: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-});

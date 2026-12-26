@@ -43,7 +43,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           fonts: [
             './assets/fonts/monaspace_neon_regular.otf',
-            './assets/fonts/material_symbols_rounded.ttf',
           ],
         },
       ],

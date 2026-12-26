@@ -1,27 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { FlashList } from '@shopify/flash-list';
 import type { DirEntryDto, FileSearchMatchDto } from '@orch/api-client';
 import { basenameOfPath } from '@orch/api-client/pure';
-import { OrchSearchField } from '../Fields';
-import { OrchEmptyState, OrchNotice } from '../Feedback';
-import { OrchCenteredLoader } from '../Progress';
+import { FlashList } from '@shopify/flash-list';
+import { ArrowUp, ChevronRight, FolderOpen, Search } from 'lucide-react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
 import {
   dirCacheKey,
   useWorkspaceFilesStore,
-} from '../../data/workspaceFilesStore';
-import { FileIcon } from '../../icons/FileIcon';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { formatBytes } from '../../utils/formatting';
+} from '@/data/workspaceFilesStore';
+import { FileIcon } from '@/icons/FileIcon';
+import { cn } from '@/lib/utils';
+import { formatBytes } from '@/utils/formatting';
+import { EmptyState } from '../EmptyState';
+import { NoticeBanner } from '../NoticeBanner';
+import { SearchBar } from '../SearchBar';
+import { CenteredLoader } from '../StatusIndicators';
 
 const EMPTY_ENTRIES: DirEntryDto[] = [];
 const EMPTY_SEARCH: FileSearchMatchDto[] = [];
@@ -37,7 +32,6 @@ export function FilesPanelContent({
     workspaceUri: string;
   }) => void;
 }) {
-  const { colors } = useOrchTheme();
   const [currentDir, setCurrentDir] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -94,9 +88,9 @@ export function FilesPanelContent({
   };
 
   return (
-    <View style={styles.root}>
-      <View style={styles.searchWrap}>
-        <OrchSearchField
+    <View className="flex-1">
+      <View className="px-5 pb-2">
+        <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder="Search files or content"
@@ -107,67 +101,43 @@ export function FilesPanelContent({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.crumbsBar}
-          contentContainerStyle={styles.crumbsContent}
+          className="mb-1 grow-0"
+          contentContainerClassName="items-center gap-1 px-5"
         >
           {segments.length > 0 ? (
             <Pressable
               onPress={handleUp}
-              android_ripple={{ color: `${colors.onSurface}1F` }}
               accessibilityRole="button"
               accessibilityLabel="Up one folder"
-              style={[
-                styles.crumbChip,
-                { backgroundColor: colors.surfaceContainerHigh },
-              ]}
+              className="bg-surface-high flex-row items-center rounded-full px-2.5 py-1.5 active:opacity-80"
             >
-              <Symbol glyph={Symbols.ArrowUpward} size={14} color={colors.onSurface} />
+              <Icon as={ArrowUp} className="text-foreground size-3.5" />
             </Pressable>
           ) : null}
           <Pressable
             onPress={() => setCurrentDir('')}
-            android_ripple={{ color: `${colors.onSurface}1F` }}
-            style={[
-              styles.crumbChip,
-              {
-                backgroundColor: !currentDir
-                  ? colors.surfaceContainerHighest
-                  : colors.surfaceContainer,
-              },
-            ]}
+            className={cn(
+              'flex-row items-center gap-1 rounded-full px-2.5 py-1.5 active:opacity-80',
+              !currentDir ? 'bg-surface-highest' : 'bg-card'
+            )}
           >
-            <Symbol glyph={Symbols.FolderOpen} size={15} color={colors.onSurface} />
-            <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurface }]}>
-              root
-            </Text>
+            <Icon as={FolderOpen} className="text-foreground size-3.5" />
+            <Text className="text-foreground text-xs font-medium">root</Text>
           </Pressable>
           {segments.map((seg, idx) => {
             const targetPath = segments.slice(0, idx + 1).join('/');
             const active = idx === segments.length - 1;
             return (
               <React.Fragment key={targetPath}>
-                <Symbol
-                  glyph={Symbols.ChevronRight}
-                  size={15}
-                  color={colors.onSurfaceVariant}
-                />
+                <Icon as={ChevronRight} className="text-muted-foreground size-3.5" />
                 <Pressable
                   onPress={() => setCurrentDir(targetPath)}
-                  android_ripple={{ color: `${colors.onSurface}1F` }}
-                  style={[
-                    styles.crumbChip,
-                    {
-                      backgroundColor: active
-                        ? colors.surfaceContainerHighest
-                        : colors.surfaceContainer,
-                    },
-                  ]}
+                  className={cn(
+                    'flex-row items-center rounded-full px-2.5 py-1.5 active:opacity-80',
+                    active ? 'bg-surface-highest' : 'bg-card'
+                  )}
                 >
-                  <Text
-                    style={[OrchTextStyles.labelSmall, { color: colors.onSurface }]}
-                  >
-                    {seg}
-                  </Text>
+                  <Text className="text-foreground text-xs font-medium">{seg}</Text>
                 </Pressable>
               </React.Fragment>
             );
@@ -176,8 +146,8 @@ export function FilesPanelContent({
       ) : null}
 
       {error && !isSearching ? (
-        <View style={styles.noticeWrap}>
-          <OrchNotice
+        <View className="px-5 pb-2">
+          <NoticeBanner
             message={error}
             tone="error"
             actionLabel="Retry"
@@ -187,8 +157,8 @@ export function FilesPanelContent({
       ) : null}
 
       {truncated && !isSearching ? (
-        <View style={styles.noticeWrap}>
-          <OrchNotice
+        <View className="px-5 pb-2">
+          <NoticeBanner
             tone="info"
             message="Showing partial directory listing; use search for deeper matches."
           />
@@ -196,10 +166,10 @@ export function FilesPanelContent({
       ) : null}
 
       {loading && entries.length === 0 && !isSearching ? (
-        <OrchCenteredLoader />
+        <CenteredLoader />
       ) : isSearching ? (
         searching && searchResults.length === 0 ? (
-          <OrchCenteredLoader />
+          <CenteredLoader />
         ) : (
           <FlashList
             data={searchResults}
@@ -215,27 +185,20 @@ export function FilesPanelContent({
                       workspaceUri,
                     })
                   }
-                  android_ripple={{ color: `${colors.onSurface}18` }}
-                  style={styles.row}
+                  className="px-5 py-2.5 active:opacity-80"
                 >
-                  <View style={styles.rowInner}>
+                  <View className="flex-row items-center gap-3">
                     <FileIcon name={name} size={20} />
-                    <View style={styles.rowText}>
+                    <View className="flex-1 gap-0.5">
                       <Text
                         numberOfLines={1}
-                        style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                        className="text-foreground text-[15px] font-semibold"
                       >
                         {item.path}
                         {item.line != null ? `:${item.line}` : ''}
                       </Text>
                       {item.text ? (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            OrchTextStyles.bodySmall,
-                            { color: colors.onSurfaceVariant },
-                          ]}
-                        >
+                        <Text numberOfLines={1} className="text-muted-foreground text-xs">
                           {item.text.trim()}
                         </Text>
                       ) : null}
@@ -245,13 +208,13 @@ export function FilesPanelContent({
               );
             }}
             ListEmptyComponent={
-              <OrchEmptyState
-                glyph={Symbols.Search}
+              <EmptyState
+                icon={Search}
                 title="No matching files"
                 subtitle={`No files or lines matched "${searchQuery.trim()}".`}
               />
             }
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={{ paddingBottom: 24 }}
           />
         )
       ) : (
@@ -262,8 +225,8 @@ export function FilesPanelContent({
             <RefreshControl
               refreshing={loading && entries.length > 0}
               onRefresh={() => void loadWorkspaceDir(workspaceUri, requestDir, true)}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
+              tintColorClassName="text-primary"
+              colorsClassName="text-primary"
             />
           }
           renderItem={({ item }) => (
@@ -279,96 +242,38 @@ export function FilesPanelContent({
                   });
                 }
               }}
-              android_ripple={{ color: `${colors.onSurface}18` }}
-              style={styles.row}
+              className="px-5 py-2.5 active:opacity-80"
             >
-              <View style={styles.rowInner}>
+              <View className="flex-row items-center gap-3">
                 <FileIcon name={item.name} isDir={item.isDir} size={20} />
-                <View style={styles.rowText}>
+                <View className="flex-1">
                   <Text
                     numberOfLines={1}
-                    style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                    className="text-foreground text-[15px] font-semibold"
                   >
                     {item.name}
                   </Text>
                 </View>
                 {!item.isDir && item.sizeBytes != null ? (
-                  <Text
-                    style={[
-                      OrchTextStyles.labelSmall,
-                      { color: colors.onSurfaceVariant },
-                    ]}
-                  >
+                  <Text className="text-muted-foreground text-xs">
                     {formatBytes(item.sizeBytes)}
                   </Text>
                 ) : item.isDir ? (
-                  <Symbol
-                    glyph={Symbols.ChevronRight}
-                    size={18}
-                    color={colors.onSurfaceVariant}
-                  />
+                  <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
                 ) : null}
               </View>
             </Pressable>
           )}
           ListEmptyComponent={
-            <OrchEmptyState
-              glyph={Symbols.FolderOpen}
+            <EmptyState
+              icon={FolderOpen}
               title="Directory is empty"
               subtitle="Pull down to refresh files."
             />
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={{ paddingBottom: 24 }}
         />
       )}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  searchWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 8,
-  },
-  noticeWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 8,
-  },
-  crumbsBar: {
-    flexGrow: 0,
-    marginBottom: 4,
-  },
-  crumbsContent: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    alignItems: 'center',
-    gap: 4,
-  },
-  crumbChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: OrchShapes.extraExtraLarge,
-    overflow: 'hidden',
-  },
-  row: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 11,
-  },
-  rowInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  listContent: {
-    paddingBottom: 24,
-  },
-});

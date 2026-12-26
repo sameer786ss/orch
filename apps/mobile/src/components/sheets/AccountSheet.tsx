@@ -1,34 +1,43 @@
-import Constants from 'expo-constants';
-import React, { useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { PortalHost } from '@rn-primitives/portal';
+import Constants from 'expo-constants';
+import {
+  Bell,
+  ChevronRight,
+  Cpu,
+  Download,
+  ExternalLink,
+  LogOut,
+  Monitor,
+  Moon,
+  Shield,
+  Sun,
+} from 'lucide-react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchButton, OrchSegmentedControl } from '../Actions';
-import { OrchAvatar } from '../Identity';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useAuthStore } from '../../data/authStore';
-import { useSessionStore } from '../../data/sessionStore';
-import { useUpdateStore } from '../../data/updateStore';
-import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchNative } from '../../../modules/orch-native';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme, type ThemeMode } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { openExternalUri } from '../../utils/formatting';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Separator } from '@/components/ui/separator';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Text } from '@/components/ui/text';
+import { useAuthStore } from '@/data/authStore';
+import { useSessionStore } from '@/data/sessionStore';
+import { useUpdateStore } from '@/data/updateStore';
+import type { ThemeMode } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
+import { openExternalUri } from '@/utils/formatting';
+import { InlineConfirmDialog } from '../ConfirmDialog';
+import { SheetHeader } from '../SheetHeader';
+import { UserAvatar } from '../UserAvatar';
 
 export function AccountSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
 
   const user = useAuthStore((s) => s.user);
@@ -43,6 +52,7 @@ export function AccountSheet() {
   const checkNow = useUpdateStore((s) => s.checkNow);
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
 
   const displayName = profile?.displayName || user?.displayName || 'Orch User';
   const email = profile?.email || user?.email || '';
@@ -83,311 +93,197 @@ export function AccountSheet() {
     }
   };
 
-  const confirmSignOut = () => {
-    Alert.alert(
-      'Sign out?',
-      'You will need to sign in again to access your workspaces and runs.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Sign out',
-          style: 'destructive',
-          onPress: () => {
-            navigation.goBack();
-            void signOut();
-          },
-        },
-      ],
-    );
-  };
-
   return (
-    <ScrollView
-      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(24, insets.bottom + 14),
-      }}
-      showsVerticalScrollIndicator={false}
-    >
-      <OrchSheetHeader title="Account" />
-      <View style={styles.body}>
-        <View
-          style={[
-            styles.profileCard,
-            { backgroundColor: colors.surfaceContainerHigh },
-          ]}
-        >
-          <OrchAvatar
-            photoUrl={photoUrl}
-            name={displayName}
-            email={email}
-            size={46}
-          />
-          <View style={styles.profileText}>
-            <Text
-              numberOfLines={1}
-              style={[OrchTextStyles.titleMedium, { color: colors.onSurface }]}
-            >
-              {displayName}
-            </Text>
-            {email ? (
-              <Text
-                numberOfLines={1}
-                style={[
-                  OrchTextStyles.bodySmall,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
-                {email}
+    <View className="bg-popover flex-1">
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{
+          paddingTop: 6,
+          paddingBottom: Math.max(24, insets.bottom + 14),
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        <SheetHeader title="Account" />
+        <View className="gap-4 px-5">
+          <Card className="bg-surface-high flex-row items-center gap-3 rounded-3xl border-0 p-3.5 shadow-none">
+            <UserAvatar
+              photoUrl={photoUrl}
+              name={displayName}
+              email={email}
+              size={46}
+            />
+            <View className="flex-1 gap-0.5">
+              <Text numberOfLines={1} className="text-foreground text-base font-semibold">
+                {displayName}
               </Text>
-            ) : null}
+              {email ? (
+                <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                  {email}
+                </Text>
+              ) : null}
+            </View>
+          </Card>
+
+          <View className="gap-2">
+            <Text className="text-muted-foreground text-xs font-medium">
+              Appearance
+            </Text>
+            <Tabs
+              value={themeMode}
+              onValueChange={(next) => void setThemeMode(next as ThemeMode)}
+            >
+              <TabsList className="bg-surface-high border-border h-11 w-full rounded-full border p-1">
+                {(
+                  [
+                    { value: 'system', label: 'Auto', icon: Monitor },
+                    { value: 'light', label: 'Light', icon: Sun },
+                    { value: 'dark', label: 'Dark', icon: Moon },
+                  ] as const
+                ).map((opt) => {
+                  const active = themeMode === opt.value;
+                  return (
+                    <TabsTrigger
+                      key={opt.value}
+                      value={opt.value}
+                      className={cn(
+                        'flex-1 rounded-full py-1.5',
+                        active && 'bg-primary-container border-transparent'
+                      )}
+                    >
+                      <Icon
+                        as={opt.icon}
+                        className={cn(
+                          'size-4',
+                          active
+                            ? 'text-primary-container-foreground'
+                            : 'text-muted-foreground'
+                        )}
+                      />
+                      <Text
+                        className={cn(
+                          'text-xs font-medium',
+                          active ? 'text-foreground' : 'text-muted-foreground'
+                        )}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+          </View>
+
+          <Card className="bg-surface-high gap-0 overflow-hidden rounded-3xl border-0 py-0 shadow-none">
+            <Pressable
+              onPress={() => navigation.replace('UsageSheet')}
+              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+            >
+              <Icon as={Cpu} className="text-foreground size-5" />
+              <Text className="text-foreground flex-1 text-[15.5px]">
+                Usage & budget
+              </Text>
+              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+            </Pressable>
+
+            <Separator />
+
+            <Pressable
+              onPress={() => navigation.replace('ToolRulesSheet')}
+              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+            >
+              <Icon as={Shield} className="text-foreground size-5" />
+              <Text className="text-foreground flex-1 text-[15.5px]">
+                Tool approval rules
+              </Text>
+              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+            </Pressable>
+
+            <Separator />
+
+            <Pressable
+              onPress={() => OrchNative.openAppNotificationSettings()}
+              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+            >
+              <Icon as={Bell} className="text-foreground size-5" />
+              <Text className="text-foreground flex-1 text-[15.5px]">
+                Notifications
+              </Text>
+              <Icon as={ExternalLink} className="text-muted-foreground size-4" />
+            </Pressable>
+
+            <Separator />
+
+            <Pressable
+              onPress={() => void handleUpdatesPress()}
+              disabled={checkingUpdates}
+              className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
+            >
+              {checkingUpdates ? (
+                <ActivityIndicator size={18} colorClassName="text-primary" />
+              ) : (
+                <Icon
+                  as={Download}
+                  className={cn(
+                    'size-5',
+                    manifest ? 'text-primary' : 'text-foreground'
+                  )}
+                />
+              )}
+              <Text
+                className={cn(
+                  'flex-1 text-[15.5px]',
+                  manifest ? 'text-primary font-medium' : 'text-foreground'
+                )}
+              >
+                {checkingUpdates
+                  ? 'Checking for updates…'
+                  : manifest
+                    ? `Update available (${manifest.versionName})`
+                    : 'Check for updates'}
+              </Text>
+              <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+            </Pressable>
+          </Card>
+
+          <Button
+            variant="outline"
+            className="h-11 w-full rounded-full"
+            onPress={() => setConfirmSignOutOpen(true)}
+          >
+            <Icon as={LogOut} className="text-foreground size-4.5" />
+            <Text>Sign out</Text>
+          </Button>
+
+          <View className="items-center gap-1 pt-0.5">
+            <Text className="text-muted-foreground text-xs">{versionLabel}</Text>
+            <View className="flex-row items-center gap-2">
+              <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
+                <Text className="text-muted-foreground text-xs underline">Terms</Text>
+              </Pressable>
+              <Text className="text-muted-foreground text-xs">·</Text>
+              <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
+                <Text className="text-muted-foreground text-xs underline">Privacy</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
+      </ScrollView>
 
-        <View style={styles.section}>
-          <Text
-            style={[
-              OrchTextStyles.labelMedium,
-              { color: colors.onSurfaceVariant },
-            ]}
-          >
-            Appearance
-          </Text>
-          <OrchSegmentedControl<ThemeMode>
-            value={themeMode}
-            onChange={(next: ThemeMode) => void setThemeMode(next)}
-            options={[
-              { value: 'system', label: 'Auto', glyph: Symbols.Contrast },
-              { value: 'light', label: 'Light', glyph: Symbols.LightMode },
-              { value: 'dark', label: 'Dark', glyph: Symbols.DarkMode },
-            ]}
-          />
-        </View>
-
-        <View
-          style={[
-            styles.menuCard,
-            { backgroundColor: colors.surfaceContainerHigh },
-          ]}
-        >
-          <Pressable
-            onPress={() => navigation.replace('UsageSheet')}
-            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-            style={styles.menuRow}
-          >
-            <Symbol glyph={Symbols.Memory} size={20} color={colors.onSurface} />
-            <Text
-              style={[
-                OrchTextStyles.bodyLarge,
-                styles.menuLabel,
-                { color: colors.onSurface },
-              ]}
-            >
-              Usage & budget
-            </Text>
-            <Symbol
-              glyph={Symbols.ChevronRight}
-              size={18}
-              color={colors.onSurfaceVariant}
-            />
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
-
-          <Pressable
-            onPress={() => navigation.replace('ToolRulesSheet')}
-            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-            style={styles.menuRow}
-          >
-            <Symbol glyph={Symbols.Shield} size={20} color={colors.onSurface} />
-            <Text
-              style={[
-                OrchTextStyles.bodyLarge,
-                styles.menuLabel,
-                { color: colors.onSurface },
-              ]}
-            >
-              Tool approval rules
-            </Text>
-            <Symbol
-              glyph={Symbols.ChevronRight}
-              size={18}
-              color={colors.onSurfaceVariant}
-            />
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
-
-          <Pressable
-            onPress={() => OrchNative.openAppNotificationSettings()}
-            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-            style={styles.menuRow}
-          >
-            <Symbol
-              glyph={Symbols.Notifications}
-              size={20}
-              color={colors.onSurface}
-            />
-            <Text
-              style={[
-                OrchTextStyles.bodyLarge,
-                styles.menuLabel,
-                { color: colors.onSurface },
-              ]}
-            >
-              Notifications
-            </Text>
-            <Symbol
-              glyph={Symbols.OpenInNew}
-              size={17}
-              color={colors.onSurfaceVariant}
-            />
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
-
-          <Pressable
-            onPress={() => void handleUpdatesPress()}
-            disabled={checkingUpdates}
-            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-            style={styles.menuRow}
-          >
-            {checkingUpdates ? (
-              <ActivityIndicator size={18} color={colors.primary} />
-            ) : (
-              <Symbol
-                glyph={Symbols.Download}
-                size={20}
-                color={manifest ? colors.primary : colors.onSurface}
-              />
-            )}
-            <Text
-              style={[
-                OrchTextStyles.bodyLarge,
-                styles.menuLabel,
-                { color: manifest ? colors.primary : colors.onSurface },
-              ]}
-            >
-              {checkingUpdates
-                ? 'Checking for updates…'
-                : manifest
-                  ? `Update available (${manifest.versionName})`
-                  : 'Check for updates'}
-            </Text>
-            <Symbol
-              glyph={Symbols.ChevronRight}
-              size={18}
-              color={colors.onSurfaceVariant}
-            />
-          </Pressable>
-        </View>
-
-        <OrchButton
-          label="Sign out"
-          variant="outlined"
-          fullWidth
-          glyph={Symbols.Logout}
-          onPress={confirmSignOut}
-        />
-
-        <View style={styles.footerMeta}>
-          <Text
-            style={[
-              OrchTextStyles.bodySmall,
-              { color: colors.onSurfaceVariant },
-            ]}
-          >
-            {versionLabel}
-          </Text>
-          <View style={styles.legalLinks}>
-            <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
-              <Text
-                style={[
-                  OrchTextStyles.bodySmall,
-                  styles.legalLink,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
-                Terms
-              </Text>
-            </Pressable>
-            <Text
-              style={[
-                OrchTextStyles.bodySmall,
-                { color: colors.onSurfaceVariant },
-              ]}
-            >
-              ·
-            </Text>
-            <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
-              <Text
-                style={[
-                  OrchTextStyles.bodySmall,
-                  styles.legalLink,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
-                Privacy
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </ScrollView>
+      <InlineConfirmDialog
+        open={confirmSignOutOpen}
+        onOpenChange={setConfirmSignOutOpen}
+        portalHost="account-sheet"
+        title="Sign out?"
+        description="You will need to sign in again to access your workspaces and runs."
+        confirmLabel="Sign out"
+        destructive
+        onConfirm={() => {
+          navigation.goBack();
+          void signOut();
+        }}
+      />
+      <PortalHost name="account-sheet" />
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 16,
-  },
-  profileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderRadius: OrchShapes.extraLarge,
-    padding: 14,
-  },
-  profileText: {
-    flex: 1,
-    gap: 2,
-  },
-  section: {
-    gap: 8,
-  },
-  menuCard: {
-    borderRadius: OrchShapes.extraLarge,
-    overflow: 'hidden',
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  menuLabel: {
-    flex: 1,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-  },
-  footerMeta: {
-    alignItems: 'center',
-    gap: 4,
-    paddingTop: 2,
-  },
-  legalLinks: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  legalLink: {
-    textDecorationLine: 'underline',
-  },
-});

@@ -1,35 +1,30 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import type { ComposioToolkitDto } from '@orch/api-client';
 import { useFocusEffect } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
-import type { ComposioToolkitDto } from '@orch/api-client';
-import { OrchButton, OrchFilterChip } from '../components/Actions';
-import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { OrchCenteredLoader } from '../components/Progress';
-import { useSessionStore } from '../data/sessionStore';
-import { Symbol, Symbols } from '../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
+import { Check, Puzzle } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, View } from 'react-native';
+import { showConfirmDialog } from '@/components/ConfirmDialog';
+import { EmptyState } from '@/components/EmptyState';
+import { NoticeBanner } from '@/components/NoticeBanner';
+import { CenteredLoader } from '@/components/StatusIndicators';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { cn } from '@/lib/utils';
 
 type ConnectorFilter = 'all' | 'connected';
 
-function ToolkitLogo({
-  logo,
-  primaryColor,
-  bgColor,
-}: {
-  logo?: string | null;
-  primaryColor: string;
-  bgColor: string;
-}) {
+function ToolkitLogo({ logo }: { logo?: string | null }) {
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
   const failed = !logo || failedLogo === logo;
 
   if (failed) {
     return (
-      <View style={[styles.logoFallback, { backgroundColor: bgColor }]}>
-        <Symbol glyph={Symbols.Extension} size={20} color={primaryColor} />
+      <View className="bg-surface-high size-9.5 items-center justify-center rounded-xl">
+        <Icon as={Puzzle} className="text-primary size-5" />
       </View>
     );
   }
@@ -39,14 +34,13 @@ function ToolkitLogo({
       source={{ uri: logo }}
       contentFit="contain"
       onError={() => setFailedLogo(logo)}
-      style={[styles.logoImg, { backgroundColor: bgColor }]}
+      className="bg-surface-high size-9.5 rounded-xl"
+      style={{ width: 38, height: 38, borderRadius: 10 }}
     />
   );
 }
 
 export function ConnectorsScreen() {
-  const { colors } = useOrchTheme();
-
   const toolkits = useSessionStore((s) => s.toolkits);
   const toolkitsLoaded = useSessionStore((s) => s.toolkitsLoaded);
   const toolkitsLoading = useSessionStore((s) => s.toolkitsLoading);
@@ -80,32 +74,27 @@ export function ConnectorsScreen() {
 
   const confirmDisconnect = useCallback(
     (item: ComposioToolkitDto) => {
-      Alert.alert(
-        'Disconnect app?',
-        `Disconnect ${item.name} from your Orch account?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Disconnect',
-            style: 'destructive',
-            onPress: () => {
-              if (item.connectionId) {
-                void disconnectToolkit(item.connectionId);
-              }
-            },
-          },
-        ],
-      );
+      showConfirmDialog({
+        title: 'Disconnect app?',
+        description: `Disconnect ${item.name} from your Orch account?`,
+        confirmLabel: 'Disconnect',
+        destructive: true,
+        onConfirm: () => {
+          if (item.connectionId) {
+            void disconnectToolkit(item.connectionId);
+          }
+        },
+      });
     },
     [disconnectToolkit],
   );
 
   if (toolkitsLoading && toolkits.length === 0) {
-    return <OrchCenteredLoader />;
+    return <CenteredLoader />;
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View className="bg-background flex-1">
       <FlashList
         data={filtered}
         keyExtractor={(item) => item.slug}
@@ -113,27 +102,48 @@ export function ConnectorsScreen() {
           <RefreshControl
             refreshing={toolkitsLoading && toolkits.length > 0}
             onRefresh={() => void loadToolkits()}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
+            tintColorClassName="text-primary"
+            colorsClassName="text-primary"
           />
         }
         ListHeaderComponent={
           <View>
-            <View style={styles.filtersRow}>
-              <OrchFilterChip
-                label="All"
-                selected={filter === 'all'}
-                onPress={() => setFilter('all')}
-              />
-              <OrchFilterChip
-                label="Connected"
-                selected={filter === 'connected'}
-                onPress={() => setFilter('connected')}
-              />
+            <View className="flex-row gap-2 px-5 pt-1 pb-2.5">
+              {(
+                [
+                  { value: 'all', label: 'All' },
+                  { value: 'connected', label: 'Connected' },
+                ] as const
+              ).map((opt) => {
+                const selected = filter === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => setFilter(opt.value)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    className={cn(
+                      'min-h-9 items-center justify-center rounded-full border px-3.5 py-1.5 active:opacity-80',
+                      selected
+                        ? 'bg-surface-highest border-transparent'
+                        : 'border-input bg-transparent'
+                    )}
+                  >
+                    <Text
+                      className={cn(
+                        'text-xs font-medium',
+                        selected ? 'text-foreground' : 'text-muted-foreground'
+                      )}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
             {toolkitsError ? (
-              <View style={styles.noticePad}>
-                <OrchNotice
+              <View className="px-5 pb-2">
+                <NoticeBanner
                   message={toolkitsError}
                   tone="error"
                   actionLabel="Retry"
@@ -150,64 +160,50 @@ export function ConnectorsScreen() {
             disconnectingConnectionId === item.connectionId;
 
           return (
-            <View
-              style={[
-                styles.row,
-                { borderBottomColor: colors.outlineVariant },
-              ]}
-            >
-              <ToolkitLogo
-                logo={item.logo}
-                primaryColor={colors.primary}
-                bgColor={colors.surfaceContainerHigh}
-              />
-              <View style={styles.rowText}>
-                <Text
-                  numberOfLines={1}
-                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-                >
+            <View className="border-border flex-row items-center gap-3 border-b px-5 py-3.5">
+              <ToolkitLogo logo={item.logo} />
+              <View className="flex-1 gap-0.5">
+                <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
                   {item.name}
                 </Text>
-                <Text
-                  numberOfLines={2}
-                  style={[
-                    OrchTextStyles.bodySmall,
-                    { color: colors.onSurfaceVariant },
-                  ]}
-                >
+                <Text numberOfLines={2} className="text-muted-foreground text-xs">
                   {item.description}
                 </Text>
               </View>
 
               {item.connected ? (
-                <OrchButton
-                  label="Connected"
-                  variant="tonal"
-                  size="extra-small"
-                  glyph={Symbols.Check}
-                  loading={disconnecting}
+                <Button
+                  variant="secondary"
+                  size="xs"
                   disabled={disconnecting}
                   onPress={() => confirmDisconnect(item)}
-                />
+                >
+                  {disconnecting ? (
+                    <ActivityIndicator size={13} colorClassName="text-secondary-foreground" />
+                  ) : (
+                    <Icon as={Check} className="text-secondary-foreground size-3.5" />
+                  )}
+                  <Text>Connected</Text>
+                </Button>
               ) : (
-                <OrchButton
-                  label="Connect"
-                  variant="filled"
-                  size="extra-small"
-                  loading={connecting}
+                <Button
+                  size="xs"
                   disabled={Boolean(connectingToolkit) && !connecting}
                   onPress={() => void connectToolkit(item.slug)}
-                />
+                >
+                  {connecting ? (
+                    <ActivityIndicator size={13} colorClassName="text-primary-foreground" />
+                  ) : null}
+                  <Text>Connect</Text>
+                </Button>
               )}
             </View>
           );
         }}
         ListEmptyComponent={
-          <OrchEmptyState
-            glyph={Symbols.Extension}
-            title={
-              filter === 'connected' ? 'No connected apps' : 'No apps available'
-            }
+          <EmptyState
+            icon={Puzzle}
+            title={filter === 'connected' ? 'No connected apps' : 'No apps available'}
             subtitle={
               filter === 'connected'
                 ? 'Connect GitHub, Linear, Gmail, or Slack so Orch can act for you.'
@@ -215,52 +211,8 @@ export function ConnectorsScreen() {
             }
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={{ paddingBottom: 24 }}
       />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  filtersRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingTop: 4,
-    paddingBottom: 10,
-  },
-  noticePad: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 8,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  logoImg: {
-    width: 38,
-    height: 38,
-    borderRadius: OrchShapes.small,
-  },
-  logoFallback: {
-    width: 38,
-    height: 38,
-    borderRadius: OrchShapes.small,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  listContent: {
-    paddingBottom: 24,
-  },
-});

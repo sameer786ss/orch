@@ -1,25 +1,28 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
+import { ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
+import React from 'react';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchNotice } from '../Feedback';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useChatStore } from '../../data/chatStore';
-import { useActiveChatModel } from '../../data/selectors';
-import { useSessionStore } from '../../data/sessionStore';
-import { CameraIcon } from '../../icons/BrandSvgs';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
+import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
+import { useActiveChatModel } from '@/data/selectors';
+import { useSessionStore } from '@/data/sessionStore';
+import { CameraIcon } from '@/icons/BrandSvgs';
+import { useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
+import { NoticeBanner } from '../NoticeBanner';
+import { SheetHeader } from '../SheetHeader';
 
 export function AttachmentSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
 
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
@@ -126,136 +129,71 @@ export function AttachmentSheet() {
 
   return (
     <View
-      style={[
-        styles.root,
-        {
-          backgroundColor: colors.surfaceContainerLow,
-          paddingBottom: Math.max(20, insets.bottom + 12),
-        },
-      ]}
+      className="bg-popover pt-1.5"
+      style={{ paddingBottom: Math.max(20, insets.bottom + 12) }}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title="Add to prompt"
         subtitle={model?.name ? `Model: ${model.name}` : undefined}
       />
 
-      <View style={styles.body}>
-        <View style={styles.heroRow}>
+      <View className="gap-3 px-5">
+        <View className="flex-row gap-2.5">
           <Pressable
             onPress={() => void handleCamera()}
-            android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
             accessibilityRole="button"
             accessibilityLabel="Take photo with camera"
             accessibilityState={{ disabled: !supportsImages }}
-            style={({ pressed }) => [
-              styles.heroCard,
-              { backgroundColor: colors.surfaceContainerHigh },
-              !supportsImages && styles.disabledCard,
-              pressed && styles.pressed,
-            ]}
+            className={cn(
+              'bg-surface-high flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5 active:opacity-85',
+              !supportsImages && 'opacity-45'
+            )}
           >
             <CameraIcon size={26} color={colors.primary} />
-            <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
-              Camera
-            </Text>
+            <Text className="text-foreground text-[15px] font-semibold">Camera</Text>
           </Pressable>
 
           <Pressable
             onPress={() => void handlePhotos()}
-            android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
             accessibilityRole="button"
             accessibilityLabel="Choose photos from library"
             accessibilityState={{ disabled: !supportsImages }}
-            style={({ pressed }) => [
-              styles.heroCard,
-              { backgroundColor: colors.surfaceContainerHigh },
-              !supportsImages && styles.disabledCard,
-              pressed && styles.pressed,
-            ]}
+            className={cn(
+              'bg-surface-high flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5 active:opacity-85',
+              !supportsImages && 'opacity-45'
+            )}
           >
-            <Symbol glyph={Symbols.PhotoLibrary} size={26} color={colors.secondary} />
-            <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
-              Photos
-            </Text>
+            <Icon as={ImageIcon} className="text-warning size-6.5" />
+            <Text className="text-foreground text-[15px] font-semibold">Photos</Text>
           </Pressable>
         </View>
 
         {!supportsImages ? (
-          <OrchNotice
+          <NoticeBanner
             tone="info"
             message={`${model?.name ?? 'Current model'} does not support images. Switch to a vision model for camera or photo uploads.`}
           />
         ) : null}
 
-        <View
-          style={[
-            styles.actionList,
-            { backgroundColor: colors.surfaceContainerHigh },
-          ]}
-        >
+        <Card className="bg-surface-high gap-0 overflow-hidden rounded-2xl border-0 py-0 shadow-none">
           <Pressable
             onPress={() => void handleFiles()}
-            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
             accessibilityRole="button"
-            style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+            className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-85"
           >
-            <Symbol glyph={Symbols.Description} size={22} color={colors.tertiary} />
-            <View style={styles.actionText}>
-              <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
+            <Icon as={FileText} className="text-success size-5.5" />
+            <View className="flex-1 gap-0.5">
+              <Text className="text-foreground text-[15px] font-semibold">
                 Device files
               </Text>
-              <Text style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}>
+              <Text className="text-muted-foreground text-xs">
                 Documents, code, PDFs, or archives
               </Text>
             </View>
-            <Symbol glyph={Symbols.ChevronRight} size={20} color={colors.onSurfaceVariant} />
+            <Icon as={ChevronRight} className="text-muted-foreground size-5" />
           </Pressable>
-        </View>
+        </Card>
       </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    paddingTop: 6,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 12,
-  },
-  heroRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  heroCard: {
-    flex: 1,
-    borderRadius: OrchShapes.large,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 18,
-    gap: 8,
-    overflow: 'hidden',
-  },
-  disabledCard: {
-    opacity: 0.45,
-  },
-  actionList: {
-    borderRadius: OrchShapes.large,
-    overflow: 'hidden',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  actionText: {
-    flex: 1,
-    gap: 2,
-  },
-  pressed: {
-    opacity: 0.85,
-  },
-});

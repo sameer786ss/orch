@@ -1,35 +1,32 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import type { WorkspaceRefDto } from '@orch/api-client';
+import { formatRelativeIso } from '@orch/api-client/pure';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
-import type { WorkspaceRefDto } from '@orch/api-client';
-import { formatRelativeIso } from '@orch/api-client/pure';
-import { OrchEmptyState } from '../components/Feedback';
-import { useIntervalTick } from '../components/Progress';
-import { OrchSwipeToDelete } from '../components/Rows';
-import { useSessionStore } from '../data/sessionStore';
-import { GitHubIcon } from '../icons/BrandSvgs';
-import { Symbol, Symbols } from '../icons/Symbols';
-import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
+import { Boxes, CheckCircle2, ChevronRight, Plus } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, View } from 'react-native';
+import { showConfirmDialog } from '@/components/ConfirmDialog';
+import { EmptyState } from '@/components/EmptyState';
+import { useIntervalTick } from '@/components/StatusIndicators';
+import { SwipeToDeleteRow } from '@/components/SwipeToDeleteRow';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { GitHubIcon } from '@/icons/BrandSvgs';
+import { LAYOUT, useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
 import {
   workspaceDisplayName,
   workspaceSecondaryLabel,
-} from '../utils/workspaceDisplay';
+} from '@/utils/workspaceDisplay';
 
 export function WorkspacesScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
 
   const workspaces = useSessionStore((s) => s.workspaces);
   const activeWorkspaceUri = useSessionStore((s) => s.activeWorkspaceUri);
@@ -58,26 +55,21 @@ export function WorkspacesScreen() {
 
   const confirmDelete = useCallback(
     (ws: WorkspaceRefDto) => {
-      Alert.alert(
-        'Delete workspace?',
-        `Removes "${workspaceDisplayName(ws)}" and all associated runs from your cloud sandbox.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: () => {
-              void deleteWorkspace(ws.workspaceUri).catch(() => {});
-            },
-          },
-        ],
-      );
+      showConfirmDialog({
+        title: 'Delete workspace?',
+        description: `Removes "${workspaceDisplayName(ws)}" and all associated runs from your cloud sandbox.`,
+        confirmLabel: 'Delete',
+        destructive: true,
+        onConfirm: () => {
+          void deleteWorkspace(ws.workspaceUri).catch(() => {});
+        },
+      });
     },
     [deleteWorkspace],
   );
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View className="bg-background flex-1">
       <FlashList
         data={workspaces}
         keyExtractor={(item) => item.workspaceUri}
@@ -85,8 +77,8 @@ export function WorkspacesScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
+            tintColorClassName="text-primary"
+            colorsClassName="text-primary"
           />
         }
         renderItem={({ item }) => {
@@ -96,10 +88,10 @@ export function WorkspacesScreen() {
           const relTime = formatRelativeIso(item.lastUsedAt, nowMs);
 
           return (
-            <View style={styles.itemWrap}>
-              <OrchSwipeToDelete
+            <View className="mb-2 px-5">
+              <SwipeToDeleteRow
                 enabled={!deleting}
-                borderRadius={OrchShapes.large}
+                borderRadius={18}
                 onDelete={() => confirmDelete(item)}
               >
                 <Pressable
@@ -111,153 +103,69 @@ export function WorkspacesScreen() {
                     });
                   }}
                   onLongPress={() => confirmDelete(item)}
-                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: selected
-                        ? colors.surfaceContainerHigh
-                        : colors.surfaceContainer,
-                      borderColor: selected ? colors.outline : 'transparent',
-                      opacity: deleting ? 0.5 : 1,
-                    },
-                  ]}
+                  className={cn(
+                    'overflow-hidden rounded-2xl border px-4 py-3.5 active:opacity-85',
+                    selected
+                      ? 'border-input bg-surface-high'
+                      : 'bg-card border-transparent',
+                    deleting && 'opacity-50'
+                  )}
                 >
-                  <View style={styles.cardInner}>
+                  <View className="flex-row items-center gap-3.5">
                     {item.repoUrl ? (
-                      <GitHubIcon size={22} color={colors.onSurface} />
+                      <GitHubIcon size={22} color={colors.foreground} />
                     ) : (
-                      <Symbol
-                        glyph={Symbols.DeployedCode}
-                        color={colors.primary}
-                        size={22}
-                      />
+                      <Icon as={Boxes} className="text-primary size-5.5" />
                     )}
-                    <View style={styles.cardText}>
+                    <View className="flex-1 gap-0.5">
                       <Text
                         numberOfLines={1}
-                        style={[
-                          OrchTextStyles.titleSmall,
-                          { color: colors.onSurface },
-                        ]}
+                        className="text-foreground text-[15px] font-semibold"
                       >
                         {workspaceDisplayName(item)}
                       </Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          OrchTextStyles.bodySmall,
-                          { color: colors.onSurfaceVariant },
-                        ]}
-                      >
+                      <Text numberOfLines={1} className="text-muted-foreground text-xs">
                         {workspaceSecondaryLabel(item)} · {runCount} run
                         {runCount === 1 ? '' : 's'} · {relTime}
                       </Text>
                     </View>
                     {selected ? (
-                      <Symbol
-                        glyph={Symbols.CheckCircle}
-                        size={20}
-                        color={colors.primary}
-                        filled
-                      />
+                      <Icon as={CheckCircle2} className="text-primary size-5" />
                     ) : (
-                      <Symbol
-                        glyph={Symbols.ChevronRight}
-                        size={18}
-                        color={colors.onSurfaceVariant}
-                      />
+                      <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
                     )}
                   </View>
                 </Pressable>
-              </OrchSwipeToDelete>
+              </SwipeToDeleteRow>
             </View>
           );
         }}
         ListEmptyComponent={
-          <OrchEmptyState
-            glyph={Symbols.DeployedCode}
+          <EmptyState
+            icon={Boxes}
             title="No workspaces yet"
             subtitle="Create a cloud sandbox or clone a GitHub repository."
             actionLabel="New workspace"
             onAction={() => navigation.navigate('NewWorkspaceSheet')}
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={{
+          paddingTop: 6,
+          paddingBottom: LAYOUT.LIST_BOTTOM_PAD,
+        }}
       />
 
-      <View
-        style={[
-          styles.fabWrap,
-          { backgroundColor: colors.primaryContainer },
-        ]}
+      <Button
+        variant="tonal"
+        onPress={() => navigation.navigate('NewWorkspaceSheet')}
+        accessibilityLabel="New workspace"
+        className="absolute right-5 bottom-4 h-13 rounded-2xl px-4.5 shadow-lg"
       >
-        <Pressable
-          onPress={() => navigation.navigate('NewWorkspaceSheet')}
-          android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
-          accessibilityRole="button"
-          accessibilityLabel="New workspace"
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-        >
-          <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
-          <Text
-            style={[
-              OrchTextStyles.labelLarge,
-              { color: colors.onPrimaryContainer },
-            ]}
-          >
-            New workspace
-          </Text>
-        </Pressable>
-      </View>
+        <Icon as={Plus} className="text-primary-container-foreground size-5.5" />
+        <Text className="text-primary-container-foreground text-sm font-semibold">
+          New workspace
+        </Text>
+      </Button>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  itemWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    marginBottom: 8,
-  },
-  card: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: OrchShapes.large,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  cardInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  cardText: {
-    flex: 1,
-    gap: 2,
-  },
-  listContent: {
-    paddingTop: 6,
-    paddingBottom: OrchDimens.ListBottom,
-  },
-  fabWrap: {
-    position: 'absolute',
-    right: 20,
-    bottom: 16,
-    borderRadius: OrchShapes.large,
-    elevation: 4,
-    overflow: 'hidden',
-  },
-  fab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 52,
-    paddingHorizontal: 18,
-  },
-  fabPressed: {
-    opacity: 0.88,
-  },
-});

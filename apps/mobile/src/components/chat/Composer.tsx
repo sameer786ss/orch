@@ -1,15 +1,16 @@
+import { basenameOfPath, searchFileNames } from '@orch/api-client/pure';
+import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
+import { ArrowUp, ChevronDown, Mic, Plus, Square, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Linking,
   Pressable,
   ScrollView,
-  StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import Animated, {
@@ -18,23 +19,19 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import {
-  basenameOfPath,
-  searchFileNames,
-} from '@orch/api-client/pure';
-import { useChatStore } from '../../data/chatStore';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
 import {
   DICTATION_BAR_COUNT,
   subscribeDictationLevels,
   useDictationStore,
-} from '../../data/dictationStore';
-import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
-import { FileIcon } from '../../icons/FileIcon';
-import { Symbol, Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
-import { OrchIconButton } from '../Actions';
-import { OrchNotice } from '../Feedback';
+} from '@/data/dictationStore';
+import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
+import { FileIcon } from '@/icons/FileIcon';
+import { LAYOUT } from '@/lib/theme';
+import { NoticeBanner } from '../NoticeBanner';
 
 const EMPTY_INDEXED_PATHS: string[] = [];
 
@@ -61,11 +58,9 @@ function extractMentionAtCursor(text: string, cursor: number): MentionMatch | nu
 const WaveformBar = React.memo(function WaveformBar({
   index,
   levelsSv,
-  color,
 }: {
   index: number;
   levelsSv: SharedValue<number[]>;
-  color: string;
 }) {
   const animStyle = useAnimatedStyle(() => {
     const lvl = levelsSv.value[index] ?? 0.08;
@@ -75,17 +70,13 @@ const WaveformBar = React.memo(function WaveformBar({
 
   return (
     <Animated.View
-      style={[
-        styles.waveBar,
-        { backgroundColor: color },
-        animStyle,
-      ]}
+      className="bg-primary w-0.75 rounded-xs"
+      style={animStyle}
     />
   );
 });
 
 function DictationWaveformBar({ onStop }: { onStop: () => void }) {
-  const { colors } = useOrchTheme();
   const dictating = useDictationStore((s) => s.dictating);
   const levelsSv = useSharedValue<number[]>(
     new Array<number>(DICTATION_BAR_COUNT).fill(0.08),
@@ -101,33 +92,23 @@ function DictationWaveformBar({ onStop }: { onStop: () => void }) {
   if (!dictating) return null;
 
   return (
-    <View
-      style={[
-        styles.dictationBar,
-        { backgroundColor: colors.surfaceContainerHighest },
-      ]}
-    >
-      <Symbol glyph={Symbols.Mic} size={17} color={colors.primary} />
-      <View style={styles.waveform}>
+    <View className="bg-surface-highest flex-row items-center gap-2 rounded-xl px-2.5 py-1.5">
+      <Icon as={Mic} className="text-primary size-4" />
+      <View className="h-6 flex-1 flex-row items-center justify-between gap-0.5">
         {Array.from({ length: DICTATION_BAR_COUNT }, (_, idx) => (
-          <WaveformBar
-            key={idx}
-            index={idx}
-            levelsSv={levelsSv}
-            color={colors.primary}
-          />
+          <WaveformBar key={idx} index={idx} levelsSv={levelsSv} />
         ))}
       </View>
-      <OrchIconButton
-        glyph={Symbols.Stop}
-        variant="filled"
-        size="extra-small"
+      <Button
+        size="icon-xs"
         accessibilityLabel="Stop dictation"
         onPress={() => {
           void Haptics.selectionAsync();
           onStop();
         }}
-      />
+      >
+        <Icon as={Square} className="text-primary-foreground size-3.5" />
+      </Button>
     </View>
   );
 }
@@ -147,7 +128,6 @@ export const Composer = React.memo(function Composer({
   thinkingLabel?: string;
   running: boolean;
 }) {
-  const { colors } = useOrchTheme();
   const text = useChatStore((s) => s.promptText);
   const attachments = useChatStore((s) => s.attachments);
   const sending = useChatStore((s) => s.sendingPrompt);
@@ -223,9 +203,12 @@ export const Composer = React.memo(function Composer({
   );
 
   return (
-    <View style={styles.outer}>
+    <View
+      className="w-full self-center px-2.5 pt-1.5 pb-1"
+      style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
+    >
       {dictationError ? (
-        <OrchNotice
+        <NoticeBanner
           message={dictationError}
           tone="error"
           actionLabel={permissionBlocked ? 'Settings' : 'Dismiss'}
@@ -235,24 +218,13 @@ export const Composer = React.memo(function Composer({
             }
             clearDictationError();
           }}
-          style={styles.errBanner}
+          className="mb-1.5"
         />
       ) : null}
 
       {mentionSuggestions.length > 0 && mentionMatch ? (
-        <View
-          style={[
-            styles.mentionPopup,
-            {
-              backgroundColor: colors.surfaceContainerHigh,
-              borderColor: colors.outlineVariant,
-            },
-          ]}
-        >
-          <ScrollView
-            keyboardShouldPersistTaps="always"
-            style={styles.mentionScroll}
-          >
+        <View className="border-border bg-surface-high mb-1.5 max-h-48 overflow-hidden rounded-2xl border shadow-md">
+          <ScrollView keyboardShouldPersistTaps="always" className="py-1">
             {mentionSuggestions.map((filePath) => (
               <Pressable
                 key={filePath}
@@ -263,17 +235,10 @@ export const Composer = React.memo(function Composer({
                     end: mentionMatch.end,
                   });
                 }}
-                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-                style={styles.mentionRow}
+                className="flex-row items-center gap-2 px-3.5 py-2 active:opacity-80"
               >
                 <FileIcon name={basenameOfPath(filePath)} size={17} />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    OrchTextStyles.bodySmall,
-                    { color: colors.onSurface, flex: 1 },
-                  ]}
-                >
+                <Text numberOfLines={1} className="text-foreground flex-1 text-xs">
                   {filePath}
                 </Text>
               </Pressable>
@@ -283,309 +248,177 @@ export const Composer = React.memo(function Composer({
       ) : null}
 
       <GestureDetector gesture={swipeDownDismiss}>
-        <View
-          style={[
-            styles.pill,
-            {
-              backgroundColor: colors.surfaceContainerHigh,
-              borderColor: colors.outlineVariant,
-            },
-          ]}
-        >
-        {attachments.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.attachmentsStrip}
-          >
-            {attachments.map((att) => (
-              <View
-                key={att.id}
-                style={[
-                  styles.attPill,
-                  { backgroundColor: colors.surfaceContainerHighest },
-                ]}
-              >
-                {att.modality === 'image' ? (
-                  <Image
-                    source={{ uri: att.uri }}
-                    contentFit="cover"
-                    style={styles.attThumb}
-                  />
-                ) : (
-                  <FileIcon name={att.name} size={18} />
-                )}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    OrchTextStyles.labelSmall,
-                    styles.attName,
-                    { color: colors.onSurface },
-                  ]}
-                >
-                  {att.name}
-                </Text>
-                <Pressable
-                  onPress={() => removeAttachment(att.id)}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${att.name}`}
-                >
-                  <Symbol
-                    glyph={Symbols.Close}
-                    size={15}
-                    color={colors.onSurfaceVariant}
-                  />
-                </Pressable>
-              </View>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        <TextInput
-          value={text}
-          onChangeText={(next) => {
-            setPromptText(next);
-            if (cursorPos > next.length) {
-              setCursorPos(next.length);
-            }
-          }}
-          onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
-          onContentSizeChange={(e) => {
-            const scrollable = e.nativeEvent.contentSize.height > 142;
-            setCanInputScroll((prev) => (prev === scrollable ? prev : scrollable));
-          }}
-          placeholder={
-            dictating
-              ? 'Listening…'
-              : running
-                ? 'Steer running task…'
-                : 'Ask Orch anything…'
-          }
-          placeholderTextColor={colors.onSurfaceVariant}
-          multiline
-          maxLength={32_000}
-          style={[
-            OrchTextStyles.bodyLarge,
-            styles.input,
-            { color: colors.onSurface },
-          ]}
-        />
-
-        <DictationWaveformBar onStop={handleToggleDictation} />
-
-        <View style={styles.toolbarRow}>
-          <View style={styles.leftControls}>
-            <OrchIconButton
-              glyph={Symbols.Add}
-              size="extra-small"
-              accessibilityLabel="Add attachments or files"
-              onPress={() => {
-                void Haptics.selectionAsync();
-                dismissKeyboard();
-                onOpenAttachSheet();
-              }}
-            />
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                dismissKeyboard();
-                onOpenModelSheet();
-              }}
-              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-              accessibilityRole="button"
-              accessibilityLabel={`Model ${modelLabel}`}
-              style={[
-                styles.modelPill,
-                { backgroundColor: colors.surfaceContainerHighest },
-              ]}
+        <View className="border-border bg-surface-high gap-1 rounded-3xl border px-2.5 py-1.5">
+          {attachments.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerClassName="gap-1.5 px-1 py-1"
             >
-              <Text
-                numberOfLines={1}
-                style={[
-                  OrchTextStyles.labelSmall,
-                  { color: colors.onSurfaceVariant, maxWidth: 150 },
-                ]}
-              >
-                {modelLabel}
-              </Text>
-              {thinkingLabel ? (
-                <Text
-                  style={[
-                    OrchTextStyles.labelSmall,
-                    { color: colors.primary },
-                  ]}
+              {attachments.map((att) => (
+                <View
+                  key={att.id}
+                  className="bg-surface-highest flex-row items-center gap-1.5 rounded-lg px-2 py-1"
                 >
-                  · {thinkingLabel}
-                </Text>
-              ) : null}
-              <Symbol
-                glyph={Symbols.ExpandMore}
-                size={15}
-                color={colors.onSurfaceVariant}
-              />
-            </Pressable>
-          </View>
+                  {att.modality === 'image' ? (
+                    <Image
+                      source={{ uri: att.uri }}
+                      contentFit="cover"
+                      style={{ width: 24, height: 24, borderRadius: 6 }}
+                    />
+                  ) : (
+                    <FileIcon name={att.name} size={18} />
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    className="text-foreground max-w-[120px] text-xs font-medium"
+                  >
+                    {att.name}
+                  </Text>
+                  <Pressable
+                    onPress={() => removeAttachment(att.id)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${att.name}`}
+                  >
+                    <Icon as={X} className="text-muted-foreground size-3.5" />
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
 
-          <View style={styles.rightControls}>
-            {!dictating ? (
-              <OrchIconButton
-                glyph={Symbols.Mic}
-                size="extra-small"
-                loading={dictationConnecting}
-                accessibilityLabel={
-                  dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
-                }
+          <TextInput
+            value={text}
+            onChangeText={(next) => {
+              setPromptText(next);
+              if (cursorPos > next.length) {
+                setCursorPos(next.length);
+              }
+            }}
+            onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
+            onContentSizeChange={(e) => {
+              const scrollable = e.nativeEvent.contentSize.height > 142;
+              setCanInputScroll((prev) => (prev === scrollable ? prev : scrollable));
+            }}
+            placeholder={
+              dictating
+                ? 'Listening…'
+                : running
+                  ? 'Steer running task…'
+                  : 'Ask Orch anything…'
+            }
+            placeholderTextColorClassName="text-muted-foreground"
+            cursorColorClassName="text-primary"
+            multiline
+            maxLength={32_000}
+            className="text-foreground max-h-[150px] min-h-10 px-2 py-1.5 text-[15.5px] leading-5.5"
+            style={{ textAlignVertical: 'top' }}
+          />
+
+          <DictationWaveformBar onStop={handleToggleDictation} />
+
+          <View className="flex-row items-center justify-between">
+            <View className="flex-1 flex-row items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                accessibilityLabel="Add attachments or files"
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  handleToggleDictation();
-                }}
-              />
-            ) : null}
-
-            {running && !canSend ? (
-              <OrchIconButton
-                glyph={Symbols.Stop}
-                variant="tonal"
-                size="extra-small"
-                containerColor={colors.errorContainer}
-                color={colors.onErrorContainer}
-                accessibilityLabel="Stop run"
-                onPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  void cancelActiveRun();
-                }}
-              />
-            ) : (
-              <OrchIconButton
-                glyph={Symbols.ArrowUpward}
-                variant="filled"
-                size="extra-small"
-                disabled={!canSend}
-                loading={sending}
-                accessibilityLabel={running ? 'Steer run' : 'Send message'}
-                onPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   dismissKeyboard();
-                  void sendPrompt();
+                  onOpenAttachSheet();
                 }}
-              />
-            )}
+              >
+                <Icon as={Plus} className="text-foreground size-5" />
+              </Button>
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  dismissKeyboard();
+                  onOpenModelSheet();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Model ${modelLabel}`}
+                className="bg-surface-highest flex-row items-center gap-1 overflow-hidden rounded-full px-2.5 py-1.5 active:opacity-80"
+              >
+                <Text
+                  numberOfLines={1}
+                  className="text-muted-foreground max-w-[150px] text-xs font-medium"
+                >
+                  {modelLabel}
+                </Text>
+                {thinkingLabel ? (
+                  <Text className="text-primary text-xs font-medium">
+                    · {thinkingLabel}
+                  </Text>
+                ) : null}
+                <Icon as={ChevronDown} className="text-muted-foreground size-3.5" />
+              </Pressable>
+            </View>
+
+            <View className="flex-row items-center gap-1.5">
+              {!dictating ? (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={dictationConnecting}
+                  accessibilityLabel={
+                    dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
+                  }
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handleToggleDictation();
+                  }}
+                >
+                  {dictationConnecting ? (
+                    <ActivityIndicator size={16} colorClassName="text-foreground" />
+                  ) : (
+                    <Icon as={Mic} className="text-foreground size-4.5" />
+                  )}
+                </Button>
+              ) : null}
+
+              {running && !canSend ? (
+                <Button
+                  size="icon-sm"
+                  className="bg-destructive-container"
+                  accessibilityLabel="Stop run"
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    void cancelActiveRun();
+                  }}
+                >
+                  <Icon
+                    as={Square}
+                    className="text-destructive-container-foreground size-4"
+                  />
+                </Button>
+              ) : (
+                <Button
+                  size="icon-sm"
+                  disabled={!canSend}
+                  accessibilityLabel={running ? 'Steer run' : 'Send message'}
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    dismissKeyboard();
+                    void sendPrompt();
+                  }}
+                >
+                  {sending ? (
+                    <ActivityIndicator
+                      size={16}
+                      colorClassName="text-primary-foreground"
+                    />
+                  ) : (
+                    <Icon as={ArrowUp} className="text-primary-foreground size-4.5" />
+                  )}
+                </Button>
+              )}
+            </View>
           </View>
         </View>
-      </View>
       </GestureDetector>
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  outer: {
-    ...OrchDimens.DockPadding,
-    maxWidth: OrchDimens.DockMaxWidth,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  errBanner: {
-    marginBottom: 6,
-  },
-  mentionPopup: {
-    borderRadius: OrchShapes.large,
-    borderWidth: 1,
-    marginBottom: 6,
-    maxHeight: 190,
-    overflow: 'hidden',
-    elevation: 4,
-  },
-  mentionScroll: {
-    paddingVertical: 4,
-  },
-  mentionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  pill: {
-    borderRadius: OrchShapes.extraLarge,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 6,
-    gap: 4,
-  },
-  attachmentsStrip: {
-    gap: 6,
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-  },
-  attPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: OrchShapes.small,
-  },
-  attThumb: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-  },
-  attName: {
-    maxWidth: 120,
-  },
-  dictationBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: OrchShapes.medium,
-  },
-  waveform: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    height: 24,
-    gap: 2,
-  },
-  waveBar: {
-    width: 3,
-    borderRadius: 2,
-  },
-  input: {
-    maxHeight: 150,
-    minHeight: 40,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    textAlignVertical: 'top',
-  },
-  toolbarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  leftControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  rightControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  modelPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: OrchShapes.extraExtraLarge,
-    overflow: 'hidden',
-  },
 });

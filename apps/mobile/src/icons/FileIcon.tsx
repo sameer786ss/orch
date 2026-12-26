@@ -1,10 +1,11 @@
 import { basenameOfPath, fileExt } from '@orch/api-client/pure';
 import { Image } from 'expo-image';
+import { FileText, Presentation, Table2, type LucideIcon } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import type { ImageStyle, StyleProp } from 'react-native';
 import symbolIndex from '../../assets/symbols/index.json';
-import { OfficeExcel, OfficePowerPoint, OfficeWord } from '../theme/colors';
-import { Symbol, Symbols } from './Symbols';
+import { Icon } from '@/components/ui/icon';
+import { useAppTheme } from '@/lib/theme';
 
 interface SymbolIconIndex {
   fileNames: Record<string, string>;
@@ -17,15 +18,15 @@ interface SymbolIconIndex {
 
 const INDEX = symbolIndex as SymbolIconIndex;
 
-const OFFICE_EXTENSIONS: Record<string, { glyph: string; tint: string }> = {
-  doc: { glyph: Symbols.Description, tint: OfficeWord },
-  docx: { glyph: Symbols.Description, tint: OfficeWord },
-  xls: { glyph: Symbols.Table, tint: OfficeExcel },
-  xlsx: { glyph: Symbols.Table, tint: OfficeExcel },
-  xlsm: { glyph: Symbols.Table, tint: OfficeExcel },
-  ods: { glyph: Symbols.Table, tint: OfficeExcel },
-  ppt: { glyph: Symbols.Slideshow, tint: OfficePowerPoint },
-  pptx: { glyph: Symbols.Slideshow, tint: OfficePowerPoint },
+const OFFICE_EXTENSIONS: Record<string, { icon: LucideIcon; key: 'officeWord' | 'officeExcel' | 'officePowerPoint' }> = {
+  doc: { icon: FileText, key: 'officeWord' },
+  docx: { icon: FileText, key: 'officeWord' },
+  xls: { icon: Table2, key: 'officeExcel' },
+  xlsx: { icon: Table2, key: 'officeExcel' },
+  xlsm: { icon: Table2, key: 'officeExcel' },
+  ods: { icon: Table2, key: 'officeExcel' },
+  ppt: { icon: Presentation, key: 'officePowerPoint' },
+  pptx: { icon: Presentation, key: 'officePowerPoint' },
 };
 
 export function resolveSymbolSlug(rawName: string, isDir: boolean, opened: boolean): string {
@@ -70,6 +71,7 @@ export function FileIcon({
   accessibilityLabel,
   style,
 }: FileIconProps) {
+  const { colors } = useAppTheme();
   const slug = useMemo(() => resolveSymbolSlug(name, isDir, opened), [name, isDir, opened]);
 
   if (!isDir) {
@@ -77,10 +79,10 @@ export function FileIcon({
     const office = OFFICE_EXTENSIONS[ext];
     if (office) {
       return (
-        <Symbol
-          glyph={office.glyph}
-          color={office.tint}
+        <Icon
+          as={office.icon}
           size={size}
+          color={colors[office.key]}
           accessibilityLabel={accessibilityLabel}
         />
       );

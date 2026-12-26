@@ -1,33 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
+import { AtSign, Download, ExternalLink } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
 import {
   loadArtifact,
   previewArtifactLocally,
   saveArtifactToDevice,
   type ArtifactContent,
   type ArtifactRequest,
-} from '../data/artifactLoader';
-import { FileIcon } from '../icons/FileIcon';
-import { Symbols } from '../icons/Symbols';
-import {
-  OrchDimens,
-  OrchShapes,
-  useOrchTheme,
-} from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
-import { formatBytes } from '../utils/formatting';
-import { OrchButton, OrchIconButton } from './Actions';
+} from '@/data/artifactLoader';
+import { FileIcon } from '@/icons/FileIcon';
+import { formatBytes } from '@/utils/formatting';
 import { FullCodeViewer } from './CodeBlockView';
-import { OrchCopyButton } from './CopyButton';
-import { OrchNotice } from './Feedback';
-import { OrchCenteredLoader } from './Progress';
+import { CopyButton } from './CopyButton';
+import { NoticeBanner } from './NoticeBanner';
+import { CenteredLoader } from './StatusIndicators';
 import { ChatMarkdown } from './chat/ChatMarkdown';
 
 function ZoomableStage({ children }: { children: React.ReactNode }) {
@@ -122,14 +119,17 @@ function ZoomableStage({ children }: { children: React.ReactNode }) {
 
   return (
     <View
-      style={styles.flex}
+      className="flex-1"
       onLayout={(e) => {
         stageW.value = e.nativeEvent.layout.width;
         stageH.value = e.nativeEvent.layout.height;
       }}
     >
       <GestureDetector gesture={composed}>
-        <Animated.View style={[styles.imageStage, animStyle]}>
+        <Animated.View
+          className="w-full flex-1 items-center justify-center"
+          style={animStyle}
+        >
           {children}
         </Animated.View>
       </GestureDetector>
@@ -150,7 +150,6 @@ export function ArtifactPanelContent({
   onSnackbar: (msg: string) => void;
   onOpenArtifact?: (req: ArtifactRequest) => void;
 }) {
-  const { colors } = useOrchTheme();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [content, setContent] = useState<ArtifactContent | null>(null);
@@ -217,67 +216,62 @@ export function ArtifactPanelContent({
   };
 
   return (
-    <View style={styles.flex}>
+    <View className="flex-1">
       {content ? (
-        <View
-          style={[
-            styles.toolbar,
-            { borderBottomColor: colors.outlineVariant },
-          ]}
-        >
-          <View style={styles.toolbarLeft}>
+        <View className="border-border flex-row items-center justify-between gap-2 border-b px-5 py-2">
+          <View className="flex-1 flex-row items-center gap-2">
             <FileIcon name={content.title} size={18} />
             <Text
               numberOfLines={1}
-              style={[
-                OrchTextStyles.labelMedium,
-                { color: colors.onSurfaceVariant, flex: 1 },
-              ]}
+              className="text-muted-foreground flex-1 text-xs font-medium"
             >
               {content.filePath}
             </Text>
           </View>
-          <View style={styles.toolbarActions}>
+          <View className="flex-row items-center gap-1">
             {content.kind === 'Text' || content.kind === 'Markdown' ? (
-              <OrchCopyButton text={content.text} accessibilityLabel="Copy file" />
+              <CopyButton text={content.text} accessibilityLabel="Copy file" />
             ) : null}
-            <OrchIconButton
-              glyph={Symbols.Download}
-              size="extra-small"
+            <Button
+              variant="ghost"
+              size="icon-xs"
               accessibilityLabel="Save to device"
               onPress={() => void handleSave()}
-            />
+            >
+              <Icon as={Download} className="text-foreground size-4.5" />
+            </Button>
             {canMention ? (
-              <OrchButton
-                label="Mention"
-                variant="tonal"
-                size="extra-small"
-                glyph={Symbols.AlternateEmail}
+              <Button
+                variant="secondary"
+                size="xs"
                 onPress={() => onMentionPath?.(content.filePath)}
-              />
+              >
+                <Icon as={AtSign} className="text-foreground size-3.5" />
+                <Text>Mention</Text>
+              </Button>
             ) : null}
           </View>
         </View>
       ) : null}
 
       {loading ? (
-        <OrchCenteredLoader />
+        <CenteredLoader />
       ) : error ? (
-        <View style={styles.padded}>
-          <OrchNotice message={error} tone="error" />
+        <View className="p-5">
+          <NoticeBanner message={error} tone="error" />
         </View>
       ) : content?.kind === 'Image' ? (
-        <View style={[styles.flex, { backgroundColor: '#0E0D0C' }]}>
+        <View className="bg-terminal flex-1">
           <ZoomableStage>
             <Image
               source={{ uri: content.uri }}
               contentFit="contain"
-              style={styles.fullImage}
+              style={{ width: '100%', height: '100%' }}
             />
           </ZoomableStage>
         </View>
       ) : content?.kind === 'Markdown' ? (
-        <ScrollView contentContainerStyle={styles.markdownPad}>
+        <ScrollView contentContainerClassName="p-5 pb-8">
           <ChatMarkdown
             markdown={content.text}
             workspaceUri={request.workspaceUri}
@@ -294,43 +288,39 @@ export function ArtifactPanelContent({
           />
         </ScrollView>
       ) : content?.kind === 'DownloadOnly' ? (
-        <View style={styles.downloadCenter}>
-          <View
-            style={[
-              styles.downloadCard,
-              { backgroundColor: colors.surfaceContainerHigh },
-            ]}
-          >
-            <FileIcon name={content.title} size={42} />
-            <Text
-              style={[OrchTextStyles.titleMedium, { color: colors.onSurface }]}
-            >
-              {content.title}
-            </Text>
-            {content.sizeBytes != null ? (
-              <Text
-                style={[
-                  OrchTextStyles.bodySmall,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
-                {formatBytes(content.sizeBytes)} · {content.mime}
+        <View className="flex-1 items-center justify-center p-5">
+          <Card className="bg-surface-high w-full max-w-[340px] rounded-2xl border-0 py-6">
+            <CardContent className="items-center gap-2.5 px-6">
+              <FileIcon name={content.title} size={42} />
+              <Text className="text-foreground text-center text-base font-semibold">
+                {content.title}
               </Text>
-            ) : null}
-            <View style={styles.downloadButtons}>
-              <OrchButton
-                label="Open"
-                variant="tonal"
-                glyph={Symbols.OpenInNew}
-                onPress={() => void handleNativePreview()}
-              />
-              <OrchButton
-                label="Save to device"
-                glyph={Symbols.Download}
-                onPress={() => void handleSave()}
-              />
-            </View>
-          </View>
+              {content.sizeBytes != null ? (
+                <Text className="text-muted-foreground text-center text-xs">
+                  {formatBytes(content.sizeBytes)} · {content.mime}
+                </Text>
+              ) : null}
+              <View className="mt-2 flex-row gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="rounded-full"
+                  onPress={() => void handleNativePreview()}
+                >
+                  <Icon as={ExternalLink} className="text-secondary-foreground size-4" />
+                  <Text>Open</Text>
+                </Button>
+                <Button
+                  size="sm"
+                  className="rounded-full"
+                  onPress={() => void handleSave()}
+                >
+                  <Icon as={Download} className="text-primary-foreground size-4" />
+                  <Text>Save to device</Text>
+                </Button>
+              </View>
+            </CardContent>
+          </Card>
         </View>
       ) : content?.kind === 'Text' ? (
         <FullCodeViewer
@@ -342,65 +332,3 @@ export function ArtifactPanelContent({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  padded: {
-    padding: OrchDimens.PageGutter,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  toolbarLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  toolbarActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  imageStage: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fullImage: {
-    width: '100%',
-    height: '100%',
-  },
-  markdownPad: {
-    padding: OrchDimens.PageGutter,
-    paddingBottom: 32,
-  },
-  downloadCenter: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: OrchDimens.PageGutter,
-  },
-  downloadCard: {
-    width: '100%',
-    maxWidth: 340,
-    borderRadius: OrchShapes.extraLarge,
-    padding: 24,
-    alignItems: 'center',
-    gap: 10,
-  },
-  downloadButtons: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 6,
-  },
-});

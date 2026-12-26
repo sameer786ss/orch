@@ -1,28 +1,26 @@
-import React, { useCallback } from 'react';
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-  type StyleProp,
-  type TextStyle,
-  type ViewStyle,
-} from 'react-native';
+import type { ThreadSummaryDto } from '@orch/api-client';
+import { formatRelativeIso } from '@orch/api-client/pure';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
-import type { ThreadSummaryDto } from '@orch/api-client';
-import { formatRelativeIso } from '@orch/api-client/pure';
-import { useChatStore } from '../data/chatStore';
-import { highlightMatches } from '../utils/formatting';
-import { Symbol, Symbols } from '../icons/Symbols';
-import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
-import { OrchRunStatusIndicator, useIntervalTick } from './Progress';
-import { OrchSectionLabel, OrchSwipeToDelete } from './Rows';
+import { ChevronRight } from 'lucide-react-native';
+import React, { useCallback } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
+import { cn } from '@/lib/utils';
+import type { RootStackParamList } from '@/navigation/types';
+import { highlightMatches } from '@/utils/formatting';
+import { showConfirmDialog } from './ConfirmDialog';
+import { RunStatusIndicator, useIntervalTick } from './StatusIndicators';
+import { SwipeToDeleteRow } from './SwipeToDeleteRow';
 
 export function isThreadRunning(thread: ThreadSummaryDto): boolean {
   return (
@@ -35,37 +33,30 @@ export function confirmDeleteThread(
   thread: ThreadSummaryDto,
   onConfirm: (thread: ThreadSummaryDto) => void,
 ): void {
-  Alert.alert(
-    'Delete run?',
-    `Permanently remove "${thread.title || 'Untitled run'}" and its conversation history?`,
-    [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => onConfirm(thread),
-      },
-    ],
-  );
+  showConfirmDialog({
+    title: 'Delete run?',
+    description: `Permanently remove "${thread.title || 'Untitled run'}" and its conversation history?`,
+    confirmLabel: 'Delete',
+    destructive: true,
+    onConfirm: () => onConfirm(thread),
+  });
 }
 
 function HighlightedText({
   text,
   query,
-  style,
-  highlightColor,
+  className,
   numberOfLines,
 }: {
   text: string;
   query: string;
-  style?: StyleProp<TextStyle>;
-  highlightColor: string;
+  className?: string;
   numberOfLines?: number;
 }) {
   const ranges = highlightMatches(text, query);
   if (ranges.length === 0) {
     return (
-      <Text numberOfLines={numberOfLines} style={style}>
+      <Text numberOfLines={numberOfLines} className={className}>
         {text}
       </Text>
     );
@@ -79,7 +70,7 @@ function HighlightedText({
     parts.push(
       <Text
         key={`${idx}:${r.start}`}
-        style={{ backgroundColor: `${highlightColor}33`, color: highlightColor }}
+        className="bg-primary/20 text-primary font-semibold"
       >
         {text.slice(r.start, r.end)}
       </Text>,
@@ -90,7 +81,7 @@ function HighlightedText({
     parts.push(text.slice(cursor));
   }
   return (
-    <Text numberOfLines={numberOfLines} style={style}>
+    <Text numberOfLines={numberOfLines} className={className}>
       {parts}
     </Text>
   );
@@ -113,67 +104,58 @@ export const RunRowItem = React.memo(function RunRowItem({
   onLongPress: (thread: ThreadSummaryDto) => void;
   onRequestDelete: (thread: ThreadSummaryDto) => void;
 }) {
-  const { colors } = useOrchTheme();
-
   const running = isThreadRunning(thread);
   const waiting = thread.activeRunStatus === 'waiting_interaction';
   const failed = thread.activeRunStatus === 'failed';
-  const indicatorColor = waiting
-    ? colors.secondary
+  const indicatorColorClass = waiting
+    ? 'text-warning'
     : running
-      ? colors.primary
+      ? 'text-primary'
       : failed
-        ? colors.error
-        : colors.onSurfaceVariant;
+        ? 'text-destructive'
+        : 'text-muted-foreground';
 
   const relTime = formatRelativeIso(thread.updatedAt, nowMs);
 
   return (
-    <OrchSwipeToDelete
-      borderRadius={OrchShapes.medium}
+    <SwipeToDeleteRow
+      borderRadius={14}
       onDelete={() => onRequestDelete(thread)}
     >
       <Pressable
         onPress={onPress}
         onLongPress={() => onLongPress(thread)}
-        android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
-        style={[
-          styles.row,
-          selected && { backgroundColor: colors.surfaceContainerHigh },
-        ]}
+        className={cn(
+          'rounded-md px-5 py-3.5 active:opacity-80',
+          selected && 'bg-surface-high'
+        )}
       >
-        <View style={styles.rowInner}>
-          <OrchRunStatusIndicator
+        <View className="flex-row items-center gap-3">
+          <RunStatusIndicator
             running={running}
-            color={indicatorColor}
-            halo={running}
+            colorClassName={indicatorColorClass}
             size={16}
           />
-          <View style={styles.rowText}>
+          <View className="flex-1 gap-0.5">
             <HighlightedText
               text={thread.title || 'Untitled run'}
               query={searchQuery}
               numberOfLines={1}
-              style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-              highlightColor={colors.primary}
+              className="text-foreground text-[15px] font-semibold"
             />
-            <View style={styles.metaRow}>
+            <View className="flex-row items-center gap-1.5">
               <Text
                 numberOfLines={1}
-                style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
+                className="text-muted-foreground text-xs"
               >
                 {thread.workspaceLabel || 'Workspace'} · {relTime}
               </Text>
             </View>
           </View>
-          <Symbol
-            glyph={Symbols.ChevronRight}
-            size={18}
-            color={colors.onSurfaceVariant}
-          />
+          <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
         </View>
       </Pressable>
-    </OrchSwipeToDelete>
+    </SwipeToDeleteRow>
   );
 });
 
@@ -206,7 +188,6 @@ export function RunsList({
 }) {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const deleteThread = useChatStore((s) => s.deleteThread);
   const nowMs = useIntervalTick(items.length > 0, 30_000);
 
@@ -230,10 +211,11 @@ export function RunsList({
     ({ item }: { item: RunsListEntry }) => {
       if (item.kind === 'header') {
         return (
-          <OrchSectionLabel
-            text={item.title}
-            style={styles.sectionHeader}
-          />
+          <View className="px-5 pt-3 pb-1.5">
+            <Text className="text-muted-foreground text-sm font-semibold">
+              {item.title}
+            </Text>
+          </View>
         );
       }
       return (
@@ -270,8 +252,8 @@ export function RunsList({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
+            tintColorClassName="text-primary"
+            colorsClassName="text-primary"
           />
         ) : undefined
       }
@@ -282,29 +264,3 @@ export function RunsList({
     />
   );
 }
-
-const styles = StyleSheet.create({
-  row: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingVertical: 13,
-    borderRadius: OrchShapes.medium,
-    overflow: 'hidden',
-  },
-  rowInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sectionHeader: {
-    paddingHorizontal: OrchDimens.PageGutter,
-  },
-});

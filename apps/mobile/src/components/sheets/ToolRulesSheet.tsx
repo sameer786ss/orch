@@ -1,17 +1,19 @@
+import { Shield, Trash2 } from 'lucide-react-native';
 import React, { useEffect } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text as RNText, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchIconButton } from '../Actions';
-import { OrchEmptyState } from '../Feedback';
-import { OrchCenteredLoader } from '../Progress';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useSessionStore } from '../../data/sessionStore';
-import { Symbols } from '../../icons/Symbols';
-import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { FONT_MONO, useAppTheme } from '@/lib/theme';
+import { EmptyState } from '../EmptyState';
+import { SheetHeader } from '../SheetHeader';
+import { CenteredLoader } from '../StatusIndicators';
 
 export function ToolRulesSheet() {
-  const { colors } = useOrchTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const policies = useSessionStore((s) => s.policies);
   const policiesLoading = useSessionStore((s) => s.policiesLoading);
@@ -25,67 +27,67 @@ export function ToolRulesSheet() {
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      className="bg-popover flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
       }}
       showsVerticalScrollIndicator={false}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title="Tool approval rules"
         subtitle="Commands always allowed inside their workspace"
       />
-      <View style={styles.body}>
+      <View className="px-5 pb-3">
         {policiesLoading && policies.length === 0 ? (
-          <View style={styles.loaderWrap}>
-            <OrchCenteredLoader />
+          <View className="min-h-[140px]">
+            <CenteredLoader />
           </View>
         ) : policies.length === 0 ? (
-          <OrchEmptyState
-            glyph={Symbols.Shield}
+          <EmptyState
+            icon={Shield}
             title="No saved tool rules"
             subtitle="When you allow a command always, it appears here so you can revoke it anytime."
           />
         ) : (
-          <View style={styles.list}>
+          <View className="gap-2">
             {policies.map((p) => {
               const deleting = deletingPolicyId === p.id;
               return (
-                <View
+                <Card
                   key={p.id}
-                  style={[
-                    styles.policyCard,
-                    { backgroundColor: colors.surfaceContainerHigh },
-                  ]}
+                  className="bg-surface-high flex-row items-center gap-2.5 rounded-2xl border-0 px-3.5 py-3 shadow-none"
                 >
-                  <View style={styles.policyText}>
-                    <Text
+                  <View className="flex-1 gap-0.5">
+                    <RNText
                       numberOfLines={2}
-                      style={[CodeTextStyle, { color: colors.onSurface }]}
+                      style={{
+                        fontFamily: FONT_MONO,
+                        fontSize: 12.5,
+                        lineHeight: 20,
+                        color: colors.foreground,
+                      }}
                     >
                       {p.pattern}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        OrchTextStyles.bodySmall,
-                        { color: colors.onSurfaceVariant },
-                      ]}
-                    >
+                    </RNText>
+                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
                       {p.workspaceUri}
                     </Text>
                   </View>
-                  <OrchIconButton
-                    glyph={Symbols.Delete}
-                    size="extra-small"
-                    color={colors.error}
-                    loading={deleting}
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
                     disabled={deleting}
                     accessibilityLabel="Delete tool rule"
                     onPress={() => void deletePolicy(p.id)}
-                  />
-                </View>
+                  >
+                    {deleting ? (
+                      <ActivityIndicator size={16} colorClassName="text-destructive" />
+                    ) : (
+                      <Icon as={Trash2} className="text-destructive size-4.5" />
+                    )}
+                  </Button>
+                </Card>
               );
             })}
           </View>
@@ -94,31 +96,3 @@ export function ToolRulesSheet() {
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 12,
-  },
-  loaderWrap: {
-    minHeight: 140,
-  },
-  list: {
-    gap: 8,
-  },
-  policyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: OrchShapes.large,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  policyText: {
-    flex: 1,
-    gap: 3,
-  },
-});

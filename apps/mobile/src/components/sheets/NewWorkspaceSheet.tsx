@@ -1,22 +1,22 @@
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchButton } from '../Actions';
-import { OrchNotice } from '../Feedback';
-import { OrchField } from '../Fields';
-import { OrchSheetHeader } from '../ScreenLayout';
-import { useSessionStore } from '../../data/sessionStore';
-import { useWorkspaceFilesStore } from '../../data/workspaceFilesStore';
-import type { RootStackParamList } from '../../navigation/types';
-import { OrchDimens, useOrchTheme } from '../../theme/theme';
-import { OrchTextStyles } from '../../theme/typography';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { Text } from '@/components/ui/text';
+import { useSessionStore } from '@/data/sessionStore';
+import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
+import type { RootStackParamList } from '@/navigation/types';
+import { NoticeBanner } from '../NoticeBanner';
+import { SheetHeader } from '../SheetHeader';
 
 export function NewWorkspaceSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
 
   const createWorkspace = useSessionStore((s) => s.createWorkspace);
@@ -50,7 +50,7 @@ export function NewWorkspaceSheet() {
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      className="bg-popover flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
@@ -58,97 +58,73 @@ export function NewWorkspaceSheet() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      <OrchSheetHeader
+      <SheetHeader
         title="New workspace"
         subtitle="Create a cloud sandbox or clone a repository"
       />
-      <View style={styles.body}>
-        {error ? <OrchNotice message={error} tone="error" /> : null}
+      <View className="gap-3.5 px-5">
+        {error ? <NoticeBanner message={error} tone="error" /> : null}
 
-        <OrchField
-          label="Name"
-          placeholder="my-project"
-          value={label}
-          onChangeText={setLabel}
-          autoFocus
-        />
+        <View className="gap-1.5">
+          <Label className="text-muted-foreground text-xs">Name</Label>
+          <Input
+            placeholder="my-project"
+            value={label}
+            onChangeText={setLabel}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoFocus
+          />
+        </View>
 
-        <OrchField
-          label="Git repository URL (optional)"
-          placeholder="https://github.com/owner/repo"
-          value={repoUrl}
-          onChangeText={setRepoUrl}
-          keyboardType="url"
-        />
+        <View className="gap-1.5">
+          <Label className="text-muted-foreground text-xs">
+            Git repository URL (optional)
+          </Label>
+          <Input
+            placeholder="https://github.com/owner/repo"
+            value={repoUrl}
+            onChangeText={setRepoUrl}
+            keyboardType="url"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </View>
 
         {!repoUrl.trim() ? (
-          <View style={styles.switchRow}>
-            <View style={styles.switchText}>
-              <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
+          <View className="flex-row items-center justify-between gap-3 py-1">
+            <View className="flex-1 gap-0.5">
+              <Text className="text-foreground text-[15.5px]">
                 Initialize Git repository
               </Text>
-              <Text
-                style={[
-                  OrchTextStyles.bodySmall,
-                  { color: colors.onSurfaceVariant },
-                ]}
-              >
+              <Text className="text-muted-foreground text-xs">
                 Creates a fresh git repo inside your sandbox
               </Text>
             </View>
-            <Switch
-              value={initGit}
-              onValueChange={setInitGit}
-              trackColor={{
-                false: colors.surfaceContainerHighest,
-                true: colors.primary,
-              }}
-              thumbColor={initGit ? colors.onPrimary : colors.outline}
-            />
+            <Switch checked={initGit} onCheckedChange={setInitGit} />
           </View>
         ) : null}
 
-        <View style={styles.actions}>
-          <OrchButton
-            label="Cancel"
-            variant="text"
+        <View className="flex-row justify-end gap-2 pt-1">
+          <Button
+            variant="ghost"
+            className="rounded-full"
             onPress={() => navigation.goBack()}
-          />
-          <OrchButton
-            label="Create workspace"
-            loading={creatingWorkspace}
+          >
+            <Text className="text-primary">Cancel</Text>
+          </Button>
+          <Button
+            className="rounded-full"
             disabled={creatingWorkspace || !label.trim()}
             onPress={() => void handleSubmit()}
-          />
+          >
+            {creatingWorkspace ? (
+              <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+            ) : null}
+            <Text>Create workspace</Text>
+          </Button>
         </View>
       </View>
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  body: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    gap: 14,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 4,
-  },
-  switchText: {
-    flex: 1,
-    gap: 2,
-  },
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    paddingTop: 4,
-  },
-});

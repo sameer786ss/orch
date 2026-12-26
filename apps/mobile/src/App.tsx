@@ -1,14 +1,18 @@
+import '../global.css';
 import React, { useEffect, useRef } from 'react';
-import { AppState, StyleSheet, type AppStateStatus } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
 import * as Sentry from '@sentry/react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
+import { PortalHost } from '@rn-primitives/portal';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OrchApp } from './OrchApp';
-import { OrchSnackbar } from './components/Feedback';
+import { ConfirmDialogHost } from './components/ConfirmDialog';
+import { SnackbarHost } from './components/SnackbarHost';
 import {
   bootstrapAppSession,
   handleAppBackground,
@@ -19,8 +23,8 @@ import {
 import { useAuthStore } from './data/authStore';
 import { useSessionStore } from './data/sessionStore';
 import { useUpdateStore } from './data/updateStore';
+import { applyUniwindTheme, useAppTheme } from './lib/theme';
 import { OrchNative } from '../modules/orch-native';
-import { OrchThemeProvider, useOrchTheme } from './theme/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -38,19 +42,25 @@ if (SENTRY_DSN) {
 }
 
 function AppShell() {
-  const { dark } = useOrchTheme();
+  const { isDark, colors } = useAppTheme();
   const snackbarMessage = useSessionStore((s) => s.snackbarMessage);
   const clearSnackbar = useSessionStore((s) => s.clearSnackbar);
 
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
+  }, [colors.background]);
+
   return (
     <>
-      <StatusBar style={dark ? 'light' : 'dark'} />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <OrchApp />
-      <OrchSnackbar
+      <SnackbarHost
         message={snackbarMessage}
         visible={Boolean(snackbarMessage)}
         onDismiss={clearSnackbar}
       />
+      <ConfirmDialogHost />
+      <PortalHost />
     </>
   );
 }
@@ -80,6 +90,7 @@ function RootApp() {
   }, [authLoading]);
 
   useEffect(() => {
+    applyUniwindTheme(themeMode);
     OrchNative.setSystemNightMode(themeMode);
   }, [themeMode]);
 
@@ -117,23 +128,15 @@ function RootApp() {
   }, []);
 
   return (
-    <GestureHandlerRootView style={styles.flex}>
+    <GestureHandlerRootView className="flex-1 bg-background">
       <SafeAreaProvider>
         <KeyboardProvider preserveEdgeToEdge>
-          <OrchThemeProvider mode={themeMode}>
-            <AppShell />
-          </OrchThemeProvider>
+          <AppShell />
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-});
 
 export const App = SENTRY_DSN ? Sentry.wrap(RootApp) : RootApp;
 

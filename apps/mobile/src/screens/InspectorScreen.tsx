@@ -1,24 +1,25 @@
-import React, { useLayoutEffect, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { basenameOfPath } from '@orch/api-client/pure';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { basenameOfPath } from '@orch/api-client/pure';
 import { StatusBar } from 'expo-status-bar';
+import { ArrowLeft, Terminal, X } from 'lucide-react-native';
+import React, { useLayoutEffect, useMemo } from 'react';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OrchIconButton } from '../components/Actions';
-import { ArtifactPanelContent } from '../components/ArtifactPanelContent';
-import { WorkPanelContent } from '../components/chat/WorkPanelContent';
-import { FilesPanelContent } from '../components/sheets/FilesPanelContent';
-import { TerminalPanelContent } from '../components/sheets/TerminalPanelContent';
-import { useChatStore } from '../data/chatStore';
-import { resolveChatWorkspaceUriSnapshot } from '../data/selectors';
-import { useSessionStore } from '../data/sessionStore';
-import { Symbols } from '../icons/Symbols';
-import type { InspectorTarget, RootStackParamList } from '../navigation/types';
-import { TerminalBackground, TerminalForeground } from '../theme/colors';
-import { OrchDimens, useOrchTheme } from '../theme/theme';
-import { OrchTextStyles } from '../theme/typography';
-import { workspaceDisplayName } from '../utils/workspaceDisplay';
+import { ArtifactPanelContent } from '@/components/ArtifactPanelContent';
+import { WorkPanelContent } from '@/components/chat/WorkPanelContent';
+import { FilesPanelContent } from '@/components/sheets/FilesPanelContent';
+import { TerminalPanelContent } from '@/components/sheets/TerminalPanelContent';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { useChatStore } from '@/data/chatStore';
+import { resolveChatWorkspaceUriSnapshot } from '@/data/selectors';
+import { useSessionStore } from '@/data/sessionStore';
+import { LAYOUT, useAppTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import type { InspectorTarget, RootStackParamList } from '@/navigation/types';
+import { workspaceDisplayName } from '@/utils/workspaceDisplay';
 
 export function insertChatMention(filePath: string): void {
   const cur = useChatStore.getState().promptText;
@@ -132,60 +133,77 @@ export function DockedInspectorPane({
   onOpenArtifact: (nextTarget: InspectorTarget) => void;
   onMentionPath: (path: string) => void;
 }) {
-  const { colors } = useOrchTheme();
   const isTerminal = target.type === 'terminal';
   const meta = inspectorHeaderMeta(target, workspaceName);
-  const fg = isTerminal ? TerminalForeground : colors.onSurface;
-  const subFg = isTerminal ? '#A9A29C' : colors.onSurfaceVariant;
 
   return (
     <View
-      style={[
-        styles.dockedPane,
-        {
-          borderLeftColor: colors.outlineVariant,
-          backgroundColor: isTerminal ? TerminalBackground : colors.background,
-        },
-      ]}
+      className={cn(
+        'border-border border-l',
+        isTerminal ? 'bg-terminal' : 'bg-background'
+      )}
+      style={{ width: LAYOUT.SUPPORTING_PANE_WIDTH }}
     >
       <View
-        style={[
-          styles.dockedHeader,
-          {
-            borderBottomColor: isTerminal
-              ? 'rgba(255,255,255,0.08)'
-              : colors.outlineVariant,
-          },
-        ]}
+        className={cn(
+          'h-13 flex-row items-center gap-1.5 border-b px-2.5',
+          isTerminal ? 'border-terminal-divider' : 'border-border'
+        )}
       >
         {canGoBack ? (
-          <OrchIconButton
-            glyph={Symbols.ArrowBack}
-            size="extra-small"
-            color={fg}
+          <Button
+            variant="ghost"
+            size="icon-xs"
             accessibilityLabel="Back in inspector"
             onPress={onBack}
-          />
+          >
+            <Icon
+              as={ArrowLeft}
+              className={cn(
+                'size-4.5',
+                isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+              )}
+            />
+          </Button>
         ) : null}
-        <View style={styles.dockedTitleWrap}>
-          <Text numberOfLines={1} style={[OrchTextStyles.titleSmall, { color: fg }]}>
+        <View className="flex-1 px-1">
+          <Text
+            numberOfLines={1}
+            className={cn(
+              'text-[15px] font-semibold',
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+            )}
+          >
             {meta.title}
           </Text>
           {meta.subtitle ? (
-            <Text numberOfLines={1} style={[OrchTextStyles.bodySmall, { color: subFg }]}>
+            <Text
+              numberOfLines={1}
+              className={cn(
+                'text-xs',
+                isTerminal ? 'text-terminal-muted' : 'text-muted-foreground'
+              )}
+            >
               {meta.subtitle}
             </Text>
           ) : null}
         </View>
-        <OrchIconButton
-          glyph={Symbols.Close}
-          size="extra-small"
-          color={fg}
+        <Button
+          variant="ghost"
+          size="icon-xs"
           accessibilityLabel="Close panel"
           onPress={onClose}
-        />
+        >
+          <Icon
+            as={X}
+            className={cn(
+              'size-4.5',
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+            )}
+          />
+        </Button>
       </View>
-      <View style={styles.body}>
+      <View className="flex-1">
         <InspectorPanelBody
           target={target}
           allowMention
@@ -201,7 +219,7 @@ export function InspectorScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'Inspector'>>();
-  const { dark, colors } = useOrchTheme();
+  const { isDark, colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const workspaces = useSessionStore((s) => s.workspaces);
   const target = route.params.target;
@@ -227,20 +245,31 @@ export function InspectorScreen() {
     .routes.some((r) => r.name === 'Chat');
 
   useLayoutEffect(() => {
-    const bg = isTerminal ? TerminalBackground : colors.background;
-    const fg = isTerminal ? TerminalForeground : colors.onSurface;
-    const subFg = isTerminal ? '#A9A29C' : colors.onSurfaceVariant;
+    const bg = isTerminal ? colors.terminal : colors.background;
+    const fg = isTerminal ? colors.terminalForeground : colors.foreground;
 
     navigation.setOptions({
       headerStyle: { backgroundColor: bg },
       headerTintColor: fg,
       headerTitle: () => (
-        <View style={styles.headerTitleWrap}>
-          <Text numberOfLines={1} style={[OrchTextStyles.titleMedium, { color: fg }]}>
+        <View className="max-w-[220px]">
+          <Text
+            numberOfLines={1}
+            className={cn(
+              'text-base font-semibold',
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+            )}
+          >
             {title}
           </Text>
           {subtitle ? (
-            <Text numberOfLines={1} style={[OrchTextStyles.bodySmall, { color: subFg }]}>
+            <Text
+              numberOfLines={1}
+              className={cn(
+                'text-xs',
+                isTerminal ? 'text-terminal-muted' : 'text-muted-foreground'
+              )}
+            >
               {subtitle}
             </Text>
           ) : null}
@@ -249,9 +278,9 @@ export function InspectorScreen() {
       headerRight:
         target.type === 'files' && hasChatInStack
           ? () => (
-              <OrchIconButton
-                glyph={Symbols.Terminal}
-                color={fg}
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 accessibilityLabel="Sandbox terminal"
                 onPress={() =>
                   navigation.push('Inspector', {
@@ -261,7 +290,15 @@ export function InspectorScreen() {
                     },
                   })
                 }
-              />
+              >
+                <Icon
+                  as={Terminal}
+                  className={cn(
+                    'size-5',
+                    isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+                  )}
+                />
+              </Button>
             )
           : undefined,
     });
@@ -269,8 +306,9 @@ export function InspectorScreen() {
     navigation,
     isTerminal,
     colors.background,
-    colors.onSurface,
-    colors.onSurfaceVariant,
+    colors.foreground,
+    colors.terminal,
+    colors.terminalForeground,
     title,
     subtitle,
     target,
@@ -288,15 +326,10 @@ export function InspectorScreen() {
 
   return (
     <View
-      style={[
-        styles.body,
-        {
-          backgroundColor: isTerminal ? TerminalBackground : colors.background,
-          paddingBottom: isTerminal ? 0 : insets.bottom,
-        },
-      ]}
+      className={cn('flex-1', isTerminal ? 'bg-terminal' : 'bg-background')}
+      style={{ paddingBottom: isTerminal ? 0 : insets.bottom }}
     >
-      <StatusBar style={isTerminal || dark ? 'light' : 'dark'} />
+      <StatusBar style={isTerminal || isDark ? 'light' : 'dark'} />
       <InspectorPanelBody
         target={target}
         allowMention={hasChatInStack}
@@ -308,28 +341,3 @@ export function InspectorScreen() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  body: {
-    flex: 1,
-  },
-  headerTitleWrap: {
-    maxWidth: 220,
-  },
-  dockedPane: {
-    width: OrchDimens.SupportingPaneWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-  },
-  dockedHeader: {
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  dockedTitleWrap: {
-    flex: 1,
-    paddingHorizontal: 4,
-  },
-});
