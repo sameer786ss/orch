@@ -1,8 +1,0 @@
--keepattributes SourceFile,LineNumberTable,SourceDebugExtension,MethodParameters
--keepattributes *Annotation*, InnerClasses, Signature, Exceptions
--keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
--keep class com.orch.app.OrchApplication { *; }
--keep class com.orch.app.update.UpdateInstallReceiver { *; }
--keep class com.sun.jna.** { *; }
--dontwarn com.sun.jna.**
--keep class uniffi.** { *; }

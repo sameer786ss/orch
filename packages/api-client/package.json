@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./core": "./src/core.ts",
+    "./pure": "./src/pure.ts",
     "./schema": "./src/schema.d.ts",
     "./wasm": "./wasm/orch_client.js"
   },

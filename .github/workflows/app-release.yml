@@ -32,13 +32,21 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          gradle-version: "9.3.1"
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-cleanup: on-success
 
-      - name: Build signed arm64-v8a release APK
+      - name: Prebuild and build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -64,9 +72,10 @@ jobs:
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
 
-          gradle :app:assembleRelease --no-daemon
+          pnpm exec expo prebuild --platform android --clean --no-install
+          (cd android && ./gradlew :app:assembleRelease --no-daemon)
 
-          src="app/build/outputs/apk/release/app-release.apk"
+          src="android/app/build/outputs/apk/release/app-release.apk"
           test -s "$src"
           cp "$src" Orch.apk
 

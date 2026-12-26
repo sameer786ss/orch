@@ -7,6 +7,7 @@ export type * from "./schema.d.ts";
 export type ApiErrorDto = components["schemas"]["ApiError"];
 export type ApprovalDecision = components["schemas"]["ApprovalDecision"];
 export type AttachmentInputDto = components["schemas"]["AttachmentInput"];
+export type AuthExchangeResponseDto = components["schemas"]["AuthExchangeResponse"];
 export type AuthUserDto = components["schemas"]["AuthUser"];
 export type BootstrapResponseDto = components["schemas"]["BootstrapResponse"];
 export type BudgetStatusDto = components["schemas"]["BudgetStatus"];
@@ -22,6 +23,7 @@ export type ModelModalitiesDto = components["schemas"]["ModelModalities"];
 export type ModelOptionDto = components["schemas"]["ModelOption"];
 export type RunInfoDto = components["schemas"]["RunInfo"];
 export type RunStatus = components["schemas"]["RunStatus"];
+export type StartRunResponseDto = components["schemas"]["StartRunResponse"];
 export type TaskStepDto = components["schemas"]["TaskStep"];
 export type TaskStepStatus = components["schemas"]["TaskStepStatus"];
 export type TerminalClientFrameDto = components["schemas"]["TerminalClientFrame"];
@@ -34,6 +36,7 @@ export type TimelineBlockDto = components["schemas"]["TimelineBlock"];
 export type ToolDisplayDto = components["schemas"]["ToolDisplay"];
 export type ToolIcon = components["schemas"]["ToolIcon"];
 export type ToolPolicyDto = components["schemas"]["ToolPolicy"];
+export type TranscribeTokenResponseDto = components["schemas"]["TranscribeTokenResponse"];
 export type UserEventDto = components["schemas"]["UserEvent"];
 export type ViewerKind = components["schemas"]["ViewerKind"];
 export type WorkedItemDto = components["schemas"]["WorkedItem"];
@@ -132,12 +135,29 @@ export function createOrchClient(options: OrchClientOptions) {
   return client;
 }
 
+function createUtf8DecoderStream(): TransformStream<Uint8Array, string> {
+  if (typeof TextDecoderStream !== "undefined") {
+    return new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>;
+  }
+  const decoder = new TextDecoder();
+  return new TransformStream<Uint8Array, string>({
+    transform(chunk, controller) {
+      const text = decoder.decode(chunk, { stream: true });
+      if (text) controller.enqueue(text);
+    },
+    flush(controller) {
+      const rest = decoder.decode();
+      if (rest) controller.enqueue(rest);
+    },
+  });
+}
+
 export async function* streamSseJson<T>(
   stream: ReadableStream<Uint8Array<ArrayBuffer>>,
   signal?: AbortSignal,
 ): AsyncGenerator<T, void, unknown> {
   const reader = stream
-    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(createUtf8DecoderStream())
     .pipeThrough(new EventSourceParserStream())
     .getReader();
 

@@ -1,0 +1,223 @@
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Surface, Text } from 'react-native-paper';
+import {
+  formatBudgetResetDate,
+  formatTokens,
+  formatUsd,
+} from '@orch/api-client/pure';
+import { OrchProgressRing, OrchWavyProgress } from '../Progress';
+import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { useAppStore } from '../../data/appStore';
+import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
+import { OrchTextStyles } from '../../theme/typography';
+
+export function UsageSheet({
+  visible,
+  onDismiss,
+}: {
+  visible: boolean;
+  onDismiss: () => void;
+}) {
+  const { colors } = useOrchTheme();
+  const { budget, timeline } = useAppStore();
+
+  const limit = budget?.limitUsd ?? 0;
+  const spent = budget?.spentUsd ?? 0;
+  const remaining = budget?.remainingUsd ?? 0;
+  const budgetPct = limit > 0 ? Math.min(1, spent / limit) : 0;
+
+  const ctxPct =
+    timeline.contextWindow > 0
+      ? Math.min(1, timeline.promptTokens / timeline.contextWindow)
+      : 0;
+
+  return (
+    <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
+      <OrchSheetHeader title="Usage & budget" />
+      <View style={styles.body}>
+        {budget ? (
+          <Surface
+            elevation={0}
+            backgroundColor={colors.surfaceContainerHigh}
+            borderRadius={OrchShapes.extraLarge}
+            style={styles.card}
+          >
+            <View style={styles.budgetHeader}>
+              <View style={styles.budgetText}>
+                <Text
+                  style={[
+                    OrchTextStyles.labelMedium,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Monthly budget
+                </Text>
+                <Text
+                  style={[OrchTextStyles.headlineSmall, { color: colors.onSurface }]}
+                >
+                  {formatUsd(spent)} of {formatUsd(limit)}
+                </Text>
+                <Text
+                  style={[
+                    OrchTextStyles.bodySmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  {formatUsd(remaining)} remaining · resets{' '}
+                  {formatBudgetResetDate(budget.monthStart)}
+                </Text>
+              </View>
+              <OrchProgressRing
+                progress={budgetPct}
+                size={46}
+                color={budget.exceeded ? colors.error : colors.primary}
+              />
+            </View>
+            <OrchWavyProgress
+              progress={budgetPct}
+              color={budget.exceeded ? colors.error : colors.primary}
+            />
+          </Surface>
+        ) : null}
+
+        {timeline.threadId ? (
+          <Surface
+            elevation={0}
+            backgroundColor={colors.surfaceContainerHigh}
+            borderRadius={OrchShapes.extraLarge}
+            style={styles.card}
+          >
+            <Text
+              style={[
+                OrchTextStyles.labelMedium,
+                { color: colors.onSurfaceVariant },
+              ]}
+            >
+              Active run context
+            </Text>
+            <View style={styles.contextRow}>
+              <Text
+                style={[OrchTextStyles.titleLarge, { color: colors.onSurface }]}
+              >
+                {formatTokens(timeline.promptTokens)}
+                {timeline.contextWindow > 0
+                  ? ` / ${formatTokens(timeline.contextWindow)}`
+                  : ' tokens'}
+              </Text>
+              {timeline.contextWindow > 0 ? (
+                <Text
+                  style={[
+                    OrchTextStyles.labelLarge,
+                    { color: colors.primary },
+                  ]}
+                >
+                  {Math.round(ctxPct * 100)}%
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={styles.statsGrid}>
+              <View style={styles.statCell}>
+                <Text
+                  style={[
+                    OrchTextStyles.labelSmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Cached
+                </Text>
+                <Text
+                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                >
+                  {formatTokens(timeline.cachedTokens)}
+                </Text>
+              </View>
+              <View style={styles.statCell}>
+                <Text
+                  style={[
+                    OrchTextStyles.labelSmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Total input
+                </Text>
+                <Text
+                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                >
+                  {formatTokens(timeline.totalInputTokens)}
+                </Text>
+              </View>
+              <View style={styles.statCell}>
+                <Text
+                  style={[
+                    OrchTextStyles.labelSmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Output
+                </Text>
+                <Text
+                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                >
+                  {formatTokens(timeline.totalOutputTokens)}
+                </Text>
+              </View>
+              <View style={styles.statCell}>
+                <Text
+                  style={[
+                    OrchTextStyles.labelSmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Reasoning
+                </Text>
+                <Text
+                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                >
+                  {formatTokens(timeline.totalReasoningTokens)}
+                </Text>
+              </View>
+            </View>
+          </Surface>
+        ) : null}
+      </View>
+    </OrchSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  body: {
+    paddingHorizontal: OrchDimens.PageGutter,
+    gap: 12,
+  },
+  card: {
+    borderRadius: OrchShapes.extraLarge,
+    padding: 16,
+    gap: 12,
+  },
+  budgetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  budgetText: {
+    flex: 1,
+    gap: 3,
+  },
+  contextRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  statCell: {
+    minWidth: '42%',
+    gap: 2,
+  },
+});

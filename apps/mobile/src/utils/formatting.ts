@@ -1,0 +1,44 @@
+import { Linking } from 'react-native';
+
+export interface TextHighlightRange {
+  start: number;
+  end: number;
+}
+
+export function highlightMatches(text: string, query: string): TextHighlightRange[] {
+  const trimmed = query.trim();
+  if (!trimmed || !text) return [];
+  const lower = text.toLowerCase();
+  const needle = trimmed.toLowerCase();
+  const ranges: TextHighlightRange[] = [];
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const idx = lower.indexOf(needle, cursor);
+    if (idx < 0) break;
+    ranges.push({ start: idx, end: idx + needle.length });
+    cursor = idx + Math.max(1, needle.length);
+  }
+  return ranges;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(1)} GB`;
+}
+
+export async function openExternalUri(rawUri: string): Promise<boolean> {
+  const uri = rawUri.trim();
+  if (!uri) return false;
+  try {
+    await Linking.openURL(uri);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -69,3 +69,10 @@ captures/
 # Rust & Tauri
 target/
 apps/desktop/src-tauri/gen/
+
+# Expo & React Native
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/ios/
+apps/mobile/app-latest.json
+

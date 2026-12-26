@@ -1,12 +1,15 @@
 packages:
+  - "apps/mobile"
   - "apps/ui"
   - "apps/web"
   - "packages/*"
 
 allowBuilds:
   "@firebase/util": true
+  "@sentry/cli": true
   "esbuild": true
   "protobufjs": true
+  "unrs-resolver": true
 
 overrides:
   react: "19.3.1"

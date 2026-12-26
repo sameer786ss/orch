@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="orch_background">#FBF9F7</color>
-    <color name="orch_accent">#FC461A</color>
-    <color name="orch_error">#D3264E</color>
-</resources>
