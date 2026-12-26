@@ -1715,7 +1715,6 @@ where
 
     fn request_body(&self) -> Value {
         let input = repair_response_items(self.transcript.iter().map(|m| m.message.clone()));
-        let has_files = has_input_file(&input);
         let mut body = json!({
             "model": self.model.id,
             "instructions": self.system_prompt(),
@@ -1727,23 +1726,17 @@ where
             "session_id": self.thread.id,
             "provider": provider_routing(self.model.provider, false),
         });
-        if let Some(obj) = body.as_object_mut() {
-            if self.model.reasoning {
-                obj.insert(
-                    "reasoning".to_string(),
-                    reasoning_config(self.thread.thinking_level.as_str(), Some("auto")),
-                );
-                obj.insert(
-                    "include".to_string(),
-                    json!(["reasoning.encrypted_content"]),
-                );
-            }
-            if has_files {
-                obj.insert(
-                    "plugins".to_string(),
-                    json!([{ "id": "file-parser", "pdf": { "engine": "cloudflare-ai" } }]),
-                );
-            }
+        if self.model.reasoning
+            && let Some(obj) = body.as_object_mut()
+        {
+            obj.insert(
+                "reasoning".to_string(),
+                reasoning_config(self.thread.thinking_level.as_str(), Some("auto")),
+            );
+            obj.insert(
+                "include".to_string(),
+                json!(["reasoning.encrypted_content"]),
+            );
         }
         body
     }
@@ -2476,18 +2469,4 @@ where
         self.refresh_thread().await?;
         Ok(resolved)
     }
-}
-
-fn has_input_file(items: &[Value]) -> bool {
-    items.iter().any(|item| {
-        ["content", "output"].into_iter().any(|key| {
-            item.get(key)
-                .and_then(Value::as_array)
-                .is_some_and(|parts| {
-                    parts
-                        .iter()
-                        .any(|part| part.get("type").and_then(Value::as_str) == Some("input_file"))
-                })
-        })
-    })
 }

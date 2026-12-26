@@ -150,7 +150,7 @@ pub fn check_attachment_modality_for_model(
         Some(AttachmentModality::File) => modalities
             .file
             .then_some(AttachmentModality::File)
-            .ok_or("The selected model does not support PDF/file attachments."),
+            .ok_or("The selected model does not support PDF attachments."),
         None => Err("Unsupported attachment type."),
     }
 }
@@ -414,7 +414,7 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         reasoning: true,
         modalities: ModelModalitiesDto {
             image: true,
-            file: true,
+            file: false,
         },
         structured_outputs: true,
         context_window: 1_048_576,
@@ -430,7 +430,7 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         reasoning: true,
         modalities: ModelModalitiesDto {
             image: true,
-            file: true,
+            file: false,
         },
         structured_outputs: true,
         context_window: 1_048_576,
