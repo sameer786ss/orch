@@ -1,8 +1,9 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ThreadSummaryDto } from '@orch/api-client';
 import {
   OrchActionChip,
@@ -10,10 +11,9 @@ import {
   OrchIconButton,
 } from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
-import { useNowMillis } from '../components/HomeChrome';
+import { useIntervalTick } from '../components/Progress';
 import { confirmDeleteThread, RunRowItem } from '../components/RunList';
 import { OrchSectionLabel } from '../components/Rows';
-import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
@@ -32,6 +32,7 @@ export function WorkspaceScreen() {
   const route = useRoute<RouteProp<RootStackParamList, 'Workspace'>>();
   const { workspaceUri } = route.params;
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
 
   const workspaces = useSessionStore((s) => s.workspaces);
   const threads = useSessionStore((s) => s.threads);
@@ -46,7 +47,7 @@ export function WorkspaceScreen() {
   const deleteThread = useChatStore((s) => s.deleteThread);
 
   const [refreshing, setRefreshing] = useState(false);
-  const nowMs = useNowMillis(true, 30_000);
+  const nowMs = useIntervalTick(true, 30_000);
 
   const workspace = useMemo(
     () => workspaces.find((w) => w.workspaceUri === workspaceUri) ?? null,
@@ -57,6 +58,50 @@ export function WorkspaceScreen() {
     () => threads.filter((t) => t.workspaceUri === workspaceUri),
     [threads, workspaceUri],
   );
+
+  const deleting = workspace
+    ? deletingWorkspaceUri === workspace.workspaceUri
+    : false;
+
+  const confirmDeleteWorkspace = useCallback(() => {
+    if (!workspace) return;
+    Alert.alert(
+      'Delete workspace?',
+      `Removes "${workspaceDisplayName(workspace)}" and all associated runs from your sandbox.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void deleteWorkspace(workspace.workspaceUri)
+              .then(() => {
+                navigation.goBack();
+              })
+              .catch(() => {});
+          },
+        },
+      ],
+    );
+  }, [deleteWorkspace, navigation, workspace]);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      title: workspace ? workspaceDisplayName(workspace) : 'Workspace',
+      headerRight: workspace
+        ? () => (
+            <OrchIconButton
+              glyph={Symbols.Delete}
+              color={colors.error}
+              loading={deleting}
+              disabled={deleting}
+              accessibilityLabel="Delete workspace"
+              onPress={confirmDeleteWorkspace}
+            />
+          )
+        : undefined,
+    });
+  }, [navigation, workspace, deleting, colors.error, confirmDeleteWorkspace]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -87,11 +132,11 @@ export function WorkspaceScreen() {
 
   if (!workspace) {
     return (
-      <OrchScaffold
-        applyBottomInset
-        topBar={
-          <OrchTopBar title="Workspace" onBack={() => navigation.goBack()} />
-        }
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: colors.background, paddingBottom: insets.bottom },
+        ]}
       >
         <OrchEmptyState
           glyph={Symbols.FolderOpen}
@@ -100,53 +145,18 @@ export function WorkspaceScreen() {
           actionLabel="Go back"
           onAction={() => navigation.goBack()}
         />
-      </OrchScaffold>
+      </View>
     );
   }
 
   const warming = warmingWorkspaceUri === workspace.workspaceUri;
-  const deleting = deletingWorkspaceUri === workspace.workspaceUri;
-
-  const confirmDeleteWorkspace = () => {
-    Alert.alert(
-      'Delete workspace?',
-      `Removes "${workspaceDisplayName(workspace)}" and all associated runs from your sandbox.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void deleteWorkspace(workspace.workspaceUri)
-              .then(() => {
-                navigation.goBack();
-              })
-              .catch(() => {});
-          },
-        },
-      ],
-    );
-  };
 
   return (
-    <OrchScaffold
-      applyBottomInset
-      topBar={
-        <OrchTopBar
-          title={workspaceDisplayName(workspace)}
-          onBack={() => navigation.goBack()}
-          actions={
-            <OrchIconButton
-              glyph={Symbols.Delete}
-              color={colors.error}
-              loading={deleting}
-              disabled={deleting}
-              accessibilityLabel="Delete workspace"
-              onPress={confirmDeleteWorkspace}
-            />
-          }
-        />
-      }
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: colors.background, paddingBottom: insets.bottom },
+      ]}
     >
       <FlashList
         data={wsThreads}
@@ -242,11 +252,14 @@ export function WorkspaceScreen() {
         }
         contentContainerStyle={styles.listContent}
       />
-    </OrchScaffold>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   headerBlock: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingTop: 6,
@@ -272,6 +285,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   listContent: {
-    paddingBottom: OrchDimens.ListBottom,
+    paddingBottom: 24,
   },
 });

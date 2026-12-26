@@ -131,7 +131,6 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
         text: colors.onSurface,
         border: colors.outlineVariant,
       },
-      spacing: { xs: 4, s: 8, m: 12, l: 16 },
     }),
     [colors],
   );
@@ -143,6 +142,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
         color: colors.onSurface,
       },
       paragraph: {
+        paddingVertical: 0,
         marginTop: 0,
         marginBottom: 8,
       },
@@ -153,16 +153,26 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
       h1: {
         ...OrchTextStyles.headlineSmall,
         color: colors.onSurface,
-        marginTop: 6,
-        marginBottom: 4,
+        marginTop: 10,
+        marginBottom: 6,
+        paddingBottom: 0,
+        borderBottomWidth: 0,
       },
       h2: {
         ...OrchTextStyles.titleLarge,
         color: colors.onSurface,
-        marginTop: 6,
+        marginTop: 8,
         marginBottom: 4,
+        paddingBottom: 0,
+        borderBottomWidth: 0,
       },
       h3: {
+        ...OrchTextStyles.titleMedium,
+        color: colors.onSurface,
+        marginTop: 6,
+        marginBottom: 2,
+      },
+      h4: {
         ...OrchTextStyles.titleSmall,
         color: colors.onSurface,
         marginTop: 4,
@@ -170,12 +180,15 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
       },
       codespan: {
         ...CodeTextStyle,
-        fontSize: 12.5,
+        fontStyle: 'normal',
+        fontSize: 13,
         lineHeight: 19,
         color: extra.inlineCode,
         backgroundColor: colors.surfaceContainerHigh,
       },
       link: {
+        ...OrchTextStyles.bodyLarge,
+        fontStyle: 'normal',
         color: colors.primary,
         textDecorationLine: 'underline',
       },
@@ -186,10 +199,13 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
         paddingLeft: 12,
         paddingRight: 10,
         paddingVertical: 6,
+        marginVertical: 6,
         borderRadius: 6,
+        opacity: 1,
       },
       list: {
-        marginVertical: 4,
+        marginTop: 0,
+        marginBottom: 6,
       },
       li: {
         ...OrchTextStyles.bodyLarge,
@@ -197,8 +213,9 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
       },
       hr: {
         backgroundColor: colors.outlineVariant,
+        borderBottomWidth: 0,
         height: StyleSheet.hairlineWidth,
-        marginVertical: 6,
+        marginVertical: 8,
       },
       table: {
         borderColor: colors.outlineVariant,
@@ -266,9 +283,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
 });
 
 const styles = StyleSheet.create({
-  root: {
-    gap: 2,
-  },
+  root: {},
   blockGap: {
     marginVertical: 6,
   },

@@ -14,6 +14,79 @@ import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
+export function ChatMenuSheet() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
+  const startNewChat = useChatStore((s) => s.startNewChat);
+
+  return (
+    <View
+      style={[
+        styles.root,
+        {
+          backgroundColor: colors.surfaceContainerLow,
+          paddingBottom: Math.max(20, insets.bottom + 12),
+        },
+      ]}
+    >
+      <OrchSheetHeader title="Run options" />
+      <View style={styles.body}>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surfaceContainerHigh },
+          ]}
+        >
+          <Pressable
+            onPress={() => {
+              startNewChat();
+              navigation.popTo('Chat', {
+                threadId: undefined,
+                workspaceUri: undefined,
+              });
+            }}
+            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+            style={styles.row}
+          >
+            <Symbol glyph={Symbols.Add} size={20} color={colors.onSurface} />
+            <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
+              New run
+            </Text>
+          </Pressable>
+
+          <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
+
+          <Pressable
+            onPress={() => navigation.replace('UsageSheet')}
+            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+            style={styles.row}
+          >
+            <Symbol glyph={Symbols.Memory} size={20} color={colors.onSurface} />
+            <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
+              Usage & budget
+            </Text>
+          </Pressable>
+
+          <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
+
+          <Pressable
+            onPress={() => navigation.replace('ToolRulesSheet')}
+            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+            style={styles.row}
+          >
+            <Symbol glyph={Symbols.Shield} size={20} color={colors.onSurface} />
+            <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
+              Tool approval rules
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export function RunActionsSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -151,7 +224,6 @@ export function RenameRunSheet() {
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
     paddingTop: 6,
   },
   body: {

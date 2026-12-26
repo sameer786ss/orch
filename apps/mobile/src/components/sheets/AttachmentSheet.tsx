@@ -6,7 +6,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchNotice } from '../Feedback';
-import { OrchTile } from '../Identity';
 import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
 import {
@@ -172,14 +171,7 @@ export function AttachmentSheet() {
               pressed && styles.pressed,
             ]}
           >
-            <View
-              style={[
-                styles.iconTile,
-                { backgroundColor: `${colors.primary}1F` },
-              ]}
-            >
-              <CameraIcon size={22} color={colors.primary} />
-            </View>
+            <CameraIcon size={26} color={colors.primary} />
             <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
               Camera
             </Text>
@@ -198,7 +190,7 @@ export function AttachmentSheet() {
               pressed && styles.pressed,
             ]}
           >
-            <OrchTile glyph={Symbols.PhotoLibrary} color={colors.secondary} size={44} />
+            <Symbol glyph={Symbols.PhotoLibrary} size={26} color={colors.secondary} />
             <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
               Photos
             </Text>
@@ -224,7 +216,7 @@ export function AttachmentSheet() {
             accessibilityRole="button"
             style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
           >
-            <OrchTile glyph={Symbols.Description} color={colors.tertiary} size={40} />
+            <Symbol glyph={Symbols.Description} size={22} color={colors.tertiary} />
             <View style={styles.actionText}>
               <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
                 Device files
@@ -245,7 +237,7 @@ export function AttachmentSheet() {
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
               >
-                <OrchTile glyph={Symbols.FolderOpen} color={colors.primary} size={40} />
+                <Symbol glyph={Symbols.FolderOpen} size={22} color={colors.primary} />
                 <View style={styles.actionText}>
                   <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
                     Workspace files
@@ -272,7 +264,6 @@ export function AttachmentSheet() {
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
     paddingTop: 6,
   },
   body: {
@@ -289,15 +280,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 18,
-    gap: 10,
+    gap: 8,
     overflow: 'hidden',
-  },
-  iconTile: {
-    width: 44,
-    height: 44,
-    borderRadius: OrchShapes.medium,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   disabledCard: {
     opacity: 0.45,
@@ -309,9 +293,9 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
   actionText: {
     flex: 1,
@@ -319,7 +303,7 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: 66,
+    marginLeft: 52,
   },
   pressed: {
     opacity: 0.85,

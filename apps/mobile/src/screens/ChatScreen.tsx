@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -16,22 +15,19 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useKeyboardHandler } from 'react-native-keyboard-controller';
+import {
+  KeyboardController,
+  useKeyboardHandler,
+} from 'react-native-keyboard-controller';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import {
-  OrchActionChip,
-  OrchIconButton,
-  OrchIconGroup,
-  OrchIconGroupItem,
-} from '../components/Actions';
+import { OrchActionChip, OrchIconButton } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
 import { OrchCenteredLoader } from '../components/Progress';
-import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { Composer } from '../components/chat/Composer';
 import { InteractionDock } from '../components/chat/InteractionDock';
 import { ChatRowRenderer } from '../components/chat/MessageRows';
@@ -51,12 +47,11 @@ import {
 } from '../data/selectors';
 import { useSessionStore } from '../data/sessionStore';
 import { useWorkspaceFilesStore } from '../data/workspaceFilesStore';
-import { Symbol, Symbols } from '../icons/Symbols';
+import { Symbols } from '../icons/Symbols';
 import type { InspectorTarget, RootStackParamList } from '../navigation/types';
 import { TerminalBackground, TerminalForeground } from '../theme/colors';
 import {
   OrchDimens,
-  OrchShapes,
   useOrchAdaptiveInfo,
   useOrchTheme,
 } from '../theme/theme';
@@ -80,7 +75,6 @@ export function ChatScreen() {
   const userDraggingRef = useRef(false);
   const appliedParamsRef = useRef<string | null>(null);
 
-  const [menuVisible, setMenuVisible] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [dockedStack, setDockedStack] = useState<InspectorTarget[]>([]);
 
@@ -211,7 +205,6 @@ export function ChatScreen() {
     pinnedToBottomRef.current = true;
     userDraggingRef.current = false;
     setShowJumpToBottom(false);
-    setMenuVisible(false);
     setDockedStack([]);
   }, [activeThreadId, conversationKey]);
 
@@ -413,52 +406,85 @@ export function ChatScreen() {
     : null;
   const dockedTerminal = dockedTarget?.type === 'terminal';
 
-  return (
-    <OrchScaffold
-      topBar={
-        <OrchTopBar
-          title={title}
-          subtitle={subtitle}
-          onBack={() => navigation.goBack()}
-          actions={
-            <View style={styles.topActions}>
-              {resolvedWorkspaceUri ? (
-                <OrchIconGroup>
-                  <OrchIconGroupItem
-                    glyph={Symbols.FolderOpen}
-                    active={dockedTarget?.type === 'files'}
-                    accessibilityLabel="Workspace files"
-                    onPress={() =>
-                      openInspectorTarget({
-                        type: 'files',
-                        workspaceUri: resolvedWorkspaceUri,
-                      })
-                    }
-                  />
-                  <OrchIconGroupItem
-                    glyph={Symbols.Terminal}
-                    active={dockedTarget?.type === 'terminal'}
-                    accessibilityLabel="Sandbox terminal"
-                    onPress={() =>
-                      openInspectorTarget({
-                        type: 'terminal',
-                        workspaceUri: resolvedWorkspaceUri,
-                      })
-                    }
-                  />
-                </OrchIconGroup>
-              ) : null}
-
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerTitle: () => (
+        <View style={styles.nativeHeaderTitle}>
+          <Text
+            numberOfLines={1}
+            style={[OrchTextStyles.titleMedium, { color: colors.onSurface }]}
+          >
+            {title}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
+          >
+            {subtitle}
+          </Text>
+        </View>
+      ),
+      headerRight: () => (
+        <View style={styles.topActions}>
+          {resolvedWorkspaceUri ? (
+            <>
               <OrchIconButton
-                glyph={Symbols.MoreHoriz}
-                accessibilityLabel="More options"
-                onPress={() => setMenuVisible(true)}
+                glyph={Symbols.FolderOpen}
+                selected={dockedTarget?.type === 'files'}
+                color={
+                  dockedTarget?.type === 'files'
+                    ? colors.primary
+                    : colors.onSurface
+                }
+                accessibilityLabel="Workspace files"
+                onPress={() =>
+                  openInspectorTarget({
+                    type: 'files',
+                    workspaceUri: resolvedWorkspaceUri,
+                  })
+                }
               />
-            </View>
-          }
-        />
-      }
-    >
+              <OrchIconButton
+                glyph={Symbols.Terminal}
+                selected={dockedTarget?.type === 'terminal'}
+                color={
+                  dockedTarget?.type === 'terminal'
+                    ? colors.primary
+                    : colors.onSurface
+                }
+                accessibilityLabel="Sandbox terminal"
+                onPress={() =>
+                  openInspectorTarget({
+                    type: 'terminal',
+                    workspaceUri: resolvedWorkspaceUri,
+                  })
+                }
+              />
+            </>
+          ) : null}
+
+          <OrchIconButton
+            glyph={Symbols.MoreHoriz}
+            accessibilityLabel="More options"
+            onPress={() => navigation.navigate('ChatMenuSheet')}
+          />
+        </View>
+      ),
+    });
+  }, [
+    navigation,
+    title,
+    subtitle,
+    colors.onSurface,
+    colors.onSurfaceVariant,
+    colors.primary,
+    resolvedWorkspaceUri,
+    dockedTarget?.type,
+    openInspectorTarget,
+  ]);
+
+  return (
+    <View style={[styles.flex, { backgroundColor: colors.background }]}>
       <View style={styles.splitRow}>
         <Animated.View style={[styles.flex, composerImeStyle]}>
           <View style={styles.centerColumn}>
@@ -481,6 +507,7 @@ export function ChatScreen() {
                 keyExtractor={(item) => item.key}
                 getItemType={(item) => item.type}
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
                 maintainVisibleContentPosition={{
                   autoscrollToBottomThreshold: 0.25,
                   animateAutoScrollToBottom: false,
@@ -495,7 +522,10 @@ export function ChatScreen() {
                 scrollEventThrottle={48}
                 renderItem={renderRow}
                 ListEmptyComponent={
-                  <View style={styles.emptyWrap}>
+                  <Pressable
+                    onPress={() => void KeyboardController.dismiss()}
+                    style={styles.emptyWrap}
+                  >
                     <OrchEmptyState
                       glyph={Symbols.Terminal}
                       title="What should we build?"
@@ -520,7 +550,7 @@ export function ChatScreen() {
                         />
                       </View>
                     ) : null}
-                  </View>
+                  </Pressable>
                 }
                 contentContainerStyle={styles.listContent}
               />
@@ -662,78 +692,7 @@ export function ChatScreen() {
           </View>
         ) : null}
       </View>
-
-      <Modal
-        visible={menuVisible}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setMenuVisible(false)}
-      >
-        <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setMenuVisible(false)}
-        >
-          <View
-            style={[
-              styles.menuCard,
-              {
-                top: insets.top + 52,
-                backgroundColor: colors.surfaceContainerHigh,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => {
-                setMenuVisible(false);
-                appliedParamsRef.current = '::';
-                navigation.setParams({ threadId: undefined, workspaceUri: undefined });
-                startNewChat();
-              }}
-              android_ripple={{ color: `${colors.onSurface}18` }}
-              style={styles.menuItem}
-            >
-              <Symbol glyph={Symbols.Add} size={18} color={colors.onSurface} />
-              <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
-                New run
-              </Text>
-            </Pressable>
-            <View
-              style={[styles.menuDivider, { backgroundColor: colors.outlineVariant }]}
-            />
-            <Pressable
-              onPress={() => {
-                setMenuVisible(false);
-                navigation.navigate('UsageSheet');
-              }}
-              android_ripple={{ color: `${colors.onSurface}18` }}
-              style={styles.menuItem}
-            >
-              <Symbol glyph={Symbols.Memory} size={18} color={colors.onSurface} />
-              <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
-                Usage & budget
-              </Text>
-            </Pressable>
-            <View
-              style={[styles.menuDivider, { backgroundColor: colors.outlineVariant }]}
-            />
-            <Pressable
-              onPress={() => {
-                setMenuVisible(false);
-                navigation.navigate('ToolRulesSheet');
-              }}
-              android_ripple={{ color: `${colors.onSurface}18` }}
-              style={styles.menuItem}
-            >
-              <Symbol glyph={Symbols.Shield} size={18} color={colors.onSurface} />
-              <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
-                Tool approval rules
-              </Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
-    </OrchScaffold>
+    </View>
   );
 }
 
@@ -745,10 +704,13 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
   },
+  nativeHeaderTitle: {
+    maxWidth: 200,
+  },
   topActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 2,
   },
   centerColumn: {
     flex: 1,
@@ -795,27 +757,5 @@ const styles = StyleSheet.create({
   dockedTitleWrap: {
     flex: 1,
     paddingHorizontal: 4,
-  },
-  menuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.12)',
-  },
-  menuCard: {
-    position: 'absolute',
-    right: 12,
-    minWidth: 210,
-    borderRadius: OrchShapes.large,
-    elevation: 6,
-    overflow: 'hidden',
-  },
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  menuDivider: {
-    height: StyleSheet.hairlineWidth,
   },
 });

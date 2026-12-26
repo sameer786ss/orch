@@ -12,12 +12,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import type { WorkspaceRefDto } from '@orch/api-client';
 import { formatRelativeIso } from '@orch/api-client/pure';
-import { OrchButton } from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
-import { LargeTitle, useNowMillis } from '../components/HomeChrome';
-import { OrchTile } from '../components/Identity';
+import { useIntervalTick } from '../components/Progress';
 import { OrchSwipeToDelete } from '../components/Rows';
-import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
 import { Symbol, Symbols } from '../icons/Symbols';
@@ -41,10 +38,9 @@ export function WorkspacesScreen() {
   const refreshWorkspaces = useSessionStore((s) => s.refreshWorkspaces);
   const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
   const setActiveWorkspaceUri = useSessionStore((s) => s.setActiveWorkspaceUri);
-  const startNewChat = useChatStore((s) => s.startNewChat);
 
   const [refreshing, setRefreshing] = useState(false);
-  const nowMs = useNowMillis(workspaces.length > 0, 60_000);
+  const nowMs = useIntervalTick(workspaces.length > 0, 60_000);
 
   const runCountByWs = useMemo(() => {
     const counts = new Map<string, number>();
@@ -80,11 +76,6 @@ export function WorkspacesScreen() {
     [deleteWorkspace],
   );
 
-  const handleStartNewRun = useCallback(() => {
-    startNewChat();
-    navigation.navigate('Chat');
-  }, [navigation, startNewChat]);
-
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <FlashList
@@ -96,20 +87,6 @@ export function WorkspacesScreen() {
             onRefresh={() => void handleRefresh()}
             tintColor={colors.primary}
             colors={[colors.primary]}
-          />
-        }
-        ListHeaderComponent={
-          <LargeTitle
-            title="Workspaces"
-            trailing={
-              <OrchButton
-                label="New"
-                variant="tonal"
-                glyph={Symbols.Add}
-                size="extra-small"
-                onPress={() => navigation.navigate('NewWorkspaceSheet')}
-              />
-            }
           />
         }
         renderItem={({ item }) => {
@@ -133,6 +110,7 @@ export function WorkspacesScreen() {
                       workspaceUri: item.workspaceUri,
                     });
                   }}
+                  onLongPress={() => confirmDelete(item)}
                   android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
                   style={[
                     styles.card,
@@ -147,19 +125,12 @@ export function WorkspacesScreen() {
                 >
                   <View style={styles.cardInner}>
                     {item.repoUrl ? (
-                      <View
-                        style={[
-                          styles.tileBox,
-                          { backgroundColor: colors.surfaceContainerHighest },
-                        ]}
-                      >
-                        <GitHubIcon size={20} color={colors.onSurface} />
-                      </View>
+                      <GitHubIcon size={22} color={colors.onSurface} />
                     ) : (
-                      <OrchTile
+                      <Symbol
                         glyph={Symbols.DeployedCode}
                         color={colors.primary}
-                        size={40}
+                        size={22}
                       />
                     )}
                     <View style={styles.cardText}>
@@ -222,10 +193,10 @@ export function WorkspacesScreen() {
         ]}
       >
         <Pressable
-          onPress={handleStartNewRun}
+          onPress={() => navigation.navigate('NewWorkspaceSheet')}
           android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
           accessibilityRole="button"
-          accessibilityLabel="New run"
+          accessibilityLabel="New workspace"
           style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
         >
           <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
@@ -235,7 +206,7 @@ export function WorkspacesScreen() {
               { color: colors.onPrimaryContainer },
             ]}
           >
-            New run
+            New workspace
           </Text>
         </Pressable>
       </View>
@@ -252,7 +223,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   card: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderRadius: OrchShapes.large,
     borderWidth: 1,
@@ -261,20 +232,14 @@ const styles = StyleSheet.create({
   cardInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  tileBox: {
-    width: 40,
-    height: 40,
-    borderRadius: OrchShapes.medium,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 14,
   },
   cardText: {
     flex: 1,
     gap: 2,
   },
   listContent: {
+    paddingTop: 6,
     paddingBottom: OrchDimens.ListBottom,
   },
   fabWrap: {

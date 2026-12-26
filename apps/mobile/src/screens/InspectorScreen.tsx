@@ -1,12 +1,12 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useLayoutEffect, useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { basenameOfPath } from '@orch/api-client/pure';
 import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchIconButton } from '../components/Actions';
 import { ArtifactPanelContent } from '../components/ArtifactPanelContent';
-import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { WorkPanelContent } from '../components/chat/WorkPanelContent';
 import { FilesPanelContent } from '../components/sheets/FilesPanelContent';
 import { TerminalPanelContent } from '../components/sheets/TerminalPanelContent';
@@ -16,6 +16,7 @@ import { Symbols } from '../icons/Symbols';
 import type { InspectorTarget, RootStackParamList } from '../navigation/types';
 import { TerminalBackground, TerminalForeground } from '../theme/colors';
 import { useOrchTheme } from '../theme/theme';
+import { OrchTextStyles } from '../theme/typography';
 import { workspaceDisplayName } from '../utils/workspaceDisplay';
 
 export function inspectorHeaderMeta(
@@ -111,7 +112,8 @@ export function InspectorScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'Inspector'>>();
-  const { dark } = useOrchTheme();
+  const { dark, colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const workspaces = useSessionStore((s) => s.workspaces);
   const target = route.params.target;
 
@@ -135,6 +137,57 @@ export function InspectorScreen() {
     .getState()
     .routes.some((r) => r.name === 'Chat');
 
+  useLayoutEffect(() => {
+    const bg = isTerminal ? TerminalBackground : colors.background;
+    const fg = isTerminal ? TerminalForeground : colors.onSurface;
+    const subFg = isTerminal ? '#A9A29C' : colors.onSurfaceVariant;
+
+    navigation.setOptions({
+      headerStyle: { backgroundColor: bg },
+      headerTintColor: fg,
+      headerTitle: () => (
+        <View style={styles.headerTitleWrap}>
+          <Text numberOfLines={1} style={[OrchTextStyles.titleMedium, { color: fg }]}>
+            {title}
+          </Text>
+          {subtitle ? (
+            <Text numberOfLines={1} style={[OrchTextStyles.bodySmall, { color: subFg }]}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+      ),
+      headerRight:
+        target.type === 'files' && hasChatInStack
+          ? () => (
+              <OrchIconButton
+                glyph={Symbols.Terminal}
+                color={fg}
+                accessibilityLabel="Sandbox terminal"
+                onPress={() =>
+                  navigation.push('Inspector', {
+                    target: {
+                      type: 'terminal',
+                      workspaceUri: target.workspaceUri,
+                    },
+                  })
+                }
+              />
+            )
+          : undefined,
+    });
+  }, [
+    navigation,
+    isTerminal,
+    colors.background,
+    colors.onSurface,
+    colors.onSurfaceVariant,
+    title,
+    subtitle,
+    target,
+    hasChatInStack,
+  ]);
+
   const handleMentionPath = (path: string) => {
     const cur = useChatStore.getState().promptText;
     const sep = cur && !cur.endsWith(' ') && !cur.endsWith('\n') ? ' ' : '';
@@ -147,53 +200,33 @@ export function InspectorScreen() {
   };
 
   return (
-    <OrchScaffold
-      applyBottomInset={!isTerminal}
-      backgroundColor={isTerminal ? TerminalBackground : undefined}
-      topBar={
-        <OrchTopBar
-          title={title}
-          subtitle={subtitle}
-          backgroundColor={isTerminal ? TerminalBackground : undefined}
-          foregroundColor={isTerminal ? TerminalForeground : undefined}
-          subtitleColor={isTerminal ? '#A9A29C' : undefined}
-          onBack={() => navigation.goBack()}
-          actions={
-            target.type === 'files' && hasChatInStack ? (
-              <OrchIconButton
-                glyph={Symbols.Terminal}
-                accessibilityLabel="Sandbox terminal"
-                onPress={() =>
-                  navigation.push('Inspector', {
-                    target: {
-                      type: 'terminal',
-                      workspaceUri: target.workspaceUri,
-                    },
-                  })
-                }
-              />
-            ) : undefined
-          }
-        />
-      }
+    <View
+      style={[
+        styles.body,
+        {
+          backgroundColor: isTerminal ? TerminalBackground : colors.background,
+          paddingBottom: isTerminal ? 0 : insets.bottom,
+        },
+      ]}
     >
       <StatusBar style={isTerminal || dark ? 'light' : 'dark'} />
-      <View style={styles.body}>
-        <InspectorPanelBody
-          target={target}
-          allowMention={hasChatInStack}
-          onOpenArtifact={(nextTarget) =>
-            navigation.push('Inspector', { target: nextTarget })
-          }
-          onMentionPath={handleMentionPath}
-        />
-      </View>
-    </OrchScaffold>
+      <InspectorPanelBody
+        target={target}
+        allowMention={hasChatInStack}
+        onOpenArtifact={(nextTarget) =>
+          navigation.push('Inspector', { target: nextTarget })
+        }
+        onMentionPath={handleMentionPath}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   body: {
     flex: 1,
+  },
+  headerTitleWrap: {
+    maxWidth: 220,
   },
 });

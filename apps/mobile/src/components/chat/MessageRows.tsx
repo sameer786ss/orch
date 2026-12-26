@@ -17,9 +17,7 @@ import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 import { OrchCopyButton } from '../CopyButton';
-import { useNowMillis } from '../HomeChrome';
-import { OrchRunStatusIndicator } from '../Progress';
-import { OrchExpandable } from '../ScreenLayout';
+import { OrchRunStatusIndicator, useIntervalTick } from '../Progress';
 import { ChatMarkdown } from './ChatMarkdown';
 
 function formatMessageClock(ms: number): string {
@@ -30,7 +28,7 @@ function formatMessageClock(ms: number): string {
 
 function LiveElapsed({ startedAt }: { startedAt: number }) {
   const { colors } = useOrchTheme();
-  const nowMs = useNowMillis(true, 1000);
+  const nowMs = useIntervalTick(true, 1000);
   const label = formatDurationSeconds(Math.max(0, nowMs - startedAt), true);
   if (!label) return null;
   return (
@@ -298,11 +296,11 @@ const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
         ) : null}
       </Pressable>
 
-      <OrchExpandable expanded={expanded && Boolean(block.summary)}>
+      {expanded && Boolean(block.summary) ? (
         <View style={styles.compactionBody}>
           <ChatMarkdown markdown={block.summary ?? ''} />
         </View>
-      </OrchExpandable>
+      ) : null}
     </View>
   );
 });

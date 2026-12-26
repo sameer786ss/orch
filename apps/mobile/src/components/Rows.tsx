@@ -1,5 +1,12 @@
-import React, { useRef } from 'react';
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchShapes, useOrchTheme } from '../theme/theme';
@@ -34,7 +41,14 @@ export function OrchSwipeToDelete({
   children: React.ReactNode;
 }) {
   const { colors } = useOrchTheme();
-  const swipeableRef = useRef<React.ComponentRef<typeof ReanimatedSwipeable>>(null);
+  const swipeableRef =
+    useRef<React.ComponentRef<typeof ReanimatedSwipeable>>(null);
+
+  useEffect(() => {
+    if (!enabled) {
+      swipeableRef.current?.close();
+    }
+  }, [enabled]);
 
   if (!enabled) {
     return <>{children}</>;
@@ -44,24 +58,43 @@ export function OrchSwipeToDelete({
     <ReanimatedSwipeable
       ref={swipeableRef}
       overshootRight={false}
-      friction={2}
-      rightThreshold={72}
+      friction={1.5}
+      rightThreshold={38}
+      dragOffsetFromLeft={9999}
+      dragOffsetFromRight={-18}
       containerStyle={[styles.swipeContainer, { borderRadius }]}
-      onSwipeableOpen={(direction) => {
-        swipeableRef.current?.close();
-        if (direction === 'right') {
-          onDelete();
-        }
-      }}
-      renderRightActions={() => (
-        <View
-          style={[
+      renderRightActions={(_progress, _drag, swipeable) => (
+        <Pressable
+          onPress={() => {
+            swipeable.close();
+            onDelete();
+          }}
+          android_ripple={{
+            color: `${colors.onErrorContainer}24`,
+            foreground: true,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Delete"
+          style={({ pressed }) => [
             styles.deleteAction,
             { backgroundColor: colors.errorContainer },
+            pressed && styles.deletePressed,
           ]}
         >
-          <Symbol glyph={Symbols.Delete} size={22} color={colors.onErrorContainer} />
-        </View>
+          <Symbol
+            glyph={Symbols.Delete}
+            size={20}
+            color={colors.onErrorContainer}
+          />
+          <Text
+            style={[
+              OrchTextStyles.labelSmall,
+              { color: colors.onErrorContainer },
+            ]}
+          >
+            Delete
+          </Text>
+        </Pressable>
       )}
     >
       {children}
@@ -78,8 +111,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   deleteAction: {
-    width: 80,
+    width: 84,
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 2,
+  },
+  deletePressed: {
+    opacity: 0.85,
   },
 });

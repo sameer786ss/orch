@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
   DarkTheme,
@@ -14,12 +14,14 @@ import {
   type NativeStackNavigationProp,
 } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { HomeHeader } from './components/HomeChrome';
+import { OrchIconButton } from './components/Actions';
+import { OrchAvatar } from './components/Identity';
 import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
 import { ModelSheet } from './components/sheets/ModelSheet';
 import { NewWorkspaceSheet } from './components/sheets/NewWorkspaceSheet';
 import {
+  ChatMenuSheet,
   RenameRunSheet,
   RunActionsSheet,
 } from './components/sheets/RunActionSheets';
@@ -40,7 +42,7 @@ import { SearchScreen } from './screens/SearchScreen';
 import { WorkspaceScreen } from './screens/WorkspaceScreen';
 import { WorkspacesScreen } from './screens/WorkspacesScreen';
 import { OrchDimens, useOrchTheme } from './theme/theme';
-import { FontFamilies } from './theme/typography';
+import { OrchTextStyles } from './theme/typography';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tabs = createBottomTabNavigator<HomeTabsParamList>();
@@ -69,96 +71,133 @@ function TabBarIconBadge({
   );
 }
 
-function HomeTabsNavigator() {
+function HomeHeaderActions() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors } = useOrchTheme();
-  const insets = useSafeAreaInsets();
+  const user = useAuthStore((s) => s.user);
+  const profile = useAuthStore((s) => s.profile);
   const manifest = useUpdateStore((s) => s.manifest);
   const openUpdateSheet = useUpdateStore((s) => s.openSheet);
 
   return (
-    <View style={[styles.flex, { backgroundColor: colors.background }]}>
-      <HomeHeader
-        title="Orch"
-        hasUpdate={Boolean(manifest)}
-        onOpenSearch={() => navigation.navigate('Search')}
-        onOpenAccount={() => navigation.navigate('AccountSheet')}
-        onOpenUpdates={openUpdateSheet}
+    <View style={styles.headerActions}>
+      {manifest ? (
+        <OrchIconButton
+          glyph={Symbols.Download}
+          variant="tonal"
+          color={colors.primary}
+          accessibilityLabel="App update available"
+          onPress={openUpdateSheet}
+        />
+      ) : null}
+      <OrchIconButton
+        glyph={Symbols.Search}
+        accessibilityLabel="Search"
+        onPress={() => navigation.navigate('Search')}
       />
-      <Tabs.Navigator
-        screenOptions={{
-          headerShown: false,
-          lazy: true,
-          tabBarActiveTintColor: colors.primary,
-          tabBarInactiveTintColor: colors.onSurfaceVariant,
-          tabBarAllowFontScaling: false,
-          tabBarStyle: {
-            backgroundColor: colors.surfaceContainer,
-            borderTopColor: colors.outlineVariant,
-            borderTopWidth: StyleSheet.hairlineWidth,
-            paddingTop: 6,
-            paddingBottom: Math.max(8, insets.bottom),
-            height: 62 + insets.bottom,
-          },
-          tabBarItemStyle: {
-            paddingVertical: 2,
-          },
-          tabBarLabelStyle: {
-            fontFamily: FontFamilies.MonaSans,
-            fontSize: 12,
-            lineHeight: 16,
-            includeFontPadding: false,
-          },
-        }}
+      <Pressable
+        onPress={() => navigation.navigate('AccountSheet')}
+        accessibilityRole="button"
+        accessibilityLabel="Account"
+        hitSlop={6}
+        style={styles.avatarTap}
       >
-        <Tabs.Screen
-          name="RunsTab"
-          component={RunsScreen}
-          options={{
-            title: 'Runs',
-            tabBarIcon: ({ focused, color }) => (
-              <TabBarIconBadge
-                glyph={Symbols.Stacks}
-                focused={focused}
-                color={color}
-                activePillColor={colors.surfaceContainerHighest}
-              />
-            ),
-          }}
+        <OrchAvatar
+          photoUrl={profile?.photoUrl ?? user?.photoURL}
+          name={profile?.displayName ?? user?.displayName}
+          email={profile?.email ?? user?.email}
+          size={34}
         />
-        <Tabs.Screen
-          name="WorkspacesTab"
-          component={WorkspacesScreen}
-          options={{
-            title: 'Workspaces',
-            tabBarIcon: ({ focused, color }) => (
-              <TabBarIconBadge
-                glyph={Symbols.DeployedCode}
-                focused={focused}
-                color={color}
-                activePillColor={colors.surfaceContainerHighest}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="ConnectorsTab"
-          component={ConnectorsScreen}
-          options={{
-            title: 'Apps',
-            tabBarIcon: ({ focused, color }) => (
-              <TabBarIconBadge
-                glyph={Symbols.Extension}
-                focused={focused}
-                color={color}
-                activePillColor={colors.surfaceContainerHighest}
-              />
-            ),
-          }}
-        />
-      </Tabs.Navigator>
+      </Pressable>
     </View>
+  );
+}
+
+function HomeTabsNavigator() {
+  const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <Tabs.Navigator
+      screenOptions={{
+        headerShown: true,
+        headerShadowVisible: false,
+        headerStyle: { backgroundColor: colors.background },
+        headerTintColor: colors.onBackground,
+        headerTitleStyle: {
+          ...OrchTextStyles.titleLarge,
+          color: colors.onBackground,
+        },
+        headerRightContainerStyle: { paddingRight: 14 },
+        headerRight: () => <HomeHeaderActions />,
+        lazy: true,
+        tabBarShowLabel: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.onSurfaceVariant,
+        tabBarStyle: {
+          backgroundColor: colors.background,
+          borderTopWidth: 0,
+          elevation: 0,
+          paddingTop: 10,
+          paddingBottom: Math.max(10, insets.bottom),
+          height: 70 + insets.bottom,
+        },
+        tabBarItemStyle: {
+          justifyContent: 'center',
+          alignItems: 'center',
+        },
+      }}
+    >
+      <Tabs.Screen
+        name="RunsTab"
+        component={RunsScreen}
+        options={{
+          title: 'Runs',
+          tabBarAccessibilityLabel: 'Runs',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIconBadge
+              glyph={Symbols.Stacks}
+              focused={focused}
+              color={color}
+              activePillColor={colors.surfaceContainerHighest}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="WorkspacesTab"
+        component={WorkspacesScreen}
+        options={{
+          title: 'Workspaces',
+          tabBarAccessibilityLabel: 'Workspaces',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIconBadge
+              glyph={Symbols.DeployedCode}
+              focused={focused}
+              color={color}
+              activePillColor={colors.surfaceContainerHighest}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="ConnectorsTab"
+        component={ConnectorsScreen}
+        options={{
+          title: 'Apps',
+          tabBarAccessibilityLabel: 'Apps',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIconBadge
+              glyph={Symbols.Extension}
+              focused={focused}
+              color={color}
+              activePillColor={colors.surfaceContainerHighest}
+            />
+          ),
+        }}
+      />
+    </Tabs.Navigator>
   );
 }
 
@@ -231,17 +270,36 @@ export function OrchApp() {
     >
       <Stack.Navigator
         screenOptions={{
-          headerShown: false,
+          headerShown: true,
+          headerShadowVisible: false,
+          headerStyle: { backgroundColor: colors.background },
+          headerTintColor: colors.onBackground,
+          headerTitleStyle: {
+            ...OrchTextStyles.titleMedium,
+            color: colors.onBackground,
+          },
           contentStyle: { backgroundColor: colors.background },
         }}
       >
         {!user ? (
-          <Stack.Screen name="Auth" component={AuthScreen} />
+          <Stack.Screen
+            name="Auth"
+            component={AuthScreen}
+            options={{ headerShown: false }}
+          />
         ) : (
           <>
             <Stack.Group>
-              <Stack.Screen name="Home" component={HomeTabsNavigator} />
-              <Stack.Screen name="Search" component={SearchScreen} />
+              <Stack.Screen
+                name="Home"
+                component={HomeTabsNavigator}
+                options={{ headerShown: false }}
+              />
+              <Stack.Screen
+                name="Search"
+                component={SearchScreen}
+                options={{ title: 'Search' }}
+              />
               <Stack.Screen name="Workspace" component={WorkspaceScreen} />
               <Stack.Screen name="Chat" component={ChatScreen} />
               <Stack.Screen name="Inspector" component={InspectorScreen} />
@@ -253,7 +311,8 @@ export function OrchApp() {
                 headerShown: false,
                 sheetGrabberVisible: true,
                 sheetCornerRadius: OrchDimens.SheetTopRadius,
-                sheetExpandsWhenScrolledToEdge: true,
+                sheetInitialDetentIndex: 0,
+                sheetExpandsWhenScrolledToEdge: false,
                 contentStyle: { backgroundColor: colors.surfaceContainerLow },
               }}
             >
@@ -265,32 +324,32 @@ export function OrchApp() {
               <Stack.Screen
                 name="ModelSheet"
                 component={ModelSheet}
-                options={{ sheetAllowedDetents: [0.65, 0.92] }}
+                options={{ sheetAllowedDetents: [0.55, 0.88] }}
               />
               <Stack.Screen
                 name="WorkspacePickerSheet"
                 component={WorkspacePickerSheet}
-                options={{ sheetAllowedDetents: [0.6, 0.9] }}
+                options={{ sheetAllowedDetents: [0.52, 0.88] }}
               />
               <Stack.Screen
                 name="NewWorkspaceSheet"
                 component={NewWorkspaceSheet}
-                options={{ sheetAllowedDetents: 'fitToContents' }}
+                options={{ sheetAllowedDetents: [0.56, 0.9] }}
               />
               <Stack.Screen
                 name="AccountSheet"
                 component={AccountSheet}
-                options={{ sheetAllowedDetents: [0.75, 0.95] }}
+                options={{ sheetAllowedDetents: [0.6, 0.9] }}
               />
               <Stack.Screen
                 name="UsageSheet"
                 component={UsageSheet}
-                options={{ sheetAllowedDetents: [0.65, 0.92] }}
+                options={{ sheetAllowedDetents: [0.52, 0.85] }}
               />
               <Stack.Screen
                 name="ToolRulesSheet"
                 component={ToolRulesSheet}
-                options={{ sheetAllowedDetents: [0.65, 0.92] }}
+                options={{ sheetAllowedDetents: [0.52, 0.88] }}
               />
               <Stack.Screen
                 name="RunActionsSheet"
@@ -302,6 +361,11 @@ export function OrchApp() {
                 component={RenameRunSheet}
                 options={{ sheetAllowedDetents: 'fitToContents' }}
               />
+              <Stack.Screen
+                name="ChatMenuSheet"
+                component={ChatMenuSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
+              />
             </Stack.Group>
           </>
         )}
@@ -311,8 +375,14 @@ export function OrchApp() {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  avatarTap: {
+    marginLeft: 4,
+    borderRadius: 20,
   },
   tabPill: {
     width: 56,

@@ -42,8 +42,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-font',
         {
           fonts: [
-            './assets/fonts/hubot_sans.ttf',
-            './assets/fonts/mona_sans.ttf',
             './assets/fonts/monaspace_neon_regular.otf',
             './assets/fonts/material_symbols_rounded.ttf',
           ],

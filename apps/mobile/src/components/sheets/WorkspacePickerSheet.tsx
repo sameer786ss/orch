@@ -5,7 +5,6 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchButton } from '../Actions';
 import { OrchEmptyState } from '../Feedback';
-import { OrchTile } from '../Identity';
 import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
@@ -89,19 +88,12 @@ export function WorkspacePickerSheet() {
               >
                 <View style={styles.rowTap}>
                   {ws.repoUrl ? (
-                    <View
-                      style={[
-                        styles.iconTile,
-                        { backgroundColor: colors.surfaceContainer },
-                      ]}
-                    >
-                      <GitHubIcon size={20} color={colors.onSurface} />
-                    </View>
+                    <GitHubIcon size={22} color={colors.onSurface} />
                   ) : (
-                    <OrchTile
+                    <Symbol
                       glyph={Symbols.FolderOpen}
                       color={colors.primary}
-                      size={38}
+                      size={22}
                     />
                   )}
                   <View style={styles.rowText}>
@@ -156,15 +148,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  iconTile: {
-    width: 38,
-    height: 38,
-    borderRadius: OrchShapes.medium,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
   },
   rowText: {
     flex: 1,

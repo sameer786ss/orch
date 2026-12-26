@@ -199,65 +199,6 @@ export function OrchIconButton({
   );
 }
 
-export function OrchIconGroupItem({
-  glyph,
-  accessibilityLabel,
-  onPress,
-  active = false,
-  disabled = false,
-  color,
-}: {
-  glyph: string;
-  accessibilityLabel: string;
-  onPress?: () => void;
-  active?: boolean;
-  disabled?: boolean;
-  color?: string;
-}) {
-  const { colors } = useOrchTheme();
-  const iconColor = color ?? (active ? colors.primary : colors.onSurfaceVariant);
-
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      hitSlop={4}
-      android_ripple={{ color: `${colors.onSurface}24`, borderless: true }}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => [
-        styles.iconGroupItem,
-        active && { backgroundColor: colors.surfaceContainerHighest },
-        disabled && styles.disabled,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Symbol glyph={glyph} size={20} color={iconColor} filled={active} />
-    </Pressable>
-  );
-}
-
-export function OrchIconGroup({
-  children,
-  style,
-}: {
-  children: React.ReactNode;
-  style?: StyleProp<ViewStyle>;
-}) {
-  const { colors } = useOrchTheme();
-  return (
-    <View
-      style={[
-        styles.iconGroup,
-        { backgroundColor: colors.surfaceContainerHigh },
-        style,
-      ]}
-    >
-      {children}
-    </View>
-  );
-}
-
 export function OrchActionChip({
   label,
   onPress,
@@ -458,20 +399,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconButton: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: OrchShapes.extraExtraLarge,
-    padding: 3,
-    gap: 2,
-  },
-  iconGroupItem: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },

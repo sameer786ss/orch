@@ -1,9 +1,17 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import { OrchButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
-import { OrchWavyProgress } from '../Progress';
+import { OrchProgressBar } from '../Progress';
 import { OrchSheetHeader } from '../ScreenLayout';
 import { useUpdateStore } from '../../data/updateStore';
 import { Symbols } from '../../icons/Symbols';
@@ -25,11 +33,41 @@ export function UpdateSheet() {
   const retry = useUpdateStore((s) => s.retry);
   const dismissSheet = useUpdateStore((s) => s.dismissSheet);
 
+  const translateY = useSharedValue(0);
+  const busy = status === 'downloading' || status === 'installing';
+
+  useEffect(() => {
+    if (sheetVisible) {
+      translateY.value = 0;
+    }
+  }, [sheetVisible, translateY]);
+
+  const panGesture = Gesture.Pan()
+    .enabled(!busy)
+    .activeOffsetY([8, 999])
+    .onUpdate((e) => {
+      translateY.value = Math.max(0, e.translationY);
+    })
+    .onEnd((e) => {
+      if (e.translationY > 90 || e.velocityY > 750) {
+        translateY.value = withTiming(400, { duration: 180 }, (finished) => {
+          if (finished) {
+            scheduleOnRN(dismissSheet);
+          }
+        });
+      } else {
+        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+      }
+    });
+
+  const sheetAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+  }));
+
   if (!manifest || !sheetVisible) return null;
 
   const progress =
     totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0;
-  const busy = status === 'downloading' || status === 'installing';
 
   return (
     <Modal
@@ -48,97 +86,100 @@ export function UpdateSheet() {
             if (!busy) dismissSheet();
           }}
         />
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.surfaceContainerLow,
-              paddingBottom: Math.max(20, insets.bottom + 14),
-            },
-          ]}
-        >
-          <View
+        <GestureDetector gesture={panGesture}>
+          <Animated.View
             style={[
-              styles.grabber,
-              { backgroundColor: colors.outlineVariant },
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(20, insets.bottom + 14),
+              },
+              sheetAnimStyle,
             ]}
-          />
-          <OrchSheetHeader
-            title={`Orch ${manifest.versionName}`}
-            subtitle={`New Android arm64 release (${formatBytes(manifest.sizeBytes || totalBytes)})`}
-          />
-          <View style={styles.body}>
-            {error ? <OrchNotice message={error} tone="error" /> : null}
+          >
+            <View
+              style={[
+                styles.grabber,
+                { backgroundColor: colors.outlineVariant },
+              ]}
+            />
+            <OrchSheetHeader
+              title={`Orch ${manifest.versionName}`}
+              subtitle={`New Android arm64 release (${formatBytes(manifest.sizeBytes || totalBytes)})`}
+            />
+            <View style={styles.body}>
+              {error ? <OrchNotice message={error} tone="error" /> : null}
 
-            {status === 'downloading' ? (
-              <View
-                style={[
-                  styles.progressCard,
-                  { backgroundColor: colors.surfaceContainerHigh },
-                ]}
-              >
-                <View style={styles.progressHeader}>
-                  <Text
-                    style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}
-                  >
-                    Downloading APK…
-                  </Text>
-                  <Text
-                    style={[
-                      OrchTextStyles.labelSmall,
-                      { color: colors.onSurfaceVariant },
-                    ]}
-                  >
-                    {formatBytes(downloadedBytes)} /{' '}
-                    {formatBytes(totalBytes || manifest.sizeBytes)}
-                  </Text>
+              {status === 'downloading' ? (
+                <View
+                  style={[
+                    styles.progressCard,
+                    { backgroundColor: colors.surfaceContainerHigh },
+                  ]}
+                >
+                  <View style={styles.progressHeader}>
+                    <Text
+                      style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}
+                    >
+                      Downloading APK…
+                    </Text>
+                    <Text
+                      style={[
+                        OrchTextStyles.labelSmall,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      {formatBytes(downloadedBytes)} /{' '}
+                      {formatBytes(totalBytes || manifest.sizeBytes)}
+                    </Text>
+                  </View>
+                  <OrchProgressBar progress={progress} />
                 </View>
-                <OrchWavyProgress progress={progress} />
-              </View>
-            ) : null}
-
-            {status === 'needs_permission' ? (
-              <OrchNotice
-                tone="warning"
-                message="Enable 'Allow from this source' in Android Settings, then return and tap Install."
-              />
-            ) : null}
-
-            <View style={styles.actions}>
-              {!busy ? (
-                <OrchButton label="Later" variant="text" onPress={dismissSheet} />
               ) : null}
 
-              {status === 'ready' || status === 'needs_permission' ? (
-                <OrchButton
-                  label="Install update"
-                  glyph={Symbols.Download}
-                  onPress={() => void triggerInstall()}
+              {status === 'needs_permission' ? (
+                <OrchNotice
+                  tone="warning"
+                  message="Enable 'Allow from this source' in Android Settings, then return and tap Install."
                 />
-              ) : status === 'error' ? (
-                <OrchButton
-                  label="Retry"
-                  glyph={Symbols.Refresh}
-                  onPress={() => void retry()}
-                />
-              ) : (
-                <OrchButton
-                  label={
-                    status === 'downloading'
-                      ? 'Downloading…'
-                      : status === 'installing'
-                        ? 'Installing…'
-                        : 'Download & install'
-                  }
-                  glyph={Symbols.Download}
-                  loading={busy}
-                  disabled={busy}
-                  onPress={() => void startDownload(false)}
-                />
-              )}
+              ) : null}
+
+              <View style={styles.actions}>
+                {!busy ? (
+                  <OrchButton label="Later" variant="text" onPress={dismissSheet} />
+                ) : null}
+
+                {status === 'ready' || status === 'needs_permission' ? (
+                  <OrchButton
+                    label="Install update"
+                    glyph={Symbols.Download}
+                    onPress={() => void triggerInstall()}
+                  />
+                ) : status === 'error' ? (
+                  <OrchButton
+                    label="Retry"
+                    glyph={Symbols.Refresh}
+                    onPress={() => void retry()}
+                  />
+                ) : (
+                  <OrchButton
+                    label={
+                      status === 'downloading'
+                        ? 'Downloading…'
+                        : status === 'installing'
+                          ? 'Installing…'
+                          : 'Download & install'
+                    }
+                    glyph={Symbols.Download}
+                    loading={busy}
+                    disabled={busy}
+                    onPress={() => void startDownload(false)}
+                  />
+                )}
+              </View>
             </View>
-          </View>
-        </View>
+          </Animated.View>
+        </GestureDetector>
       </View>
     </Modal>
   );

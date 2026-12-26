@@ -9,7 +9,6 @@ import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
 import { OrchCopyButton } from '../CopyButton';
 import { OrchEmptyState } from '../Feedback';
-import { OrchExpandable } from '../ScreenLayout';
 
 function glyphForToolIcon(icon: ToolIcon): string {
   switch (icon) {
@@ -130,7 +129,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
         ) : null}
       </Pressable>
 
-      <OrchExpandable expanded={expanded && Boolean(item.result?.trim())}>
+      {expanded && Boolean(item.result?.trim()) ? (
         <View style={styles.resultBox}>
           <View style={styles.resultActions}>
             <Text
@@ -149,7 +148,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
             </Text>
           </ScrollView>
         </View>
-      </OrchExpandable>
+      ) : null}
     </View>
   );
 });

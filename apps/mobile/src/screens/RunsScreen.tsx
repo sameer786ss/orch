@@ -6,8 +6,7 @@ import { FlashList } from '@shopify/flash-list';
 import type { ThreadSummaryDto } from '@orch/api-client';
 import { OrchFilterChip } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { LargeTitle, useNowMillis } from '../components/HomeChrome';
-import { OrchCenteredLoader } from '../components/Progress';
+import { OrchCenteredLoader, useIntervalTick } from '../components/Progress';
 import { OrchSectionLabel } from '../components/Rows';
 import {
   confirmDeleteThread,
@@ -45,11 +44,7 @@ export function RunsScreen() {
   const [filter, setFilter] = useState<RunFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  const hasLiveRuns = useMemo(
-    () => threads.some((t) => isThreadRunning(t)),
-    [threads],
-  );
-  const nowMs = useNowMillis(threads.length > 0, hasLiveRuns ? 1000 : 30_000);
+  const nowMs = useIntervalTick(threads.length > 0, 30_000);
 
   const items = useMemo<RunsListItem[]>(() => {
     const running = threads.filter((t) => isThreadRunning(t));
@@ -117,7 +112,6 @@ export function RunsScreen() {
         }
         ListHeaderComponent={
           <View>
-            <LargeTitle title="Runs" />
             <View style={styles.filtersRow}>
               <OrchFilterChip
                 label="All"
@@ -216,6 +210,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: OrchDimens.PageGutter,
+    paddingTop: 4,
     paddingBottom: 8,
   },
   noticePad: {

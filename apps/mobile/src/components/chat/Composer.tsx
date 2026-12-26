@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -10,11 +10,14 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { KeyboardController } from 'react-native-keyboard-controller';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   basenameOfPath,
   searchFileNames,
@@ -166,6 +169,7 @@ export function Composer({
   const permissionBlocked = useDictationStore((s) => s.permissionBlocked);
   const clearDictationError = useDictationStore((s) => s.clearError);
   const [cursorPos, setCursorPos] = useState(text.length);
+  const [canInputScroll, setCanInputScroll] = useState(false);
 
   const mentionMatch = useMemo(
     () => extractMentionAtCursor(text, cursorPos),
@@ -178,6 +182,23 @@ export function Composer({
 
   const canSend =
     (text.trim().length > 0 || attachments.length > 0) && !sending;
+
+  const dismissKeyboard = useCallback(() => {
+    void KeyboardController.dismiss();
+  }, []);
+
+  const swipeDownDismiss = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!canInputScroll)
+        .activeOffsetY([14, 999])
+        .failOffsetY(-10)
+        .failOffsetX([-24, 24])
+        .onStart(() => {
+          scheduleOnRN(dismissKeyboard);
+        }),
+    [canInputScroll, dismissKeyboard],
+  );
 
   return (
     <View style={styles.outer}>
@@ -239,15 +260,16 @@ export function Composer({
         </View>
       ) : null}
 
-      <View
-        style={[
-          styles.pill,
-          {
-            backgroundColor: colors.surfaceContainerHigh,
-            borderColor: colors.outlineVariant,
-          },
-        ]}
-      >
+      <GestureDetector gesture={swipeDownDismiss}>
+        <View
+          style={[
+            styles.pill,
+            {
+              backgroundColor: colors.surfaceContainerHigh,
+              borderColor: colors.outlineVariant,
+            },
+          ]}
+        >
         {attachments.length > 0 ? (
           <ScrollView
             horizontal
@@ -307,6 +329,10 @@ export function Composer({
             }
           }}
           onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
+          onContentSizeChange={(e) => {
+            const scrollable = e.nativeEvent.contentSize.height > 142;
+            setCanInputScroll((prev) => (prev === scrollable ? prev : scrollable));
+          }}
           placeholder={
             dictating
               ? 'Listening…'
@@ -334,12 +360,14 @@ export function Composer({
               accessibilityLabel="Add attachments or files"
               onPress={() => {
                 void Haptics.selectionAsync();
+                dismissKeyboard();
                 onOpenAttachSheet();
               }}
             />
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
+                dismissKeyboard();
                 onOpenModelSheet();
               }}
               android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
@@ -416,6 +444,7 @@ export function Composer({
                 accessibilityLabel={running ? 'Steer run' : 'Send message'}
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  dismissKeyboard();
                   onSend();
                 }}
               />
@@ -423,6 +452,7 @@ export function Composer({
           </View>
         </View>
       </View>
+      </GestureDetector>
     </View>
   );
 }

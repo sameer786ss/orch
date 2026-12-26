@@ -5,7 +5,6 @@ import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 import { OrchLoader } from '../Progress';
-import { OrchExpandable } from '../ScreenLayout';
 
 export function StatusDock({
   status,
@@ -68,7 +67,7 @@ export function StatusDock({
           />
         </Pressable>
 
-        <OrchExpandable expanded={expanded}>
+        {expanded ? (
           <View style={styles.stepsList}>
             {status.steps.map((step) => {
               const glyph =
@@ -115,7 +114,7 @@ export function StatusDock({
               );
             })}
           </View>
-        </OrchExpandable>
+        ) : null}
       </View>
     </View>
   );

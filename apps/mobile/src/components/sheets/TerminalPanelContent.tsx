@@ -9,7 +9,7 @@ import {
 } from 'react-native-webview';
 import { OrchIconButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
-import { OrchStatusDot } from '../Progress';
+import { OrchLoader, OrchStatusDot } from '../Progress';
 import { useTerminalStore } from '../../data/terminalStore';
 import { Symbols } from '../../icons/Symbols';
 import {
@@ -187,11 +187,11 @@ export function TerminalPanelContent({
         ]}
       >
         <View style={styles.statusLeft}>
-          <OrchStatusDot
-            color={statusColor}
-            pulse={status === 'connecting'}
-            size={8}
-          />
+          {status === 'connecting' ? (
+            <OrchLoader size={12} color={statusColor} />
+          ) : (
+            <OrchStatusDot color={statusColor} size={8} />
+          )}
           <Text
             style={[OrchTextStyles.labelSmall, { color: TerminalForeground }]}
           >

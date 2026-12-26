@@ -7,7 +7,7 @@ import {
 } from '@orch/api-client/pure';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchEmptyState } from '../Feedback';
-import { OrchProgressRing, OrchWavyProgress } from '../Progress';
+import { OrchProgressBar } from '../Progress';
 import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
@@ -82,13 +82,16 @@ export function UsageSheet() {
                   {formatBudgetResetDate(budget.monthStart)}
                 </Text>
               </View>
-              <OrchProgressRing
-                progress={budgetPct}
-                size={46}
-                color={budget.exceeded ? colors.error : colors.primary}
-              />
+              <Text
+                style={[
+                  OrchTextStyles.titleMedium,
+                  { color: budget.exceeded ? colors.error : colors.primary },
+                ]}
+              >
+                {Math.round(budgetPct * 100)}%
+              </Text>
             </View>
-            <OrchWavyProgress
+            <OrchProgressBar
               progress={budgetPct}
               color={budget.exceeded ? colors.error : colors.primary}
             />

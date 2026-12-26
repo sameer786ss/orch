@@ -30,5 +30,6 @@ export type RootStackParamList = {
   ToolRulesSheet: undefined;
   RunActionsSheet: { thread: ThreadSummaryDto };
   RenameRunSheet: { thread: ThreadSummaryDto };
+  ChatMenuSheet: undefined;
   UpdateSheet: undefined;
 };

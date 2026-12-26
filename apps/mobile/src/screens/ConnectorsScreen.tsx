@@ -1,22 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import type { ComposioToolkitDto } from '@orch/api-client';
 import { OrchButton, OrchFilterChip } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
-import { LargeTitle } from '../components/HomeChrome';
-import { OrchTile } from '../components/Identity';
 import { OrchCenteredLoader } from '../components/Progress';
-import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { Symbol, Symbols } from '../icons/Symbols';
-import type { RootStackParamList } from '../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
-import { stackPosition, stackShape } from '../utils/stackShapes';
 
 type ConnectorFilter = 'all' | 'connected';
 
@@ -36,7 +30,9 @@ function ToolkitLogo({
 
   if (!logo || failed) {
     return (
-      <OrchTile glyph={Symbols.Extension} color={primaryColor} size={40} />
+      <View style={[styles.logoFallback, { backgroundColor: bgColor }]}>
+        <Symbol glyph={Symbols.Extension} size={20} color={primaryColor} />
+      </View>
     );
   }
 
@@ -51,8 +47,6 @@ function ToolkitLogo({
 }
 
 export function ConnectorsScreen() {
-  const navigation =
-    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors } = useOrchTheme();
 
   const toolkits = useSessionStore((s) => s.toolkits);
@@ -66,7 +60,6 @@ export function ConnectorsScreen() {
   const loadToolkits = useSessionStore((s) => s.loadToolkits);
   const connectToolkit = useSessionStore((s) => s.connectToolkit);
   const disconnectToolkit = useSessionStore((s) => s.disconnectToolkit);
-  const startNewChat = useChatStore((s) => s.startNewChat);
 
   const [filter, setFilter] = useState<ConnectorFilter>('all');
 
@@ -109,11 +102,6 @@ export function ConnectorsScreen() {
     [disconnectToolkit],
   );
 
-  const handleStartNewRun = useCallback(() => {
-    startNewChat();
-    navigation.navigate('Chat');
-  }, [navigation, startNewChat]);
-
   if (toolkitsLoading && toolkits.length === 0) {
     return <OrchCenteredLoader />;
   }
@@ -133,7 +121,6 @@ export function ConnectorsScreen() {
         }
         ListHeaderComponent={
           <View>
-            <LargeTitle title="Apps" />
             <View style={styles.filtersRow}>
               <OrchFilterChip
                 label="All"
@@ -158,67 +145,62 @@ export function ConnectorsScreen() {
             ) : null}
           </View>
         }
-        renderItem={({ item, index }) => {
-          const pos = stackPosition(index, filtered.length);
-          const radii = stackShape(pos);
+        renderItem={({ item }) => {
           const connecting = connectingToolkit === item.slug;
           const disconnecting =
             Boolean(item.connectionId) &&
             disconnectingConnectionId === item.connectionId;
 
           return (
-            <View style={styles.itemWrap}>
-              <View
-                style={[
-                  styles.card,
-                  radii,
-                  { backgroundColor: colors.surfaceContainer },
-                ]}
-              >
-                <ToolkitLogo
-                  logo={item.logo}
-                  primaryColor={colors.primary}
-                  bgColor={colors.surfaceContainerHigh}
-                />
-                <View style={styles.cardText}>
-                  <Text
-                    numberOfLines={1}
-                    style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-                  >
-                    {item.name}
-                  </Text>
-                  <Text
-                    numberOfLines={2}
-                    style={[
-                      OrchTextStyles.bodySmall,
-                      { color: colors.onSurfaceVariant },
-                    ]}
-                  >
-                    {item.description}
-                  </Text>
-                </View>
-
-                {item.connected ? (
-                  <OrchButton
-                    label="Connected"
-                    variant="tonal"
-                    size="extra-small"
-                    glyph={Symbols.Check}
-                    loading={disconnecting}
-                    disabled={disconnecting}
-                    onPress={() => confirmDisconnect(item)}
-                  />
-                ) : (
-                  <OrchButton
-                    label="Connect"
-                    variant="filled"
-                    size="extra-small"
-                    loading={connecting}
-                    disabled={Boolean(connectingToolkit) && !connecting}
-                    onPress={() => void connectToolkit(item.slug)}
-                  />
-                )}
+            <View
+              style={[
+                styles.row,
+                { borderBottomColor: colors.outlineVariant },
+              ]}
+            >
+              <ToolkitLogo
+                logo={item.logo}
+                primaryColor={colors.primary}
+                bgColor={colors.surfaceContainerHigh}
+              />
+              <View style={styles.rowText}>
+                <Text
+                  numberOfLines={1}
+                  style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+                >
+                  {item.name}
+                </Text>
+                <Text
+                  numberOfLines={2}
+                  style={[
+                    OrchTextStyles.bodySmall,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  {item.description}
+                </Text>
               </View>
+
+              {item.connected ? (
+                <OrchButton
+                  label="Connected"
+                  variant="tonal"
+                  size="extra-small"
+                  glyph={Symbols.Check}
+                  loading={disconnecting}
+                  disabled={disconnecting}
+                  onPress={() => confirmDisconnect(item)}
+                />
+              ) : (
+                <OrchButton
+                  label="Connect"
+                  variant="filled"
+                  size="extra-small"
+                  loading={connecting}
+                  disabled={Boolean(connectingToolkit) && !connecting}
+                  onPress={() => void connectToolkit(item.slug)}
+                />
+              )}
             </View>
           );
         }}
@@ -237,31 +219,6 @@ export function ConnectorsScreen() {
         }
         contentContainerStyle={styles.listContent}
       />
-
-      <View
-        style={[
-          styles.fabWrap,
-          { backgroundColor: colors.primaryContainer },
-        ]}
-      >
-        <Pressable
-          onPress={handleStartNewRun}
-          android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
-          accessibilityRole="button"
-          accessibilityLabel="New run"
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-        >
-          <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
-          <Text
-            style={[
-              OrchTextStyles.labelLarge,
-              { color: colors.onPrimaryContainer },
-            ]}
-          >
-            New run
-          </Text>
-        </Pressable>
-      </View>
     </View>
   );
 }
@@ -274,51 +231,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: OrchDimens.PageGutter,
+    paddingTop: 4,
     paddingBottom: 10,
   },
   noticePad: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingBottom: 8,
   },
-  itemWrap: {
-    paddingHorizontal: OrchDimens.PageGutter,
-    marginBottom: 4,
-  },
-  card: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: OrchDimens.PageGutter,
     paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   logoImg: {
-    width: 40,
-    height: 40,
-    borderRadius: OrchShapes.medium,
+    width: 38,
+    height: 38,
+    borderRadius: OrchShapes.small,
   },
-  cardText: {
+  logoFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: OrchShapes.small,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowText: {
     flex: 1,
     gap: 2,
   },
   listContent: {
-    paddingBottom: OrchDimens.ListBottom,
-  },
-  fabWrap: {
-    position: 'absolute',
-    right: 20,
-    bottom: 16,
-    borderRadius: OrchShapes.large,
-    elevation: 4,
-    overflow: 'hidden',
-  },
-  fab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 52,
-    paddingHorizontal: 18,
-  },
-  fabPressed: {
-    opacity: 0.88,
+    paddingBottom: 24,
   },
 });

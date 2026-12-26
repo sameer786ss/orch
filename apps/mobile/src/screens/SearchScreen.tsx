@@ -3,26 +3,28 @@ import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ThreadSummaryDto } from '@orch/api-client';
 import { OrchSearchField } from '../components/Fields';
 import { OrchEmptyState } from '../components/Feedback';
-import { useNowMillis } from '../components/HomeChrome';
+import { useIntervalTick } from '../components/Progress';
 import { confirmDeleteThread, RunRowItem } from '../components/RunList';
-import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
 import type { RootStackParamList } from '../navigation/types';
-import { OrchDimens } from '../theme/theme';
+import { OrchDimens, useOrchTheme } from '../theme/theme';
 
 export function SearchScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const threads = useSessionStore((s) => s.threads);
   const deleteThread = useChatStore((s) => s.deleteThread);
 
   const [query, setQuery] = useState('');
-  const nowMs = useNowMillis(true, 30_000);
+  const nowMs = useIntervalTick(true, 30_000);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -51,11 +53,11 @@ export function SearchScreen() {
   );
 
   return (
-    <OrchScaffold
-      applyBottomInset
-      topBar={
-        <OrchTopBar title="Search" onBack={() => navigation.goBack()} />
-      }
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: colors.background, paddingBottom: insets.bottom },
+      ]}
     >
       <View style={styles.searchWrap}>
         <OrchSearchField
@@ -70,6 +72,7 @@ export function SearchScreen() {
         data={filtered}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         renderItem={({ item }) => (
           <RunRowItem
             thread={item}
@@ -93,16 +96,20 @@ export function SearchScreen() {
         }
         contentContainerStyle={styles.listContent}
       />
-    </OrchScaffold>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   searchWrap: {
     paddingHorizontal: OrchDimens.PageGutter,
+    paddingTop: 4,
     paddingBottom: 10,
   },
   listContent: {
-    paddingBottom: OrchDimens.ListBottom,
+    paddingBottom: 24,
   },
 });

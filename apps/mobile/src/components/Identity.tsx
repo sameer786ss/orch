@@ -1,40 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
-import { Symbol } from '../icons/Symbols';
-import { OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
-
-export function OrchTile({
-  glyph,
-  color,
-  size = 40,
-  radius = OrchShapes.medium,
-  style,
-}: {
-  glyph: string;
-  color: string;
-  size?: number;
-  radius?: number;
-  style?: StyleProp<ViewStyle>;
-}) {
-  return (
-    <View
-      style={[
-        styles.tile,
-        {
-          width: size,
-          height: size,
-          borderRadius: radius,
-          backgroundColor: `${color}1F`,
-        },
-        style,
-      ]}
-    >
-      <Symbol glyph={glyph} size={Math.round(size * 0.5)} color={color} />
-    </View>
-  );
-}
+import { useOrchTheme } from '../theme/theme';
 
 export function OrchAvatar({
   photoUrl,
@@ -105,10 +73,6 @@ export function OrchAvatar({
 }
 
 const styles = StyleSheet.create({
-  tile: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   avatarFallback: {
     alignItems: 'center',
     justifyContent: 'center',
