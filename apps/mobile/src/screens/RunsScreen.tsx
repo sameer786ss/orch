@@ -2,18 +2,16 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Layers, Plus } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
+import { Button, Chip } from 'heroui-native';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { RunsList, isThreadRunning, type RunsListEntry } from '@/components/RunList';
 import { CenteredLoader } from '@/components/StatusIndicators';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import { useChatStore } from '@/data/chatStore';
 import { useSessionStore } from '@/data/sessionStore';
 import { LAYOUT } from '@/lib/theme';
-import { cn } from '@/lib/utils';
 import type { RootStackParamList } from '@/navigation/types';
 
 type RunFilter = 'all' | 'active';
@@ -86,27 +84,17 @@ export function RunsScreen() {
               ).map((opt) => {
                 const selected = filter === opt.value;
                 return (
-                  <Pressable
+                  <Chip
                     key={opt.value}
+                    size="lg"
+                    variant={selected ? 'primary' : 'secondary'}
+                    color="default"
                     onPress={() => setFilter(opt.value)}
                     accessibilityRole="tab"
                     accessibilityState={{ selected }}
-                    className={cn(
-                      'min-h-9 items-center justify-center rounded-full border px-3.5 py-1.5 active:opacity-80',
-                      selected
-                        ? 'bg-surface-highest border-transparent'
-                        : 'border-input bg-transparent'
-                    )}
                   >
-                    <Text
-                      className={cn(
-                        'text-xs font-medium',
-                        selected ? 'text-foreground' : 'text-muted-foreground'
-                      )}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
+                    <Chip.Label>{opt.label}</Chip.Label>
+                  </Chip>
                 );
               })}
             </View>
@@ -139,14 +127,14 @@ export function RunsScreen() {
       />
 
       <Button
-        variant="tonal"
-        size="fab"
+        variant="primary"
+        size="lg"
         onPress={handleStartNewRun}
         accessibilityLabel="New run"
-        className="absolute right-5 bottom-4"
+        className="absolute right-5 bottom-4 rounded-2xl shadow-md"
       >
-        <Icon as={Plus} className="text-primary-container-foreground size-5.5" />
-        <Text>New run</Text>
+        <Icon as={Plus} className="text-accent-foreground size-5.5" />
+        <Button.Label className="font-semibold">New run</Button.Label>
       </Button>
     </View>
   );

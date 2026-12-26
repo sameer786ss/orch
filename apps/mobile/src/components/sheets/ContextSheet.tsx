@@ -1,11 +1,10 @@
 import { formatTokens, getClientConstants } from '@orch/api-client/pure';
 import { Gauge } from 'lucide-react-native';
 import React from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
-import { Text } from '@/components/ui/text';
+import { Card } from 'heroui-native';
+import { ProgressBar } from '@/components/ProgressBar';
 import { useChatStore } from '@/data/chatStore';
 import { useActiveChatModel } from '@/data/selectors';
 import { cn } from '@/lib/utils';
@@ -32,26 +31,26 @@ export function ContextSheet() {
     timeline.totalInputTokens > 0
       ? Math.min(
           100,
-          Math.max(0, Math.round((timeline.totalCachedTokens / timeline.totalInputTokens) * 100))
+          Math.max(0, Math.round((timeline.totalCachedTokens / timeline.totalInputTokens) * 100)),
         )
       : 0;
   const compacting = timeline.blocks.some(
-    (b) => b.kind === 'compaction' && b.status === 'running'
+    (b) => b.kind === 'compaction' && b.status === 'running',
   );
 
   const toneText =
     pct >= compactionThresholdPct
-      ? 'text-destructive'
+      ? 'text-danger'
       : pct >= 65
         ? 'text-warning'
-        : 'text-primary';
+        : 'text-accent';
 
   const toneBar =
     pct >= compactionThresholdPct
-      ? 'bg-destructive'
+      ? 'bg-danger'
       : pct >= 65
         ? 'bg-warning'
-        : 'bg-primary';
+        : 'bg-accent';
 
   const hasConversationTotals =
     Boolean(timeline.threadId) &&
@@ -61,7 +60,7 @@ export function ContextSheet() {
 
   return (
     <View
-      className="bg-popover pt-1.5"
+      className="bg-overlay pt-1.5"
       style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
       <SheetHeader
@@ -78,75 +77,79 @@ export function ContextSheet() {
         ) : null}
 
         {contextWindow > 0 ? (
-          <Card>
-            <View className="flex-row items-baseline justify-between gap-3">
-              <Text className="text-muted-foreground text-xs font-medium">
-                Context window
+          <Card className="rounded-2xl p-4">
+            <Card.Body className="gap-2.5 p-0">
+              <View className="flex-row items-baseline justify-between gap-3">
+                <Text className="text-muted text-xs font-medium">
+                  Context window
+                </Text>
+                <Text className={cn('text-sm font-semibold tabular-nums', toneText)}>
+                  {formatTokens(promptTokens)} / {formatTokens(contextWindow)} · {pct}%
+                </Text>
+              </View>
+              <ProgressBar
+                value={pct}
+                className="bg-surface-tertiary h-1.5"
+                indicatorClassName={toneBar}
+              />
+              <Text className="text-muted text-xs">
+                {compacting
+                  ? 'Compacting older context…'
+                  : `${promptTokens > 0 ? `${cachedPct}% cached · ` : ''}Compacts automatically at ${compactionThresholdPct}%.`}
               </Text>
-              <Text className={cn('text-sm font-semibold tabular-nums', toneText)}>
-                {formatTokens(promptTokens)} / {formatTokens(contextWindow)} · {pct}%
-              </Text>
-            </View>
-            <Progress
-              value={pct}
-              className="bg-surface-highest h-1.5"
-              indicatorClassName={toneBar}
-            />
-            <Text className="text-muted-foreground text-xs">
-              {compacting
-                ? 'Compacting older context…'
-                : `${promptTokens > 0 ? `${cachedPct}% cached · ` : ''}Compacts automatically at ${compactionThresholdPct}%.`}
-            </Text>
+            </Card.Body>
           </Card>
         ) : null}
 
         {hasConversationTotals ? (
-          <Card>
-            <View className="flex-row items-baseline justify-between gap-3">
-              <Text className="text-muted-foreground text-xs font-medium">
-                This chat
-              </Text>
-              {timeline.totalInputTokens > 0 ? (
-                <Text className="text-muted-foreground text-xs tabular-nums">
-                  {totalCachedPct}% cached
+          <Card className="rounded-2xl p-4">
+            <Card.Body className="gap-2.5 p-0">
+              <View className="flex-row items-baseline justify-between gap-3">
+                <Text className="text-muted text-xs font-medium">
+                  This chat
                 </Text>
-              ) : null}
-            </View>
+                {timeline.totalInputTokens > 0 ? (
+                  <Text className="text-muted text-xs tabular-nums">
+                    {totalCachedPct}% cached
+                  </Text>
+                ) : null}
+              </View>
 
-            <View className="flex-row flex-wrap gap-3">
-              <View className="min-w-[42%] gap-0.5">
-                <Text className="text-muted-foreground text-xs font-medium">
-                  Input
-                </Text>
-                <Text className="text-foreground text-[15px] font-semibold tabular-nums">
-                  {formatTokens(timeline.totalInputTokens)}
-                </Text>
+              <View className="flex-row flex-wrap gap-3">
+                <View className="min-w-[42%] gap-0.5">
+                  <Text className="text-muted text-xs font-medium">
+                    Input
+                  </Text>
+                  <Text className="text-foreground text-[15px] font-semibold tabular-nums">
+                    {formatTokens(timeline.totalInputTokens)}
+                  </Text>
+                </View>
+                <View className="min-w-[42%] gap-0.5">
+                  <Text className="text-muted text-xs font-medium">
+                    Output
+                  </Text>
+                  <Text className="text-foreground text-[15px] font-semibold tabular-nums">
+                    {formatTokens(timeline.totalOutputTokens)}
+                  </Text>
+                </View>
+                <View className="min-w-[42%] gap-0.5">
+                  <Text className="text-muted text-xs font-medium">
+                    Cached
+                  </Text>
+                  <Text className="text-foreground text-[15px] font-semibold tabular-nums">
+                    {formatTokens(timeline.cachedTokens)}
+                  </Text>
+                </View>
+                <View className="min-w-[42%] gap-0.5">
+                  <Text className="text-muted text-xs font-medium">
+                    Reasoning
+                  </Text>
+                  <Text className="text-foreground text-[15px] font-semibold tabular-nums">
+                    {formatTokens(timeline.totalReasoningTokens)}
+                  </Text>
+                </View>
               </View>
-              <View className="min-w-[42%] gap-0.5">
-                <Text className="text-muted-foreground text-xs font-medium">
-                  Output
-                </Text>
-                <Text className="text-foreground text-[15px] font-semibold tabular-nums">
-                  {formatTokens(timeline.totalOutputTokens)}
-                </Text>
-              </View>
-              <View className="min-w-[42%] gap-0.5">
-                <Text className="text-muted-foreground text-xs font-medium">
-                  Cached
-                </Text>
-                <Text className="text-foreground text-[15px] font-semibold tabular-nums">
-                  {formatTokens(timeline.cachedTokens)}
-                </Text>
-              </View>
-              <View className="min-w-[42%] gap-0.5">
-                <Text className="text-muted-foreground text-xs font-medium">
-                  Reasoning
-                </Text>
-                <Text className="text-foreground text-[15px] font-semibold tabular-nums">
-                  {formatTokens(timeline.totalReasoningTokens)}
-                </Text>
-              </View>
-            </View>
+            </Card.Body>
           </Card>
         ) : null}
       </View>

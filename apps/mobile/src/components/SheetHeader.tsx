@@ -1,6 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
-import { Text } from '@/components/ui/text';
+import { Text, View } from 'react-native';
 import { cn } from '@/lib/utils';
 
 export function SheetHeader({
@@ -26,7 +25,7 @@ export function SheetHeader({
           {title}
         </Text>
         {subtitle ? (
-          <Text numberOfLines={2} className="text-muted-foreground text-xs">
+          <Text numberOfLines={2} className="text-muted text-xs">
             {subtitle}
           </Text>
         ) : null}

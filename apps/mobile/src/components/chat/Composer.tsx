@@ -2,13 +2,7 @@ import { basenameOfPath, searchFileNames } from '@orch/api-client/pure';
 import * as Haptics from 'expo-haptics';
 import { ArrowUp, Mic, Plus, Square, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Linking,
-  Pressable,
-  ScrollView,
-  View,
-} from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import Animated, {
@@ -17,11 +11,16 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Image } from '@/components/ui/image';
-import { Input } from '@/components/ui/input';
-import { Text } from '@/components/ui/text';
+import {
+  Button,
+  Input,
+  PressableFeedback,
+  Spinner,
+  Surface,
+  useThemeColor,
+} from 'heroui-native';
+import { Icon } from '@/components/Icon';
+import { Image } from '@/components/Image';
 import { useChatStore } from '@/data/chatStore';
 import {
   DICTATION_BAR_COUNT,
@@ -71,7 +70,7 @@ const WaveformBar = React.memo(function WaveformBar({
 
   return (
     <Animated.View
-      className="bg-primary w-0.75 rounded-xs"
+      className="bg-accent w-0.75 rounded-xs"
       style={animStyle}
     />
   );
@@ -93,24 +92,29 @@ function DictationWaveformBar({ onStop }: { onStop: () => void }) {
   if (!dictating) return null;
 
   return (
-    <View className="bg-surface-highest flex-row items-center gap-2 rounded-xl px-2.5 py-1.5">
-      <Icon as={Mic} className="text-primary size-4" />
+    <Surface
+      variant="tertiary"
+      className="flex-row items-center gap-2 rounded-xl px-2.5 py-1.5"
+    >
+      <Icon as={Mic} className="text-accent size-4" />
       <View className="h-6 flex-1 flex-row items-center justify-between gap-0.5">
         {Array.from({ length: DICTATION_BAR_COUNT }, (_, idx) => (
           <WaveformBar key={idx} index={idx} levelsSv={levelsSv} />
         ))}
       </View>
       <Button
-        size="icon-xs"
+        variant="primary"
+        size="sm"
+        isIconOnly
         accessibilityLabel="Stop dictation"
         onPress={() => {
           void Haptics.selectionAsync();
           onStop();
         }}
       >
-        <Icon as={Square} className="text-primary-foreground size-3.5" />
+        <Icon as={Square} className="text-accent-foreground size-3.5" />
       </Button>
-    </View>
+    </Surface>
   );
 }
 
@@ -125,6 +129,7 @@ export const Composer = React.memo(function Composer({
   onOpenContextSheet: () => void;
   running: boolean;
 }) {
+  const accentForeground = useThemeColor('accent-foreground');
   const text = useChatStore((s) => s.promptText);
   const attachments = useChatStore((s) => s.attachments);
   const sending = useChatStore((s) => s.sendingPrompt);
@@ -222,10 +227,13 @@ export const Composer = React.memo(function Composer({
       ) : null}
 
       {mentionSuggestions.length > 0 && mentionMatch ? (
-        <View className="border-border bg-surface-high mb-1.5 max-h-48 overflow-hidden rounded-2xl border shadow-md">
+        <Surface
+          variant="secondary"
+          className="border-border mb-1.5 max-h-48 overflow-hidden rounded-2xl border shadow-md"
+        >
           <ScrollView keyboardShouldPersistTaps="always" className="py-1">
             {mentionSuggestions.map((filePath) => (
-              <Pressable
+              <PressableFeedback
                 key={filePath}
                 onPress={() => {
                   void Haptics.selectionAsync();
@@ -234,20 +242,23 @@ export const Composer = React.memo(function Composer({
                     end: mentionMatch.end,
                   });
                 }}
-                className="flex-row items-center gap-2 px-3.5 py-2 active:opacity-80"
+                className="flex-row items-center gap-2 px-3.5 py-2"
               >
                 <FileIcon name={basenameOfPath(filePath)} size={17} />
                 <Text numberOfLines={1} className="text-foreground flex-1 text-xs">
                   {filePath}
                 </Text>
-              </Pressable>
+              </PressableFeedback>
             ))}
           </ScrollView>
-        </View>
+        </Surface>
       ) : null}
 
       <GestureDetector gesture={swipeDownDismiss}>
-        <View className="border-border bg-surface-high gap-1.5 rounded-3xl border px-2 py-1.5">
+        <Surface
+          variant="secondary"
+          className="border-border gap-1.5 rounded-3xl border px-2 py-1.5"
+        >
           {attachments.length > 0 ? (
             <ScrollView
               horizontal
@@ -257,7 +268,7 @@ export const Composer = React.memo(function Composer({
               {attachments.map((att) => (
                 <View
                   key={att.id}
-                  className="bg-surface-highest flex-row items-center gap-1.5 rounded-lg px-2 py-1"
+                  className="bg-surface-tertiary flex-row items-center gap-1.5 rounded-lg px-2 py-1"
                 >
                   {att.modality === 'image' ? (
                     <Image
@@ -280,7 +291,7 @@ export const Composer = React.memo(function Composer({
                     accessibilityRole="button"
                     accessibilityLabel={`Remove ${att.name}`}
                   >
-                    <Icon as={X} className="text-muted-foreground size-3.5" />
+                    <Icon as={X} className="text-muted size-3.5" />
                   </Pressable>
                 </View>
               ))}
@@ -292,7 +303,8 @@ export const Composer = React.memo(function Composer({
           <View className="flex-row items-end gap-1">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="sm"
+              isIconOnly
               accessibilityLabel="Add attachments or choose model"
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -304,7 +316,7 @@ export const Composer = React.memo(function Composer({
             </Button>
 
             <Input
-              variant="unstyled"
+              background={null}
               value={text}
               onChangeText={(next) => {
                 setPromptText(next);
@@ -326,7 +338,8 @@ export const Composer = React.memo(function Composer({
               }
               multiline
               maxLength={32_000}
-              className="max-h-[140px] min-h-9 px-1.5 py-1.5 text-[15.5px] leading-5.5"
+              containerClassName="flex-1"
+              className="border-0 bg-transparent shadow-none max-h-[140px] min-h-9 px-1.5 py-1.5 text-[15.5px] leading-5.5"
               style={{ textAlignVertical: 'center' }}
             />
 
@@ -340,8 +353,9 @@ export const Composer = React.memo(function Composer({
 
             {running && !canSend ? (
               <Button
-                size="icon-sm"
-                className="bg-destructive-container"
+                variant="danger-soft"
+                size="sm"
+                isIconOnly
                 accessibilityLabel="Stop run"
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -350,13 +364,15 @@ export const Composer = React.memo(function Composer({
               >
                 <Icon
                   as={Square}
-                  className="text-destructive-container-foreground size-4"
+                  className="text-danger-soft-foreground size-4"
                 />
               </Button>
             ) : canSend || dictating ? (
               <Button
-                size="icon-sm"
-                disabled={!canSend}
+                variant="primary"
+                size="sm"
+                isIconOnly
+                isDisabled={!canSend}
                 accessibilityLabel={running ? 'Steer run' : 'Send message'}
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -364,19 +380,17 @@ export const Composer = React.memo(function Composer({
                 }}
               >
                 {sending ? (
-                  <ActivityIndicator
-                    size={16}
-                    colorClassName="text-primary-foreground"
-                  />
+                  <Spinner size="sm" color={accentForeground} />
                 ) : (
-                  <Icon as={ArrowUp} className="text-primary-foreground size-4.5" />
+                  <Icon as={ArrowUp} className="text-accent-foreground size-4.5" />
                 )}
               </Button>
             ) : (
               <Button
                 variant="ghost"
-                size="icon-sm"
-                disabled={dictationConnecting}
+                size="sm"
+                isIconOnly
+                isDisabled={dictationConnecting}
                 accessibilityLabel={
                   dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
                 }
@@ -386,14 +400,14 @@ export const Composer = React.memo(function Composer({
                 }}
               >
                 {dictationConnecting ? (
-                  <ActivityIndicator size={16} colorClassName="text-foreground" />
+                  <Spinner size="sm" />
                 ) : (
                   <Icon as={Mic} className="text-foreground size-4.5" />
                 )}
               </Button>
             )}
           </View>
-        </View>
+        </Surface>
       </GestureDetector>
     </View>
   );

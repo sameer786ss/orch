@@ -1,6 +1,6 @@
 import { RefreshCw, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -8,9 +8,8 @@ import {
   type WebViewMessageEvent,
   type WebViewProps,
 } from 'react-native-webview';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { Button, Spinner, useThemeColor } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useTerminalStore } from '@/data/terminalStore';
 import { useAppTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -149,14 +148,16 @@ export function TerminalPanelContent({
     void connect(workspaceUri, cols, rows, true);
   }, [connect, workspaceUri]);
 
+  const accentColor = useThemeColor('accent');
+
   const statusColorClass =
     status === 'connected'
       ? 'text-success'
       : status === 'error'
-        ? 'text-destructive'
+        ? 'text-danger'
         : status === 'exited'
-          ? 'text-muted-foreground'
-          : 'text-primary';
+          ? 'text-muted'
+          : 'text-accent';
 
   const statusDotClass = statusColorClass.replace(/^text-/, 'bg-');
 
@@ -184,7 +185,7 @@ export function TerminalPanelContent({
       <View className="border-terminal-divider flex-row items-center justify-between border-b px-3.5 py-1.5">
         <View className="flex-row items-center gap-2">
           {status === 'connecting' ? (
-            <ActivityIndicator size={12} colorClassName={statusColorClass} />
+            <Spinner size="sm" color={accentColor} />
           ) : (
             <StatusDot colorClassName={statusDotClass} size={8} />
           )}
@@ -195,7 +196,8 @@ export function TerminalPanelContent({
         <View className="flex-row items-center gap-1">
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="sm"
+            isIconOnly
             accessibilityLabel="Clear terminal"
             onPress={() => {
               clearBuffer();
@@ -208,7 +210,8 @@ export function TerminalPanelContent({
           </Button>
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="sm"
+            isIconOnly
             accessibilityLabel="Reconnect terminal"
             onPress={handleReconnect}
           >
@@ -258,13 +261,13 @@ export function TerminalPanelContent({
           onPress={toggleCtrl}
           className={cn(
             'rounded-lg px-3 py-1.5',
-            ctrlActive ? 'bg-primary' : 'bg-terminal-chip'
+            ctrlActive ? 'bg-accent' : 'bg-terminal-chip',
           )}
         >
           <Text
             className={cn(
               'text-xs font-medium',
-              ctrlActive ? 'text-primary-foreground' : 'text-terminal-foreground'
+              ctrlActive ? 'text-accent-foreground' : 'text-terminal-foreground',
             )}
           >
             Ctrl
@@ -275,13 +278,13 @@ export function TerminalPanelContent({
           onPress={toggleAlt}
           className={cn(
             'rounded-lg px-3 py-1.5',
-            altActive ? 'bg-primary' : 'bg-terminal-chip'
+            altActive ? 'bg-accent' : 'bg-terminal-chip',
           )}
         >
           <Text
             className={cn(
               'text-xs font-medium',
-              altActive ? 'text-primary-foreground' : 'text-terminal-foreground'
+              altActive ? 'text-accent-foreground' : 'text-terminal-foreground',
             )}
           >
             Alt

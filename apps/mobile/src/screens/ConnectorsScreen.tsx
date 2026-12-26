@@ -3,17 +3,20 @@ import { useFocusEffect } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
 import { Check, Puzzle } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, View } from 'react-native';
+import { RefreshControl, Text, View } from 'react-native';
+import {
+  Button,
+  Chip,
+  Spinner,
+  useThemeColor,
+} from 'heroui-native';
 import { showConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
+import { Image } from '@/components/Image';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { CenteredLoader } from '@/components/StatusIndicators';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Image } from '@/components/ui/image';
-import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
-import { cn } from '@/lib/utils';
 
 type ConnectorFilter = 'all' | 'connected';
 
@@ -23,8 +26,8 @@ function ToolkitLogo({ logo }: { logo?: string | null }) {
 
   if (failed) {
     return (
-      <View className="bg-surface-high size-9.5 items-center justify-center rounded-xl">
-        <Icon as={Puzzle} className="text-primary size-5" />
+      <View className="bg-surface-secondary size-9.5 items-center justify-center rounded-xl">
+        <Icon as={Puzzle} className="text-accent size-5" />
       </View>
     );
   }
@@ -34,12 +37,13 @@ function ToolkitLogo({ logo }: { logo?: string | null }) {
       source={{ uri: logo }}
       contentFit="contain"
       onError={() => setFailedLogo(logo)}
-      className="bg-surface-high size-9.5 rounded-xl"
+      className="bg-surface-secondary size-9.5 rounded-xl"
     />
   );
 }
 
 export function ConnectorsScreen() {
+  const accentForeground = useThemeColor('accent-foreground');
   const toolkits = useSessionStore((s) => s.toolkits);
   const toolkitsLoaded = useSessionStore((s) => s.toolkitsLoaded);
   const toolkitsLoading = useSessionStore((s) => s.toolkitsLoading);
@@ -101,8 +105,8 @@ export function ConnectorsScreen() {
           <RefreshControl
             refreshing={toolkitsLoading && toolkits.length > 0}
             onRefresh={() => void loadToolkits()}
-            tintColorClassName="text-primary"
-            colorsClassName="text-primary"
+            tintColorClassName="text-accent"
+            colorsClassName="text-accent"
           />
         }
         ListHeaderComponent={
@@ -116,27 +120,17 @@ export function ConnectorsScreen() {
               ).map((opt) => {
                 const selected = filter === opt.value;
                 return (
-                  <Pressable
+                  <Chip
                     key={opt.value}
+                    size="lg"
+                    variant={selected ? 'primary' : 'secondary'}
+                    color="default"
                     onPress={() => setFilter(opt.value)}
                     accessibilityRole="tab"
                     accessibilityState={{ selected }}
-                    className={cn(
-                      'min-h-9 items-center justify-center rounded-full border px-3.5 py-1.5 active:opacity-80',
-                      selected
-                        ? 'bg-surface-highest border-transparent'
-                        : 'border-input bg-transparent'
-                    )}
                   >
-                    <Text
-                      className={cn(
-                        'text-xs font-medium',
-                        selected ? 'text-foreground' : 'text-muted-foreground'
-                      )}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
+                    <Chip.Label>{opt.label}</Chip.Label>
+                  </Chip>
                 );
               })}
             </View>
@@ -165,7 +159,7 @@ export function ConnectorsScreen() {
                 <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
                   {item.name}
                 </Text>
-                <Text numberOfLines={2} className="text-muted-foreground text-xs">
+                <Text numberOfLines={2} className="text-muted text-xs">
                   {item.description}
                 </Text>
               </View>
@@ -173,27 +167,28 @@ export function ConnectorsScreen() {
               {item.connected ? (
                 <Button
                   variant="secondary"
-                  size="xs"
-                  disabled={disconnecting}
+                  size="sm"
+                  isDisabled={disconnecting}
                   onPress={() => confirmDisconnect(item)}
                 >
                   {disconnecting ? (
-                    <ActivityIndicator size={13} colorClassName="text-secondary-foreground" />
+                    <Spinner size="sm" />
                   ) : (
-                    <Icon as={Check} className="text-secondary-foreground size-3.5" />
+                    <Icon as={Check} className="text-foreground size-3.5" />
                   )}
-                  <Text>Connected</Text>
+                  <Button.Label>Connected</Button.Label>
                 </Button>
               ) : (
                 <Button
-                  size="xs"
-                  disabled={Boolean(connectingToolkit) && !connecting}
+                  variant="primary"
+                  size="sm"
+                  isDisabled={Boolean(connectingToolkit) && !connecting}
                   onPress={() => void connectToolkit(item.slug)}
                 >
                   {connecting ? (
-                    <ActivityIndicator size={13} colorClassName="text-primary-foreground" />
+                    <Spinner size="sm" color={accentForeground} />
                   ) : null}
-                  <Text>Connect</Text>
+                  <Button.Label>Connect</Button.Label>
                 </Button>
               )}
             </View>

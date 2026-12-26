@@ -9,15 +9,13 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button, Card, Spinner, useThemeColor } from 'heroui-native';
 import { showConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { RunsList, type RunsListEntry } from '@/components/RunList';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import { useChatStore } from '@/data/chatStore';
 import { useSessionStore } from '@/data/sessionStore';
 import { GitHubIcon } from '@/icons/BrandSvgs';
@@ -34,6 +32,7 @@ export function WorkspaceScreen() {
   const route = useRoute<RouteProp<RootStackParamList, 'Workspace'>>();
   const { workspaceUri } = route.params;
   const { colors } = useAppTheme();
+  const dangerColor = useThemeColor('danger');
   const insets = useSafeAreaInsets();
 
   const workspaces = useSessionStore((s) => s.workspaces);
@@ -89,21 +88,22 @@ export function WorkspaceScreen() {
         ? () => (
             <Button
               variant="ghost"
-              size="icon-sm"
-              disabled={deleting}
+              size="sm"
+              isIconOnly
+              isDisabled={deleting}
               accessibilityLabel="Delete workspace"
               onPress={confirmDeleteWorkspace}
             >
               {deleting ? (
-                <ActivityIndicator size={18} colorClassName="text-destructive" />
+                <Spinner size="sm" color={dangerColor} />
               ) : (
-                <Icon as={Trash2} className="text-destructive size-5" />
+                <Icon as={Trash2} className="text-danger size-5" />
               )}
             </Button>
           )
         : undefined,
     });
-  }, [navigation, workspace, deleting, confirmDeleteWorkspace]);
+  }, [navigation, workspace, deleting, dangerColor, confirmDeleteWorkspace]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -146,68 +146,70 @@ export function WorkspaceScreen() {
         onRefresh={() => void handleRefresh()}
         header={
           <View className="px-5 pt-1.5">
-            <Card variant="card" className="gap-3.5">
-              <View className="flex-row items-center gap-3">
-                {workspace.repoUrl ? (
-                  <GitHubIcon size={22} color={colors.foreground} />
-                ) : null}
-                <View className="flex-1 gap-0.5">
-                  <Text className="text-foreground text-lg font-semibold">
-                    {workspaceDisplayName(workspace)}
-                  </Text>
-                  <Text numberOfLines={2} className="text-muted-foreground text-xs">
-                    {workspaceSecondaryLabel(workspace)}
-                  </Text>
+            <Card className="rounded-2xl p-4">
+              <Card.Body className="gap-3.5 p-0">
+                <View className="flex-row items-center gap-3">
+                  {workspace.repoUrl ? (
+                    <GitHubIcon size={22} color={colors.foreground} />
+                  ) : null}
+                  <View className="flex-1 gap-0.5">
+                    <Text className="text-foreground text-lg font-semibold">
+                      {workspaceDisplayName(workspace)}
+                    </Text>
+                    <Text numberOfLines={2} className="text-muted text-xs">
+                      {workspaceSecondaryLabel(workspace)}
+                    </Text>
+                  </View>
                 </View>
-              </View>
 
-              <View className="flex-row flex-wrap items-center gap-2">
-                <Button size="sm" onPress={handleNewRun}>
-                  <Icon as={Plus} className="text-primary-foreground size-4" />
-                  <Text>New run</Text>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onPress={() =>
-                    navigation.navigate('Inspector', {
-                      target: { type: 'files', workspaceUri: workspace.workspaceUri },
-                    })
-                  }
-                >
-                  <Icon as={FolderOpen} className="text-muted-foreground size-4" />
-                  <Text>Files</Text>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onPress={() =>
-                    navigation.navigate('Inspector', {
-                      target: { type: 'terminal', workspaceUri: workspace.workspaceUri },
-                    })
-                  }
-                >
-                  <Icon as={Terminal} className="text-muted-foreground size-4" />
-                  <Text>Terminal</Text>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={warming}
-                  onPress={() => void warmWorkspace(workspace.workspaceUri)}
-                >
-                  {warming ? (
-                    <ActivityIndicator size={14} colorClassName="text-muted-foreground" />
-                  ) : (
-                    <Icon as={RefreshCw} className="text-muted-foreground size-4" />
-                  )}
-                  <Text>{warming ? 'Waking…' : 'Wake'}</Text>
-                </Button>
-              </View>
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <Button variant="primary" size="sm" onPress={handleNewRun}>
+                    <Icon as={Plus} className="text-accent-foreground size-4" />
+                    <Button.Label>New run</Button.Label>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onPress={() =>
+                      navigation.navigate('Inspector', {
+                        target: { type: 'files', workspaceUri: workspace.workspaceUri },
+                      })
+                    }
+                  >
+                    <Icon as={FolderOpen} className="text-muted size-4" />
+                    <Button.Label>Files</Button.Label>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onPress={() =>
+                      navigation.navigate('Inspector', {
+                        target: { type: 'terminal', workspaceUri: workspace.workspaceUri },
+                      })
+                    }
+                  >
+                    <Icon as={Terminal} className="text-muted size-4" />
+                    <Button.Label>Terminal</Button.Label>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    isDisabled={warming}
+                    onPress={() => void warmWorkspace(workspace.workspaceUri)}
+                  >
+                    {warming ? (
+                      <Spinner size="sm" />
+                    ) : (
+                      <Icon as={RefreshCw} className="text-muted size-4" />
+                    )}
+                    <Button.Label>{warming ? 'Waking…' : 'Wake'}</Button.Label>
+                  </Button>
+                </View>
+              </Card.Body>
             </Card>
 
             <View className="pt-3 pb-1.5">
-              <Text className="text-muted-foreground text-sm font-semibold">
+              <Text className="text-muted text-sm font-semibold">
                 Runs in this workspace
               </Text>
             </View>

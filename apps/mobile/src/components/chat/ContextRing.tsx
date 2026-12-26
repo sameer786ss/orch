@@ -1,7 +1,7 @@
 import { formatTokens, getClientConstants } from '@orch/api-client/pure';
 import React from 'react';
 import Svg, { Circle } from 'react-native-svg';
-import { Button } from '@/components/ui/button';
+import { Button } from 'heroui-native';
 import { useChatStore } from '@/data/chatStore';
 import { useActiveChatModel } from '@/data/selectors';
 import { useAppTheme } from '@/lib/theme';
@@ -45,7 +45,8 @@ export const ContextRingButton = React.memo(function ContextRingButton({
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="sm"
+      isIconOnly
       accessibilityLabel={label}
       onPress={onPress}
     >

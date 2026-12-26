@@ -1,9 +1,9 @@
 import { Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
-import { Pressable } from 'react-native';
+import { Text } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { PressableFeedback } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 
 export function SwipeToDeleteRow({
   itemKey,
@@ -45,20 +45,20 @@ export function SwipeToDeleteRow({
       dragOffsetFromRight={-18}
       containerStyle={{ borderRadius, overflow: 'hidden' }}
       renderRightActions={(_progress, _drag, swipeable) => (
-        <Pressable
+        <PressableFeedback
           onPress={() => {
             swipeable.close();
             onDelete();
           }}
           accessibilityRole="button"
           accessibilityLabel="Delete"
-          className="bg-destructive-container h-full w-21 items-center justify-center gap-0.5 active:opacity-85"
+          className="bg-danger-soft h-full w-21 items-center justify-center gap-0.5"
         >
-          <Icon as={Trash2} className="text-destructive-container-foreground size-5" />
-          <Text className="text-destructive-container-foreground text-xs font-medium">
+          <Icon as={Trash2} className="text-danger-soft-foreground size-5" />
+          <Text className="text-danger-soft-foreground text-xs font-medium">
             Delete
           </Text>
-        </Pressable>
+        </PressableFeedback>
       )}
     >
       {children}

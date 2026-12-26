@@ -4,11 +4,10 @@ import {
 } from '@orch/api-client/pure';
 import { Wallet } from 'lucide-react-native';
 import React from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
-import { Text } from '@/components/ui/text';
+import { Card } from 'heroui-native';
+import { ProgressBar } from '@/components/ProgressBar';
 import { useSessionStore } from '@/data/sessionStore';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '../EmptyState';
@@ -25,7 +24,7 @@ export function UsageSheet() {
 
   return (
     <View
-      className="bg-popover pt-1.5"
+      className="bg-overlay pt-1.5"
       style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
       <SheetHeader title="Usage & budget" />
@@ -37,34 +36,36 @@ export function UsageSheet() {
             subtitle="Monthly spend and remaining balance will appear once loaded."
           />
         ) : (
-          <Card>
-            <View className="flex-row items-center justify-between gap-3">
-              <View className="flex-1 gap-0.5">
-                <Text className="text-muted-foreground text-xs font-medium">
-                  Monthly budget
-                </Text>
-                <Text className="text-foreground text-xl font-semibold">
-                  {formatUsd(spent)} of {formatUsd(limit)}
-                </Text>
-                <Text className="text-muted-foreground text-xs">
-                  {formatUsd(remaining)} remaining · resets{' '}
-                  {formatBudgetResetDate(budget.monthStart)}
+          <Card className="rounded-2xl p-4">
+            <Card.Body className="gap-3 p-0">
+              <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-1 gap-0.5">
+                  <Text className="text-muted text-xs font-medium">
+                    Monthly budget
+                  </Text>
+                  <Text className="text-foreground text-xl font-semibold">
+                    {formatUsd(spent)} of {formatUsd(limit)}
+                  </Text>
+                  <Text className="text-muted text-xs">
+                    {formatUsd(remaining)} remaining · resets{' '}
+                    {formatBudgetResetDate(budget.monthStart)}
+                  </Text>
+                </View>
+                <Text
+                  className={cn(
+                    'text-base font-semibold tabular-nums',
+                    budget.exceeded ? 'text-danger' : 'text-accent',
+                  )}
+                >
+                  {budgetPct}%
                 </Text>
               </View>
-              <Text
-                className={cn(
-                  'text-base font-semibold tabular-nums',
-                  budget.exceeded ? 'text-destructive' : 'text-primary'
-                )}
-              >
-                {budgetPct}%
-              </Text>
-            </View>
-            <Progress
-              value={budgetPct}
-              className="bg-surface-highest h-1.5"
-              indicatorClassName={budget.exceeded ? 'bg-destructive' : 'bg-primary'}
-            />
+              <ProgressBar
+                value={budgetPct}
+                className="bg-surface-tertiary h-1.5"
+                indicatorClassName={budget.exceeded ? 'bg-danger' : 'bg-accent'}
+              />
+            </Card.Body>
           </Card>
         )}
       </View>

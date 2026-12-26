@@ -1,50 +1,67 @@
 @import 'tailwindcss';
 @import 'uniwind';
+@import 'heroui-native/styles';
 
 @theme {
   --font-mono: 'monaspace_neon_regular';
-  --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 18px;
-  --radius-xl: 22px;
-  --radius-2xl: 28px;
-  --radius-3xl: 32px;
 }
 
 @layer theme {
   :root {
     @variant light {
-      --color-background: #FBF9F7;
-      --color-foreground: #1C1715;
-      --color-card: #F0ECE8;
-      --color-card-foreground: #1C1715;
-      --color-popover: #FFFFFF;
-      --color-popover-foreground: #1C1715;
-      --color-primary: #BF350B;
-      --color-primary-foreground: #FFFFFF;
-      --color-primary-container: #FCE6DD;
-      --color-primary-container-foreground: #A52A06;
-      --color-secondary: #E6E1DC;
-      --color-secondary-foreground: #1C1715;
-      --color-muted: #E6E1DC;
-      --color-muted-foreground: #6B625C;
-      --color-accent: #DBD4CE;
-      --color-destructive: #D3264E;
-      --color-destructive-foreground: #FFFFFF;
-      --color-destructive-container: #FBE3E8;
-      --color-destructive-container-foreground: #B3163D;
-      --color-border: #E6E1DC;
-      --color-input: #C7BFB8;
+      /* HeroUI Native Core Semantic Palette (Warm Stone + Burnt Sienna) */
+      --background: #FBF9F7;
+      --foreground: #1C1715;
 
-      --color-surface: #F0ECE8;
+      --surface: #F0ECE8;
+      --surface-foreground: #1C1715;
+
+      --surface-secondary: #E6E1DC;
+      --surface-secondary-foreground: #1C1715;
+
+      --surface-tertiary: #DBD4CE;
+      --surface-tertiary-foreground: #1C1715;
+
+      --overlay: #FFFFFF;
+      --overlay-foreground: #1C1715;
+      --backdrop: rgba(28, 23, 21, 0.38);
+
+      --muted: #6B625C;
+
+      --default: #E6E1DC;
+      --default-foreground: #1C1715;
+
+      --accent: #BF350B;
+      --accent-foreground: #FFFFFF;
+
+      --field-background: #FFFFFF;
+      --field-foreground: #1C1715;
+      --field-placeholder: #6B625C;
+      --field-border: #C7BFB8;
+
+      --success: #096D3E;
+      --success-foreground: #FFFFFF;
+
+      --warning: #CC3A0E;
+      --warning-foreground: #FFFFFF;
+
+      --danger: #D3264E;
+      --danger-foreground: #FFFFFF;
+
+      --segment: #FFFFFF;
+      --segment-foreground: #1C1715;
+
+      --border: #E6E1DC;
+      --separator: #DBD4CE;
+      --focus: #BF350B;
+      --link: #BF350B;
+
+      /* Orch Domain Tokens */
       --color-surface-low: #FFFFFF;
       --color-surface-high: #E6E1DC;
       --color-surface-highest: #DBD4CE;
       --color-inverse: #1C1715;
       --color-inverse-foreground: #FBF9F7;
-      --color-success: #096D3E;
-      --color-warning: #CC3A0E;
       --color-avatar: #3E6E68;
 
       --color-terminal: #0B0A09;
@@ -60,36 +77,59 @@
     }
 
     @variant dark {
-      --color-background: #0E0D0C;
-      --color-foreground: #F6F3F0;
-      --color-card: #191715;
-      --color-card-foreground: #F6F3F0;
-      --color-popover: #171513;
-      --color-popover-foreground: #F6F3F0;
-      --color-primary: #FC461A;
-      --color-primary-foreground: #190A04;
-      --color-primary-container: #2E1810;
-      --color-primary-container-foreground: #FF8462;
-      --color-secondary: #24211F;
-      --color-secondary-foreground: #F6F3F0;
-      --color-muted: #24211F;
-      --color-muted-foreground: #ADA6A1;
-      --color-accent: #2F2B29;
-      --color-destructive: #FF5C78;
-      --color-destructive-foreground: #2B0A11;
-      --color-destructive-container: #331519;
-      --color-destructive-container-foreground: #FF5C78;
-      --color-border: #24211F;
-      --color-input: #3E3936;
+      /* HeroUI Native Core Semantic Palette (Warm Obsidian + Vibrant Terracotta) */
+      --background: #0E0D0C;
+      --foreground: #F6F3F0;
 
-      --color-surface: #191715;
+      --surface: #191715;
+      --surface-foreground: #F6F3F0;
+
+      --surface-secondary: #24211F;
+      --surface-secondary-foreground: #F6F3F0;
+
+      --surface-tertiary: #2F2B29;
+      --surface-tertiary-foreground: #F6F3F0;
+
+      --overlay: #171513;
+      --overlay-foreground: #F6F3F0;
+      --backdrop: rgba(0, 0, 0, 0.64);
+
+      --muted: #ADA6A1;
+
+      --default: #24211F;
+      --default-foreground: #F6F3F0;
+
+      --accent: #FC461A;
+      --accent-foreground: #190A04;
+
+      --field-background: #171513;
+      --field-foreground: #F6F3F0;
+      --field-placeholder: #ADA6A1;
+      --field-border: #3E3936;
+
+      --success: #46D486;
+      --success-foreground: #052614;
+
+      --warning: #FF8462;
+      --warning-foreground: #190A04;
+
+      --danger: #FF5C78;
+      --danger-foreground: #2B0A11;
+
+      --segment: #2F2B29;
+      --segment-foreground: #F6F3F0;
+
+      --border: #24211F;
+      --separator: #2F2B29;
+      --focus: #FC461A;
+      --link: #FC461A;
+
+      /* Orch Domain Tokens */
       --color-surface-low: #171513;
       --color-surface-high: #24211F;
       --color-surface-highest: #2F2B29;
       --color-inverse: #F6F3F0;
       --color-inverse-foreground: #0E0D0C;
-      --color-success: #46D486;
-      --color-warning: #FF8462;
       --color-avatar: #3E6E68;
 
       --color-terminal: #0B0A09;

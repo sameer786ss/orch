@@ -1,16 +1,8 @@
 import React from 'react';
+import { Modal, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Button, Dialog } from 'heroui-native';
 import { create } from 'zustand';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Text } from '@/components/ui/text';
 
 interface ConfirmDialogOptions {
   title: string;
@@ -42,35 +34,50 @@ export function ConfirmDialogHost() {
   const close = useConfirmDialogStore((s) => s.close);
 
   return (
-    <AlertDialog
-      open={Boolean(current)}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
+    <Modal
+      visible={Boolean(current)}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="fade"
+      onRequestClose={close}
     >
-      {current ? (
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{current.title}</AlertDialogTitle>
-            <AlertDialogDescription>{current.description}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onPress={close}>
-              <Text>{current.cancelLabel ?? 'Cancel'}</Text>
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant={current.destructive ? 'destructive' : 'default'}
-              onPress={() => {
-                const action = current.onConfirm;
-                close();
-                action();
-              }}
-            >
-              <Text>{current.confirmLabel ?? 'Confirm'}</Text>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      ) : null}
-    </AlertDialog>
+      <GestureHandlerRootView className="flex-1">
+        <Dialog
+          isOpen={Boolean(current)}
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          {current ? (
+            <View className="flex-1 items-center justify-center p-5">
+              <Dialog.Overlay />
+              <Dialog.Content className="w-full max-w-sm gap-4">
+                <View className="gap-1.5">
+                  <Dialog.Title>{current.title}</Dialog.Title>
+                  <Dialog.Description>{current.description}</Dialog.Description>
+                </View>
+                <View className="flex-row justify-end gap-2">
+                  <Button variant="outline" size="sm" onPress={close}>
+                    {current.cancelLabel ?? 'Cancel'}
+                  </Button>
+                  <Button
+                    variant={current.destructive ? 'danger' : 'primary'}
+                    size="sm"
+                    onPress={() => {
+                      const action = current.onConfirm;
+                      close();
+                      action();
+                    }}
+                  >
+                    {current.confirmLabel ?? 'Confirm'}
+                  </Button>
+                </View>
+              </Dialog.Content>
+            </View>
+          ) : null}
+        </Dialog>
+      </GestureHandlerRootView>
+    </Modal>
   );
 }

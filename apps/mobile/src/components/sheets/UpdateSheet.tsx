@@ -2,13 +2,11 @@ import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Download, RefreshCw } from 'lucide-react-native';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Progress } from '@/components/ui/progress';
-import { Text } from '@/components/ui/text';
+import { Button, Card, Spinner, useThemeColor } from 'heroui-native';
+import { Icon } from '@/components/Icon';
+import { ProgressBar } from '@/components/ProgressBar';
 import { useUpdateStore } from '@/data/updateStore';
 import type { RootStackParamList } from '@/navigation/types';
 import { formatBytes } from '@/utils/formatting';
@@ -19,6 +17,7 @@ export function UpdateSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  const accentForeground = useThemeColor('accent-foreground');
   const status = useUpdateStore((s) => s.status);
   const manifest = useUpdateStore((s) => s.manifest);
   const downloadedBytes = useUpdateStore((s) => s.downloadedBytes);
@@ -52,7 +51,7 @@ export function UpdateSheet() {
 
   return (
     <View
-      className="bg-popover pt-1.5"
+      className="bg-overlay pt-1.5"
       style={{ paddingBottom: Math.max(20, insets.bottom + 14) }}
     >
       <SheetHeader
@@ -63,17 +62,19 @@ export function UpdateSheet() {
         {error ? <NoticeBanner message={error} tone="error" /> : null}
 
         {status === 'downloading' ? (
-          <Card padding="compact" className="rounded-2xl">
-            <View className="w-full flex-row items-center justify-between">
-              <Text className="text-foreground text-xs font-medium">
-                Downloading APK…
-              </Text>
-              <Text className="text-muted-foreground text-xs">
-                {formatBytes(downloadedBytes)} /{' '}
-                {formatBytes(totalBytes || manifest.sizeBytes)}
-              </Text>
-            </View>
-            <Progress value={progressPct} className="bg-surface-highest h-1.5" />
+          <Card className="rounded-2xl p-3.5">
+            <Card.Body className="gap-2 p-0">
+              <View className="w-full flex-row items-center justify-between">
+                <Text className="text-foreground text-xs font-medium">
+                  Downloading APK…
+                </Text>
+                <Text className="text-muted text-xs">
+                  {formatBytes(downloadedBytes)} /{' '}
+                  {formatBytes(totalBytes || manifest.sizeBytes)}
+                </Text>
+              </View>
+              <ProgressBar value={progressPct} className="bg-surface-tertiary h-1.5" />
+            </Card.Body>
           </Card>
         ) : null}
 
@@ -87,37 +88,38 @@ export function UpdateSheet() {
         <View className="flex-row justify-end gap-2">
           {!busy ? (
             <Button variant="ghost" onPress={handleDismiss}>
-              <Text className="text-primary">Later</Text>
+              <Button.Label className="text-accent">Later</Button.Label>
             </Button>
           ) : null}
 
           {status === 'ready' || status === 'needs_permission' ? (
-            <Button onPress={() => void triggerInstall()}>
-              <Icon as={Download} className="text-primary-foreground size-4" />
-              <Text>Install update</Text>
+            <Button variant="primary" onPress={() => void triggerInstall()}>
+              <Icon as={Download} className="text-accent-foreground size-4" />
+              <Button.Label>Install update</Button.Label>
             </Button>
           ) : status === 'error' ? (
-            <Button onPress={() => void retry()}>
-              <Icon as={RefreshCw} className="text-primary-foreground size-4" />
-              <Text>Retry</Text>
+            <Button variant="primary" onPress={() => void retry()}>
+              <Icon as={RefreshCw} className="text-accent-foreground size-4" />
+              <Button.Label>Retry</Button.Label>
             </Button>
           ) : (
             <Button
-              disabled={busy}
+              variant="primary"
+              isDisabled={busy}
               onPress={() => void startDownload(false)}
             >
               {busy ? (
-                <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+                <Spinner size="sm" color={accentForeground} />
               ) : (
-                <Icon as={Download} className="text-primary-foreground size-4" />
+                <Icon as={Download} className="text-accent-foreground size-4" />
               )}
-              <Text>
+              <Button.Label>
                 {status === 'downloading'
                   ? 'Downloading…'
                   : status === 'installing'
                     ? 'Installing…'
                     : 'Download & install'}
-              </Text>
+              </Button.Label>
             </Button>
           )}
         </View>

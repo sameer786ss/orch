@@ -4,15 +4,14 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import { ArrowLeft, Terminal, X } from 'lucide-react-native';
 import React, { useLayoutEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button } from 'heroui-native';
 import { ArtifactPanelContent } from '@/components/ArtifactPanelContent';
+import { Icon } from '@/components/Icon';
 import { WorkPanelContent } from '@/components/chat/WorkPanelContent';
 import { FilesPanelContent } from '@/components/sheets/FilesPanelContent';
 import { TerminalPanelContent } from '@/components/sheets/TerminalPanelContent';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import { useChatStore } from '@/data/chatStore';
 import { resolveChatWorkspaceUriSnapshot } from '@/data/selectors';
 import { useSessionStore } from '@/data/sessionStore';
@@ -153,7 +152,8 @@ export function DockedInspectorPane({
         {canGoBack ? (
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="sm"
+            isIconOnly
             accessibilityLabel="Back in inspector"
             onPress={onBack}
           >
@@ -161,7 +161,7 @@ export function DockedInspectorPane({
               as={ArrowLeft}
               className={cn(
                 'size-4.5',
-                isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+                isTerminal ? 'text-terminal-foreground' : 'text-foreground',
               )}
             />
           </Button>
@@ -171,7 +171,7 @@ export function DockedInspectorPane({
             numberOfLines={1}
             className={cn(
               'text-[15px] font-semibold',
-              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground',
             )}
           >
             {meta.title}
@@ -181,7 +181,7 @@ export function DockedInspectorPane({
               numberOfLines={1}
               className={cn(
                 'text-xs',
-                isTerminal ? 'text-terminal-muted' : 'text-muted-foreground'
+                isTerminal ? 'text-terminal-muted' : 'text-muted',
               )}
             >
               {meta.subtitle}
@@ -190,7 +190,8 @@ export function DockedInspectorPane({
         </View>
         <Button
           variant="ghost"
-          size="icon-xs"
+          size="sm"
+          isIconOnly
           accessibilityLabel="Close panel"
           onPress={onClose}
         >
@@ -198,7 +199,7 @@ export function DockedInspectorPane({
             as={X}
             className={cn(
               'size-4.5',
-              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground',
             )}
           />
         </Button>
@@ -257,7 +258,7 @@ export function InspectorScreen() {
             numberOfLines={1}
             className={cn(
               'text-base font-semibold',
-              isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+              isTerminal ? 'text-terminal-foreground' : 'text-foreground',
             )}
           >
             {title}
@@ -267,7 +268,7 @@ export function InspectorScreen() {
               numberOfLines={1}
               className={cn(
                 'text-xs',
-                isTerminal ? 'text-terminal-muted' : 'text-muted-foreground'
+                isTerminal ? 'text-terminal-muted' : 'text-muted',
               )}
             >
               {subtitle}
@@ -280,7 +281,8 @@ export function InspectorScreen() {
           ? () => (
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="sm"
+                isIconOnly
                 accessibilityLabel="Sandbox terminal"
                 onPress={() =>
                   navigation.push('Inspector', {
@@ -295,7 +297,7 @@ export function InspectorScreen() {
                   as={Terminal}
                   className={cn(
                     'size-5',
-                    isTerminal ? 'text-terminal-foreground' : 'text-foreground'
+                    isTerminal ? 'text-terminal-foreground' : 'text-foreground',
                   )}
                 />
               </Button>

@@ -1,8 +1,8 @@
-import { AlertCircle, AlertTriangle, Info, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import React from 'react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import { Text } from '@/components/ui/text';
+import { Alert, Button } from 'heroui-native';
+import { Icon } from '@/components/Icon';
+import { cn } from '@/lib/utils';
 
 export function NoticeBanner({
   message,
@@ -19,23 +19,24 @@ export function NoticeBanner({
   onAction?: () => void;
   className?: string;
 }) {
-  const variant =
-    tone === 'error' ? 'destructive' : tone === 'warning' ? 'warning' : 'default';
-  const resolvedIcon =
-    icon ?? (tone === 'error' ? AlertCircle : tone === 'warning' ? AlertTriangle : Info);
+  const status =
+    tone === 'error' ? 'danger' : tone === 'warning' ? 'warning' : 'default';
 
   return (
-    <Alert
-      icon={resolvedIcon}
-      variant={variant}
-      className={className}
-    >
-      <AlertDescription className="flex-1">{message}</AlertDescription>
-      {actionLabel && onAction ? (
-        <Button variant="ghost" size="xs" onPress={onAction}>
-          <Text className="text-primary font-semibold">{actionLabel}</Text>
-        </Button>
-      ) : null}
+    <Alert status={status} className={cn('items-center', className)}>
+      <Alert.Indicator>
+        {icon ? <Icon as={icon} className="size-4.5" /> : undefined}
+      </Alert.Indicator>
+      <Alert.Content className="flex-1 flex-row items-center gap-2">
+        <Alert.Description className="flex-1">{message}</Alert.Description>
+        {actionLabel && onAction ? (
+          <Button variant="ghost" size="sm" onPress={onAction}>
+            <Button.Label className="text-accent font-semibold">
+              {actionLabel}
+            </Button.Label>
+          </Button>
+        ) : null}
+      </Alert.Content>
     </Alert>
   );
 }

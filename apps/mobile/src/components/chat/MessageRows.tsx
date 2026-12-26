@@ -2,17 +2,12 @@ import {
   formatDurationSeconds,
   formatTokens,
 } from '@orch/api-client/pure';
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Pressable, View } from 'react-native';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { Icon } from '@/components/ui/icon';
-import { Image } from '@/components/ui/image';
-import { Text } from '@/components/ui/text';
+import { Pressable, Text, View } from 'react-native';
+import { Accordion, PressableFeedback, Surface } from 'heroui-native';
+import { Icon } from '@/components/Icon';
+import { Image } from '@/components/Image';
 import {
   MAX_WORKED_FILE_CHIPS,
   USER_MESSAGE_COLLAPSED_LINES,
@@ -38,7 +33,7 @@ function LiveElapsed({ startedAt }: { startedAt: number }) {
   const label = formatDurationSeconds(Math.max(0, nowMs - startedAt), true);
   if (!label) return null;
   return (
-    <Text className="text-muted-foreground text-xs font-medium tabular-nums">
+    <Text className="text-muted text-xs font-medium tabular-nums">
       {label}
     </Text>
   );
@@ -62,17 +57,20 @@ const UserBubble = React.memo(function UserBubble({
 
   return (
     <View className={cn('my-1.5 items-end px-5', pending && 'opacity-78')}>
-      <View className="bg-surface-high max-w-[88%] gap-2 rounded-3xl px-4 py-2.5">
+      <Surface
+        variant="secondary"
+        className="max-w-[88%] gap-2 rounded-3xl px-4 py-2.5"
+      >
         {attachments.length > 0 ? (
           <View className="flex-row flex-wrap gap-1.5">
             {attachments.map((att, idx) => {
               const isImg = att.mime.startsWith('image/');
               return (
-                <Pressable
+                <PressableFeedback
                   key={`${att.name}:${idx}`}
-                  disabled={!onOpenAttachment}
+                  isDisabled={!onOpenAttachment}
                   onPress={() => onOpenAttachment?.(att)}
-                  className="bg-surface-highest max-w-[200px] flex-row items-center gap-1.5 overflow-hidden rounded-lg px-2 py-1 active:opacity-80"
+                  className="bg-surface-tertiary max-w-[200px] flex-row items-center gap-1.5 overflow-hidden rounded-lg px-2 py-1"
                 >
                   {isImg ? (
                     <Image
@@ -86,7 +84,7 @@ const UserBubble = React.memo(function UserBubble({
                   <Text numberOfLines={1} className="text-foreground text-xs font-medium">
                     {att.name}
                   </Text>
-                </Pressable>
+                </PressableFeedback>
               );
             })}
           </View>
@@ -105,14 +103,14 @@ const UserBubble = React.memo(function UserBubble({
             </Text>
             {needsCollapse ? (
               <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={6}>
-                <Text className="text-primary text-xs font-semibold">
+                <Text className="text-accent text-xs font-semibold">
                   {expanded ? 'Show less' : 'Show more'}
                 </Text>
               </Pressable>
             ) : null}
           </>
         ) : null}
-      </View>
+      </Surface>
     </View>
   );
 });
@@ -142,16 +140,16 @@ const WorkSummaryRow = React.memo(function WorkSummaryRow({
   const overflowCount = Math.max(0, changedFiles.length - MAX_WORKED_FILE_CHIPS);
 
   const indicatorColorClass = live
-    ? 'text-primary'
+    ? 'text-accent'
     : hasFailure
-      ? 'text-destructive'
-      : 'text-muted-foreground';
+      ? 'text-danger'
+      : 'text-muted';
 
   return (
     <View className="my-1 gap-1.5 px-5">
-      <Pressable
+      <PressableFeedback
         onPress={() => onOpenWorkPanel(runId, blockId)}
-        className="flex-row items-center gap-2 rounded-lg py-1 active:opacity-75"
+        className="flex-row items-center gap-2 rounded-lg py-1"
       >
         <RunStatusIndicator
           running={live}
@@ -162,38 +160,38 @@ const WorkSummaryRow = React.memo(function WorkSummaryRow({
           numberOfLines={1}
           className={cn(
             'flex-1 text-xs font-medium',
-            live ? 'text-foreground' : 'text-muted-foreground'
+            live ? 'text-foreground' : 'text-muted',
           )}
         >
           {statusText}
         </Text>
         {live ? <LiveElapsed startedAt={startedAt} /> : null}
-        <Icon as={ChevronRight} className="text-muted-foreground size-4" />
-      </Pressable>
+        <Icon as={ChevronRight} className="text-muted size-4" />
+      </PressableFeedback>
 
       {changedFiles.length > 0 ? (
         <View className="flex-row flex-wrap gap-1.5 pl-6.5">
           {visibleFiles.map((f) => (
-            <Pressable
+            <PressableFeedback
               key={f.fullPath}
               onPress={() => onOpenFile(f.fullPath, f.label)}
-              className="border-border bg-card max-w-[190px] flex-row items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 active:opacity-80"
+              className="border-border bg-surface max-w-[190px] flex-row items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1"
             >
               <FileIcon name={f.label} size={15} />
               <Text numberOfLines={1} className="text-foreground text-xs font-medium">
                 {f.label}
               </Text>
-            </Pressable>
+            </PressableFeedback>
           ))}
           {overflowCount > 0 ? (
-            <Pressable
+            <PressableFeedback
               onPress={() => onOpenWorkPanel(runId, blockId)}
-              className="border-border bg-card flex-row items-center rounded-lg border px-2 py-1 active:opacity-80"
+              className="border-border bg-surface flex-row items-center rounded-lg border px-2 py-1"
             >
-              <Text className="text-muted-foreground text-xs font-medium">
+              <Text className="text-muted text-xs font-medium">
                 +{overflowCount}
               </Text>
-            </Pressable>
+            </PressableFeedback>
           ) : null}
         </View>
       ) : null}
@@ -212,44 +210,51 @@ const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
   const afterStr =
     block.tokensAfter != null ? formatTokens(block.tokensAfter) : '…';
 
-  return (
-    <Collapsible
-      open={expanded && Boolean(block.summary)}
-      onOpenChange={(next) => {
-        if (block.summary) setExpanded(next);
-      }}
-      className="border-border bg-card mx-5 my-1 overflow-hidden rounded-xl border px-3 py-2"
-    >
-      <CollapsibleTrigger asChild disabled={!block.summary}>
-        <Pressable className="flex-row items-center gap-2 active:opacity-80">
-          <RunStatusIndicator
-            running={running}
-            colorClassName={running ? 'text-primary' : 'text-muted-foreground'}
-            size={14}
-          />
-          <Text
-            numberOfLines={1}
-            className="text-muted-foreground flex-1 text-xs font-medium"
-          >
-            {running
-              ? 'Compacting context…'
-              : `Context compacted · ${beforeStr} → ${afterStr}`}
-          </Text>
-          {block.summary ? (
-            <Icon
-              as={expanded ? ChevronUp : ChevronDown}
-              className="text-muted-foreground size-4.5"
-            />
-          ) : null}
-        </Pressable>
-      </CollapsibleTrigger>
+  const headerRow = (
+    <View className="flex-1 flex-row items-center gap-2">
+      <RunStatusIndicator
+        running={running}
+        colorClassName={running ? 'text-accent' : 'text-muted'}
+        size={14}
+      />
+      <Text
+        numberOfLines={1}
+        className="text-muted flex-1 text-xs font-medium"
+      >
+        {running
+          ? 'Compacting context…'
+          : `Context compacted · ${beforeStr} → ${afterStr}`}
+      </Text>
+    </View>
+  );
 
-      {block.summary ? (
-        <CollapsibleContent className="pt-2">
+  if (!block.summary) {
+    return (
+      <Surface className="border-border mx-5 my-1 rounded-xl border px-3 py-2">
+        {headerRow}
+      </Surface>
+    );
+  }
+
+  return (
+    <Accordion
+      variant="surface"
+      selectionMode="single"
+      hideSeparator
+      value={expanded ? block.id : undefined}
+      onValueChange={(next: string | undefined) => setExpanded(next === block.id)}
+      className="border-border mx-5 my-1 rounded-xl border"
+    >
+      <Accordion.Item value={block.id}>
+        <Accordion.Trigger className="px-3 py-2">
+          {headerRow}
+          <Accordion.Indicator />
+        </Accordion.Trigger>
+        <Accordion.Content className="px-3 pb-2.5 pt-1">
           <ChatMarkdown markdown={block.summary} />
-        </CollapsibleContent>
-      ) : null}
-    </Collapsible>
+        </Accordion.Content>
+      </Accordion.Item>
+    </Accordion>
   );
 });
 
@@ -312,8 +317,8 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
     case 'pending':
       return (
         <View className="flex-row items-center gap-2 px-5 py-2">
-          <RunStatusIndicator running colorClassName="text-primary" size={15} />
-          <Text className="text-muted-foreground text-xs font-medium">
+          <RunStatusIndicator running colorClassName="text-accent" size={15} />
+          <Text className="text-muted text-xs font-medium">
             {row.label}
           </Text>
         </View>
@@ -324,7 +329,7 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
         <View className="flex-row items-center gap-2 px-4.5 pt-0.5 pb-2.5">
           <CopyButton text={row.turnText} accessibilityLabel="Copy response" />
           {clock ? (
-            <Text className="text-muted-foreground text-xs">{clock}</Text>
+            <Text className="text-muted text-xs">{clock}</Text>
           ) : null}
         </View>
       );

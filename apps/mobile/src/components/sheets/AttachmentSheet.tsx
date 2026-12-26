@@ -9,12 +9,10 @@ import {
   Image as ImageIcon,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Separator } from '@/components/ui/separator';
-import { Text } from '@/components/ui/text';
+import { ListGroup, PressableFeedback, Separator } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useChatStore } from '@/data/chatStore';
 import { useActiveChatModel } from '@/data/selectors';
 import { useSessionStore } from '@/data/sessionStore';
@@ -146,7 +144,7 @@ export function AttachmentSheet() {
 
   return (
     <View
-      className="bg-popover pt-1.5"
+      className="bg-overlay pt-1.5"
       style={{ paddingBottom: Math.max(20, insets.bottom + 12) }}
     >
       <SheetHeader title="Add to prompt" />
@@ -162,33 +160,33 @@ export function AttachmentSheet() {
         ) : null}
 
         <View className="flex-row gap-2.5">
-          <Pressable
+          <PressableFeedback
             onPress={() => void handleCamera()}
             accessibilityRole="button"
             accessibilityLabel="Take photo with camera"
             accessibilityState={{ disabled: !supportsImages }}
             className={cn(
-              'bg-surface-high flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5 active:opacity-85',
-              !supportsImages && 'opacity-45'
+              'bg-surface-secondary flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5',
+              !supportsImages && 'opacity-45',
             )}
           >
             <CameraIcon size={26} color={colors.primary} />
             <Text className="text-foreground text-[15px] font-semibold">Camera</Text>
-          </Pressable>
+          </PressableFeedback>
 
-          <Pressable
+          <PressableFeedback
             onPress={() => void handlePhotos()}
             accessibilityRole="button"
             accessibilityLabel="Choose photos from library"
             accessibilityState={{ disabled: !supportsImages }}
             className={cn(
-              'bg-surface-high flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5 active:opacity-85',
-              !supportsImages && 'opacity-45'
+              'bg-surface-secondary flex-1 items-center justify-center gap-2 overflow-hidden rounded-2xl py-4.5',
+              !supportsImages && 'opacity-45',
             )}
           >
             <Icon as={ImageIcon} className="text-warning size-6.5" />
             <Text className="text-foreground text-[15px] font-semibold">Photos</Text>
-          </Pressable>
+          </PressableFeedback>
         </View>
 
         {!supportsImages ? (
@@ -198,45 +196,47 @@ export function AttachmentSheet() {
           />
         ) : null}
 
-        <Card padding="none" className="rounded-2xl">
-          <Pressable
+        <ListGroup className="rounded-2xl">
+          <ListGroup.Item
             onPress={() => void handleFiles()}
             accessibilityRole="button"
-            className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-85"
           >
-            <Icon as={FileText} className="text-success size-5.5" />
-            <View className="flex-1 gap-0.5">
-              <Text className="text-foreground text-[15px] font-semibold">
-                Device files
-              </Text>
-              <Text className="text-muted-foreground text-xs">
+            <ListGroup.ItemPrefix>
+              <Icon as={FileText} className="text-success size-5.5" />
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle>Device files</ListGroup.ItemTitle>
+              <ListGroup.ItemDescription>
                 Documents, code, PDFs, or archives
-              </Text>
-            </View>
-            <Icon as={ChevronRight} className="text-muted-foreground size-5" />
-          </Pressable>
+              </ListGroup.ItemDescription>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ChevronRight} className="text-muted size-5" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
 
           <Separator />
 
-          <Pressable
+          <ListGroup.Item
             onPress={() => navigation.replace('ModelSheet')}
             accessibilityRole="button"
             accessibilityLabel={`Model ${modelLabel}`}
-            className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-85"
           >
-            <Icon as={Cpu} className="text-primary size-5.5" />
-            <View className="flex-1 gap-0.5">
-              <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
-                {modelLabel}
-              </Text>
-              <Text numberOfLines={1} className="text-muted-foreground text-xs">
+            <ListGroup.ItemPrefix>
+              <Icon as={Cpu} className="text-accent size-5.5" />
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle numberOfLines={1}>{modelLabel}</ListGroup.ItemTitle>
+              <ListGroup.ItemDescription numberOfLines={1}>
                 {model?.provider ? `${model.provider} · ` : ''}
                 {thinkingLabel} reasoning
-              </Text>
-            </View>
-            <Icon as={ChevronRight} className="text-muted-foreground size-5" />
-          </Pressable>
-        </Card>
+              </ListGroup.ItemDescription>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ChevronRight} className="text-muted size-5" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
+        </ListGroup>
       </View>
     </View>
   );

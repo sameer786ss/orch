@@ -1,25 +1,38 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import { Spinner, useThemeColor } from 'heroui-native';
 import { cn } from '@/lib/utils';
 
 export function CenteredLoader({
-  size = 28,
-  colorClassName = 'text-primary',
+  size = 'lg',
+  colorClassName,
   className,
 }: {
-  size?: number;
+  size?: 'sm' | 'md' | 'lg' | number;
   colorClassName?: string;
   className?: string;
 }) {
+  const accentColor = useThemeColor('accent');
+  const resolvedSize =
+    typeof size === 'number' ? (size <= 18 ? 'sm' : size <= 24 ? 'md' : 'lg') : size;
+
   return (
     <View className={cn('flex-1 items-center justify-center p-6', className)}>
-      <ActivityIndicator size={size} colorClassName={colorClassName} animating />
+      {colorClassName ? (
+        <ActivityIndicator
+          size={typeof size === 'number' ? size : resolvedSize === 'lg' ? 28 : 20}
+          colorClassName={colorClassName}
+          animating
+        />
+      ) : (
+        <Spinner size={resolvedSize} color={accentColor} />
+      )}
     </View>
   );
 }
 
 export function StatusDot({
-  colorClassName = 'bg-primary',
+  colorClassName = 'bg-accent',
   size = 8,
   className,
 }: {
@@ -44,13 +57,15 @@ export function RunStatusIndicator({
   colorClassName: string;
   size?: number;
 }) {
+  const accentColor = useThemeColor('accent');
+
   return (
     <View
       className="items-center justify-center"
       style={{ width: size, height: size }}
     >
       {running ? (
-        <ActivityIndicator size={size - 2} colorClassName={colorClassName} animating />
+        <Spinner size="sm" color={colorClassName.includes('accent') ? accentColor : 'default'} />
       ) : (
         <View
           className={cn('size-2 rounded-full', colorClassName.replace(/^text-/, 'bg-'))}

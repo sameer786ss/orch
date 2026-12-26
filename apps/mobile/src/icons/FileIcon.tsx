@@ -4,7 +4,7 @@ import { FileText, Presentation, Table2, type LucideIcon } from 'lucide-react-na
 import React, { useMemo } from 'react';
 import type { ImageStyle, StyleProp } from 'react-native';
 import symbolIndex from '../../assets/symbols/index.json';
-import { Icon } from '@/components/ui/icon';
+import { Icon } from '@/components/Icon';
 
 interface SymbolIconIndex {
   fileNames: Record<string, string>;

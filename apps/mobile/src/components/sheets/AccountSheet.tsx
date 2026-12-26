@@ -14,15 +14,19 @@ import {
   Sun,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  Button,
+  Card,
+  ListGroup,
+  Separator,
+  Spinner,
+  Tabs,
+  useThemeColor,
+} from 'heroui-native';
 import { OrchNative } from '../../../modules/orch-native';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Separator } from '@/components/ui/separator';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Text } from '@/components/ui/text';
+import { Icon } from '@/components/Icon';
 import { useAuthStore } from '@/data/authStore';
 import { useSessionStore } from '@/data/sessionStore';
 import { useUpdateStore } from '@/data/updateStore';
@@ -39,6 +43,7 @@ export function AccountSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  const accentColor = useThemeColor('accent');
 
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
@@ -111,7 +116,7 @@ export function AccountSheet() {
 
   return (
     <ScrollView
-      className="bg-popover flex-1"
+      className="bg-overlay flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
@@ -120,34 +125,38 @@ export function AccountSheet() {
     >
       <SheetHeader title="Account" />
       <View className="gap-4 px-5">
-        <Card padding="compact" className="flex-row items-center gap-3">
-          <UserAvatar
-            photoUrl={photoUrl}
-            name={displayName}
-            email={email}
-            size={46}
-          />
-          <View className="flex-1 gap-0.5">
-            <Text numberOfLines={1} className="text-foreground text-base font-semibold">
-              {displayName}
-            </Text>
-            {email ? (
-              <Text numberOfLines={1} className="text-muted-foreground text-xs">
-                {email}
+        <Card className="rounded-2xl p-3.5">
+          <Card.Body className="flex-row items-center gap-3 p-0">
+            <UserAvatar
+              photoUrl={photoUrl}
+              name={displayName}
+              email={email}
+              size={46}
+            />
+            <View className="flex-1 gap-0.5">
+              <Text numberOfLines={1} className="text-foreground text-base font-semibold">
+                {displayName}
               </Text>
-            ) : null}
-          </View>
+              {email ? (
+                <Text numberOfLines={1} className="text-muted text-xs">
+                  {email}
+                </Text>
+              ) : null}
+            </View>
+          </Card.Body>
         </Card>
 
         <View className="gap-2">
-          <Text className="text-muted-foreground text-xs font-medium">
+          <Text className="text-muted text-xs font-medium">
             Appearance
           </Text>
           <Tabs
+            variant="primary"
             value={themeMode}
             onValueChange={(next) => void setThemeMode(next as ThemeMode)}
           >
-            <TabsList>
+            <Tabs.List className="w-full">
+              <Tabs.Indicator />
               {(
                 [
                   { value: 'system', label: 'Auto', icon: Monitor },
@@ -157,95 +166,99 @@ export function AccountSheet() {
               ).map((opt) => {
                 const active = themeMode === opt.value;
                 return (
-                  <TabsTrigger key={opt.value} value={opt.value}>
+                  <Tabs.Trigger
+                    key={opt.value}
+                    value={opt.value}
+                    className="flex-1 flex-row gap-1.5"
+                  >
                     <Icon
                       as={opt.icon}
                       className={cn(
                         'size-4',
-                        active
-                          ? 'text-primary-container-foreground'
-                          : 'text-muted-foreground'
+                        active ? 'text-accent' : 'text-muted',
                       )}
                     />
-                    <Text>{opt.label}</Text>
-                  </TabsTrigger>
+                    <Tabs.Label>{opt.label}</Tabs.Label>
+                  </Tabs.Trigger>
                 );
               })}
-            </TabsList>
+            </Tabs.List>
           </Tabs>
         </View>
 
-        <Card padding="none">
-          <Pressable
-            onPress={() => navigation.replace('UsageSheet')}
-            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-          >
-            <Icon as={Cpu} className="text-foreground size-5" />
-            <Text className="text-foreground flex-1 text-[15.5px]">
-              Usage & budget
-            </Text>
-            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-          </Pressable>
+        <ListGroup className="rounded-2xl">
+          <ListGroup.Item onPress={() => navigation.replace('UsageSheet')}>
+            <ListGroup.ItemPrefix>
+              <Icon as={Cpu} className="text-foreground size-5" />
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle>Usage & budget</ListGroup.ItemTitle>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ChevronRight} className="text-muted size-4.5" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
 
           <Separator />
 
-          <Pressable
-            onPress={() => navigation.replace('ToolRulesSheet')}
-            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-          >
-            <Icon as={Shield} className="text-foreground size-5" />
-            <Text className="text-foreground flex-1 text-[15.5px]">
-              Tool approval rules
-            </Text>
-            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-          </Pressable>
+          <ListGroup.Item onPress={() => navigation.replace('ToolRulesSheet')}>
+            <ListGroup.ItemPrefix>
+              <Icon as={Shield} className="text-foreground size-5" />
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle>Tool approval rules</ListGroup.ItemTitle>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ChevronRight} className="text-muted size-4.5" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
 
           <Separator />
 
-          <Pressable
-            onPress={() => OrchNative.openAppNotificationSettings()}
-            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
-          >
-            <Icon as={Bell} className="text-foreground size-5" />
-            <Text className="text-foreground flex-1 text-[15.5px]">
-              Notifications
-            </Text>
-            <Icon as={ExternalLink} className="text-muted-foreground size-4" />
-          </Pressable>
+          <ListGroup.Item onPress={() => OrchNative.openAppNotificationSettings()}>
+            <ListGroup.ItemPrefix>
+              <Icon as={Bell} className="text-foreground size-5" />
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle>Notifications</ListGroup.ItemTitle>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ExternalLink} className="text-muted size-4" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
 
           <Separator />
 
-          <Pressable
+          <ListGroup.Item
             onPress={() => void handleUpdatesPress()}
             disabled={checkingUpdates}
-            className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
           >
-            {checkingUpdates ? (
-              <ActivityIndicator size={18} colorClassName="text-primary" />
-            ) : (
-              <Icon
-                as={Download}
-                className={cn(
-                  'size-5',
-                  manifest ? 'text-primary' : 'text-foreground'
-                )}
-              />
-            )}
-            <Text
-              className={cn(
-                'flex-1 text-[15.5px]',
-                manifest ? 'text-primary font-medium' : 'text-foreground'
+            <ListGroup.ItemPrefix>
+              {checkingUpdates ? (
+                <Spinner size="sm" color={accentColor} />
+              ) : (
+                <Icon
+                  as={Download}
+                  className={cn('size-5', manifest ? 'text-accent' : 'text-foreground')}
+                />
               )}
-            >
-              {checkingUpdates
-                ? 'Checking for updates…'
-                : manifest
-                  ? `Update available (${manifest.versionName})`
-                  : 'Check for updates'}
-            </Text>
-            <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-          </Pressable>
-        </Card>
+            </ListGroup.ItemPrefix>
+            <ListGroup.ItemContent>
+              <ListGroup.ItemTitle
+                className={manifest ? 'text-accent font-medium' : undefined}
+              >
+                {checkingUpdates
+                  ? 'Checking for updates…'
+                  : manifest
+                    ? `Update available (${manifest.versionName})`
+                    : 'Check for updates'}
+              </ListGroup.ItemTitle>
+            </ListGroup.ItemContent>
+            <ListGroup.ItemSuffix>
+              <Icon as={ChevronRight} className="text-muted size-4.5" />
+            </ListGroup.ItemSuffix>
+          </ListGroup.Item>
+        </ListGroup>
 
         {updateNotice ? (
           <NoticeBanner
@@ -258,22 +271,23 @@ export function AccountSheet() {
 
         <Button
           variant="outline"
-          className="h-11 w-full"
+          size="md"
+          className="w-full"
           onPress={handleRequestSignOut}
         >
           <Icon as={LogOut} className="text-foreground size-4.5" />
-          <Text>Sign out</Text>
+          <Button.Label>Sign out</Button.Label>
         </Button>
 
         <View className="items-center gap-1 pt-0.5">
-          <Text className="text-muted-foreground text-xs">{versionLabel}</Text>
+          <Text className="text-muted text-xs">{versionLabel}</Text>
           <View className="flex-row items-center gap-2">
             <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
-              <Text className="text-muted-foreground text-xs underline">Terms</Text>
+              <Text className="text-muted text-xs underline">Terms</Text>
             </Pressable>
-            <Text className="text-muted-foreground text-xs">·</Text>
+            <Text className="text-muted text-xs">·</Text>
             <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
-              <Text className="text-muted-foreground text-xs underline">Privacy</Text>
+              <Text className="text-muted text-xs underline">Privacy</Text>
             </Pressable>
           </View>
         </View>

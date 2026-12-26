@@ -3,14 +3,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   Text as RNText,
+  Text,
   View,
   type ImageStyle,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
 import { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
-import { Image } from '@/components/ui/image';
-import { Text } from '@/components/ui/text';
+import { Image } from '@/components/Image';
 import { FONT_MONO, useAppTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { openExternalUri } from '@/utils/formatting';
@@ -149,7 +149,7 @@ class OrchMarkdownRenderer extends Renderer {
     return (
       <View
         key={this.getKey()}
-        className="border-primary bg-surface-low gap-2 rounded-xs border-l-[3px] px-3 py-2"
+        className="border-accent bg-surface-low gap-2 rounded-xs border-l-[3px] px-3 py-2"
       >
         {children}
       </View>
@@ -198,7 +198,7 @@ class OrchMarkdownRenderer extends Renderer {
           <View key={idx} className="flex-row items-start gap-1.5 pl-1">
             <Text
               className={cn(
-                'text-muted-foreground shrink-0 text-[15.5px] leading-5.5 font-medium',
+                'text-muted shrink-0 text-[15.5px] leading-5.5 font-medium',
                 ordered ? 'min-w-5 tabular-nums' : 'w-3.5 text-center',
               )}
             >
@@ -274,7 +274,7 @@ class OrchMarkdownRenderer extends Renderer {
         <RNText
           key={this.getKey()}
           onPress={() => this.onLinkPressHandler(cleanUri)}
-          className="text-primary underline"
+          className="text-accent underline"
         >
           {alt || title || cleanUri}
         </RNText>

@@ -6,13 +6,12 @@ import * as Sentry from '@sentry/react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { PortalHost } from '@rn-primitives/portal';
+import { HeroUINativeProvider, useToast } from 'heroui-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { OrchApp } from './OrchApp';
 import { ConfirmDialogHost } from './components/ConfirmDialog';
-import { SnackbarHost } from './components/SnackbarHost';
 import {
   bootstrapAppSession,
   handleAppBackground,
@@ -43,6 +42,7 @@ if (SENTRY_DSN) {
 
 function AppShell() {
   const { isDark, colors } = useAppTheme();
+  const { toast } = useToast();
   const snackbarMessage = useSessionStore((s) => s.snackbarMessage);
   const clearSnackbar = useSessionStore((s) => s.clearSnackbar);
 
@@ -50,17 +50,21 @@ function AppShell() {
     void SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
   }, [colors.background]);
 
+  useEffect(() => {
+    if (!snackbarMessage) return;
+    toast.show({
+      label: snackbarMessage,
+      placement: 'bottom',
+      duration: 2800,
+    });
+    clearSnackbar();
+  }, [snackbarMessage, clearSnackbar, toast]);
+
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <OrchApp />
-      <SnackbarHost
-        message={snackbarMessage}
-        visible={Boolean(snackbarMessage)}
-        onDismiss={clearSnackbar}
-      />
       <ConfirmDialogHost />
-      <PortalHost />
     </>
   );
 }
@@ -131,7 +135,22 @@ function RootApp() {
     <GestureHandlerRootView className="flex-1 bg-background">
       <SafeAreaProvider>
         <KeyboardProvider preserveEdgeToEdge>
-          <AppShell />
+          <HeroUINativeProvider
+            config={{
+              toast: {
+                maxToasts: 1,
+                defaultProps: {
+                  placement: 'bottom',
+                  variant: 'default',
+                },
+              },
+              devInfo: {
+                stylingPrinciples: false,
+              },
+            }}
+          >
+            <AppShell />
+          </HeroUINativeProvider>
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

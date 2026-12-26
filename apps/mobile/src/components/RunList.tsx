@@ -6,14 +6,14 @@ import { FlashList } from '@shopify/flash-list';
 import { ChevronRight } from 'lucide-react-native';
 import React, { useCallback } from 'react';
 import {
-  Pressable,
   RefreshControl,
+  Text,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { PressableFeedback } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useChatStore } from '@/data/chatStore';
 import { cn } from '@/lib/utils';
 import type { RootStackParamList } from '@/navigation/types';
@@ -70,7 +70,7 @@ function HighlightedText({
     parts.push(
       <Text
         key={`${idx}:${r.start}`}
-        className="bg-primary/20 text-primary font-semibold"
+        className="bg-accent-soft text-accent font-semibold"
       >
         {text.slice(r.start, r.end)}
       </Text>,
@@ -110,10 +110,10 @@ const RunRowItem = React.memo(function RunRowItem({
   const indicatorColorClass = waiting
     ? 'text-warning'
     : running
-      ? 'text-primary'
+      ? 'text-accent'
       : failed
-        ? 'text-destructive'
-        : 'text-muted-foreground';
+        ? 'text-danger'
+        : 'text-muted';
 
   const relTime = formatRelativeIso(thread.updatedAt, nowMs);
 
@@ -123,12 +123,12 @@ const RunRowItem = React.memo(function RunRowItem({
       borderRadius={14}
       onDelete={() => onRequestDelete(thread)}
     >
-      <Pressable
+      <PressableFeedback
         onPress={onPress}
         onLongPress={() => onLongPress(thread)}
         className={cn(
-          'rounded-md px-5 py-3.5 active:opacity-80',
-          selected ? 'bg-surface-high' : 'bg-background'
+          'rounded-md px-5 py-3.5',
+          selected ? 'bg-surface-secondary' : 'bg-background'
         )}
       >
         <View className="flex-row items-center gap-3">
@@ -147,15 +147,15 @@ const RunRowItem = React.memo(function RunRowItem({
             <View className="flex-row items-center gap-1.5">
               <Text
                 numberOfLines={1}
-                className="text-muted-foreground text-xs"
+                className="text-muted text-xs"
               >
                 {thread.workspaceLabel || 'Workspace'} · {relTime}
               </Text>
             </View>
           </View>
-          <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+          <Icon as={ChevronRight} className="text-muted size-4.5" />
         </View>
-      </Pressable>
+      </PressableFeedback>
     </SwipeToDeleteRow>
   );
 });
@@ -213,7 +213,7 @@ export function RunsList({
       if (item.kind === 'header') {
         return (
           <View className="px-5 pt-3 pb-1.5">
-            <Text className="text-muted-foreground text-sm font-semibold">
+            <Text className="text-muted text-sm font-semibold">
               {item.title}
             </Text>
           </View>
@@ -253,8 +253,8 @@ export function RunsList({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColorClassName="text-primary"
-            colorsClassName="text-primary"
+            tintColorClassName="text-accent"
+            colorsClassName="text-accent"
           />
         ) : undefined
       }

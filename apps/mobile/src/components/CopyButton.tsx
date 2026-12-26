@@ -2,9 +2,9 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Check, Copy } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable } from 'react-native';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { Text } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { cn } from '@/lib/utils';
 
 export function CopyButton({
@@ -38,31 +38,31 @@ export function CopyButton({
   };
 
   return (
-    <Pressable
+    <PressableFeedback
       onPress={() => void handlePress()}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={copied ? 'Copied' : accessibilityLabel}
       className={cn(
-        'flex-row items-center gap-1 rounded-lg px-1.5 py-1.5 active:opacity-70',
+        'flex-row items-center gap-1 rounded-lg px-1.5 py-1.5',
         className
       )}
     >
       <Icon
         as={copied ? Check : Copy}
         size={size}
-        className={copied ? 'text-primary' : 'text-muted-foreground'}
+        className={copied ? 'text-accent' : 'text-muted'}
       />
       {label ? (
         <Text
           className={cn(
             'text-xs font-medium',
-            copied ? 'text-primary' : 'text-muted-foreground'
+            copied ? 'text-accent' : 'text-muted'
           )}
         >
           {copied ? 'Copied' : label}
         </Text>
       ) : null}
-    </Pressable>
+    </PressableFeedback>
   );
 }

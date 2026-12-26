@@ -4,11 +4,10 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CheckCircle2 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Icon } from '@/components/ui/icon';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Text } from '@/components/ui/text';
+import { PressableFeedback, Tabs } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useChatStore } from '@/data/chatStore';
 import { useActiveChatModel } from '@/data/selectors';
 import { useSessionStore } from '@/data/sessionStore';
@@ -58,7 +57,7 @@ export function ModelSheet() {
 
   return (
     <ScrollView
-      className="bg-popover flex-1"
+      className="bg-overlay flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
@@ -72,24 +71,26 @@ export function ModelSheet() {
       <View className="gap-4 px-5">
         {supportedLevels.length > 1 ? (
           <View className="gap-2">
-            <Text className="text-muted-foreground text-xs font-medium">
+            <Text className="text-muted text-xs font-medium">
               Thinking effort
             </Text>
             <Tabs
+              variant="primary"
               value={activeThinkingValue}
               onValueChange={(next) =>
                 applySelection(selectedModelId, next as ThinkingLevel)
               }
             >
-              <TabsList>
+              <Tabs.List className="w-full">
+                <Tabs.Indicator />
                 {supportedLevels.map((lvl) => (
-                  <TabsTrigger key={lvl} value={lvl}>
-                    <Text>
+                  <Tabs.Trigger key={lvl} value={lvl} className="flex-1">
+                    <Tabs.Label>
                       {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
-                    </Text>
-                  </TabsTrigger>
+                    </Tabs.Label>
+                  </Tabs.Trigger>
                 ))}
-              </TabsList>
+              </Tabs.List>
             </Tabs>
           </View>
         ) : null}
@@ -98,17 +99,17 @@ export function ModelSheet() {
           {models.map((m) => {
             const selected = m.id === selectedModelId;
             return (
-              <Pressable
+              <PressableFeedback
                 key={m.id}
                 onPress={() => {
                   applySelection(m.id, selectedThinking);
                   navigation.goBack();
                 }}
                 className={cn(
-                  'overflow-hidden rounded-2xl border px-3.5 py-3 active:opacity-85',
+                  'overflow-hidden rounded-2xl border px-3.5 py-3',
                   selected
-                    ? 'border-primary bg-surface-highest'
-                    : 'bg-surface-high border-transparent'
+                    ? 'border-accent bg-surface-tertiary'
+                    : 'bg-surface-secondary border-transparent',
                 )}
               >
                 <View className="flex-row items-center gap-3">
@@ -116,16 +117,16 @@ export function ModelSheet() {
                     <Text className="text-foreground text-[15px] font-semibold">
                       {m.name}
                     </Text>
-                    <Text className="text-muted-foreground text-xs">
+                    <Text className="text-muted text-xs">
                       {m.provider} · {formatTokens(m.contextWindow)} context
                       {m.modalities.image ? ' · Vision' : ''}
                     </Text>
                   </View>
                   {selected ? (
-                    <Icon as={CheckCircle2} className="text-primary size-5" />
+                    <Icon as={CheckCircle2} className="text-accent size-5" />
                   ) : null}
                 </View>
-              </Pressable>
+              </PressableFeedback>
             );
           })}
         </View>

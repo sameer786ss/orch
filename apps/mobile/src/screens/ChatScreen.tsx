@@ -24,6 +24,7 @@ import React, {
 } from 'react';
 import {
   Pressable,
+  Text,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -38,23 +39,15 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
+import { Button, Menu, Separator } from 'heroui-native';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { CenteredLoader } from '@/components/StatusIndicators';
 import { Composer } from '@/components/chat/Composer';
 import { InteractionDock } from '@/components/chat/InteractionDock';
 import { ChatRowRenderer } from '@/components/chat/MessageRows';
 import { StatusDock } from '@/components/chat/StatusDock';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import {
   rowsOfTimeline,
   type ChatRow,
@@ -357,93 +350,104 @@ export function ChatScreen() {
           <Text numberOfLines={1} className="text-foreground text-base font-semibold">
             {title}
           </Text>
-          <Text numberOfLines={1} className="text-muted-foreground text-xs">
+          <Text numberOfLines={1} className="text-muted text-xs">
             {subtitle}
           </Text>
         </View>
       ),
       headerRight: hasMenuActions
         ? () => (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <Menu>
+              <Menu.Trigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="sm"
+                  isIconOnly
                   accessibilityLabel="Chat options"
                 >
                   <Icon as={MoreVertical} className="text-foreground size-5" />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={6} insets={insets} className="w-48">
-                {resolvedWorkspaceUri ? (
-                  <>
-                    <DropdownMenuItem
-                      onPress={() =>
-                        openInspectorTarget({
-                          type: 'files',
-                          workspaceUri: resolvedWorkspaceUri,
-                        })
-                      }
-                    >
-                      <Icon
-                        as={FolderOpen}
-                        className={cn(
-                          'size-4',
-                          dockedTarget?.type === 'files'
-                            ? 'text-primary'
-                            : 'text-foreground'
-                        )}
-                      />
-                      <Text
-                        className={cn(
-                          dockedTarget?.type === 'files' && 'text-primary font-medium'
-                        )}
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Overlay />
+                <Menu.Content
+                  presentation="popover"
+                  placement="bottom"
+                  align="end"
+                  offset={6}
+                  insets={insets}
+                  width={196}
+                >
+                  {resolvedWorkspaceUri ? (
+                    <>
+                      <Menu.Item
+                        onPress={() =>
+                          openInspectorTarget({
+                            type: 'files',
+                            workspaceUri: resolvedWorkspaceUri,
+                          })
+                        }
                       >
-                        Files
-                      </Text>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onPress={() =>
-                        openInspectorTarget({
-                          type: 'terminal',
-                          workspaceUri: resolvedWorkspaceUri,
-                        })
-                      }
-                    >
-                      <Icon
-                        as={Terminal}
-                        className={cn(
-                          'size-4',
-                          dockedTarget?.type === 'terminal'
-                            ? 'text-primary'
-                            : 'text-foreground'
-                        )}
-                      />
-                      <Text
-                        className={cn(
-                          dockedTarget?.type === 'terminal' && 'text-primary font-medium'
-                        )}
+                        <Icon
+                          as={FolderOpen}
+                          className={cn(
+                            'size-4',
+                            dockedTarget?.type === 'files'
+                              ? 'text-accent'
+                              : 'text-foreground',
+                          )}
+                        />
+                        <Menu.ItemTitle
+                          className={cn(
+                            dockedTarget?.type === 'files' && 'text-accent font-medium',
+                          )}
+                        >
+                          Files
+                        </Menu.ItemTitle>
+                      </Menu.Item>
+                      <Menu.Item
+                        onPress={() =>
+                          openInspectorTarget({
+                            type: 'terminal',
+                            workspaceUri: resolvedWorkspaceUri,
+                          })
+                        }
                       >
-                        Terminal
-                      </Text>
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
+                        <Icon
+                          as={Terminal}
+                          className={cn(
+                            'size-4',
+                            dockedTarget?.type === 'terminal'
+                              ? 'text-accent'
+                              : 'text-foreground',
+                          )}
+                        />
+                        <Menu.ItemTitle
+                          className={cn(
+                            dockedTarget?.type === 'terminal' && 'text-accent font-medium',
+                          )}
+                        >
+                          Terminal
+                        </Menu.ItemTitle>
+                      </Menu.Item>
+                    </>
+                  ) : null}
 
-                {resolvedWorkspaceUri && activeThreadId ? (
-                  <DropdownMenuSeparator />
-                ) : null}
+                  {resolvedWorkspaceUri && activeThreadId ? (
+                    <Separator className="my-1" />
+                  ) : null}
 
-                {activeThreadId ? (
-                  <DropdownMenuItem
-                    onPress={() => startNewChat(resolvedWorkspaceUri)}
-                  >
-                    <Icon as={SquarePen} className="text-foreground size-4" />
-                    <Text>New chat</Text>
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  {activeThreadId ? (
+                    <Menu.Item
+                      onPress={() => startNewChat(resolvedWorkspaceUri)}
+                    >
+                      <Icon as={SquarePen} className="text-foreground size-4" />
+                      <Menu.ItemTitle>New chat</Menu.ItemTitle>
+                    </Menu.Item>
+                  ) : null}
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu>
           )
         : undefined,
     });
@@ -517,17 +521,17 @@ export function ChatScreen() {
                       <View className="mt-1">
                         <Button
                           variant="outline"
-                          size="xs"
+                          size="sm"
                           onPress={() =>
                             navigation.navigate('WorkspacePickerSheet')
                           }
                         >
-                          <Icon as={FolderOpen} className="text-muted-foreground size-4" />
-                          <Text>
+                          <Icon as={FolderOpen} className="text-muted size-4" />
+                          <Button.Label>
                             {activeWorkspace
                               ? workspaceDisplayName(activeWorkspace)
                               : 'Select workspace'}
-                          </Text>
+                          </Button.Label>
                         </Button>
                       </View>
                     ) : null}
@@ -541,7 +545,8 @@ export function ChatScreen() {
               <View className="absolute right-3.5 bottom-2.5">
                 <Button
                   variant="secondary"
-                  size="icon-sm"
+                  size="sm"
+                  isIconOnly
                   accessibilityLabel="Scroll to bottom"
                   onPress={() => scrollToBottom(true)}
                   className="shadow-md"

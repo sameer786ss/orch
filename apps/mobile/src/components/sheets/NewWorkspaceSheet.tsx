@@ -1,14 +1,18 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Text } from '@/components/ui/text';
+import {
+  Button,
+  Input,
+  Label,
+  Spinner,
+  Switch,
+  TextField,
+  useThemeColor,
+} from 'heroui-native';
 import { useSessionStore } from '@/data/sessionStore';
 import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
 import { LAYOUT } from '@/lib/theme';
@@ -20,6 +24,7 @@ export function NewWorkspaceSheet() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  const accentForeground = useThemeColor('accent-foreground');
 
   const createWorkspace = useSessionStore((s) => s.createWorkspace);
   const creatingWorkspace = useSessionStore((s) => s.creatingWorkspace);
@@ -53,7 +58,7 @@ export function NewWorkspaceSheet() {
   return (
     <KeyboardAvoidingView
       behavior="padding"
-      className="flex-1 justify-end bg-black/50"
+      className="flex-1 justify-end bg-backdrop"
     >
       <Pressable
         accessibilityRole="button"
@@ -62,13 +67,13 @@ export function NewWorkspaceSheet() {
         className="min-h-16 flex-1"
       />
       <View
-        className="bg-popover max-h-[88%] pt-2.5"
+        className="bg-overlay max-h-[88%] pt-2.5"
         style={{
           borderTopLeftRadius: LAYOUT.SHEET_TOP_RADIUS,
           borderTopRightRadius: LAYOUT.SHEET_TOP_RADIUS,
         }}
       >
-        <View className="bg-input/70 mb-1 h-1 w-9 self-center rounded-full" />
+        <View className="bg-border mb-1 h-1 w-9 self-center rounded-full" />
         <ScrollView
           contentContainerStyle={{
             paddingBottom: Math.max(20, insets.bottom + 12),
@@ -83,8 +88,8 @@ export function NewWorkspaceSheet() {
           <View className="gap-3.5 px-5">
             {error ? <NoticeBanner message={error} tone="error" /> : null}
 
-            <View className="gap-1.5">
-              <Label className="text-muted-foreground text-xs">Name</Label>
+            <TextField>
+              <Label>Name</Label>
               <Input
                 placeholder="my-project"
                 value={label}
@@ -93,12 +98,10 @@ export function NewWorkspaceSheet() {
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-            </View>
+            </TextField>
 
-            <View className="gap-1.5">
-              <Label className="text-muted-foreground text-xs">
-                Git repository URL (optional)
-              </Label>
+            <TextField>
+              <Label>Git repository URL (optional)</Label>
               <Input
                 placeholder="https://github.com/owner/repo"
                 value={repoUrl}
@@ -107,7 +110,7 @@ export function NewWorkspaceSheet() {
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-            </View>
+            </TextField>
 
             {!repoUrl.trim() ? (
               <View className="flex-row items-center justify-between gap-3 py-1">
@@ -115,11 +118,11 @@ export function NewWorkspaceSheet() {
                   <Text className="text-foreground text-[15.5px]">
                     Initialize Git repository
                   </Text>
-                  <Text className="text-muted-foreground text-xs">
+                  <Text className="text-muted text-xs">
                     Creates a fresh git repo inside your sandbox
                   </Text>
                 </View>
-                <Switch checked={initGit} onCheckedChange={setInitGit} />
+                <Switch isSelected={initGit} onSelectedChange={setInitGit} />
               </View>
             ) : null}
 
@@ -128,16 +131,17 @@ export function NewWorkspaceSheet() {
                 variant="ghost"
                 onPress={() => navigation.goBack()}
               >
-                <Text className="text-primary">Cancel</Text>
+                <Button.Label className="text-accent">Cancel</Button.Label>
               </Button>
               <Button
-                disabled={creatingWorkspace || !label.trim()}
+                variant="primary"
+                isDisabled={creatingWorkspace || !label.trim()}
                 onPress={() => void handleSubmit()}
               >
                 {creatingWorkspace ? (
-                  <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+                  <Spinner size="sm" color={accentForeground} />
                 ) : null}
-                <Text>Create workspace</Text>
+                <Button.Label>Create workspace</Button.Label>
               </Button>
             </View>
           </View>

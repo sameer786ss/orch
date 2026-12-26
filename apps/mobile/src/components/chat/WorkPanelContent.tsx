@@ -1,8 +1,6 @@
 import type { ToolIcon, WorkedItemDto, WorkedToolCallItemDto } from '@orch/api-client';
 import { FlashList } from '@shopify/flash-list';
 import {
-  ChevronDown,
-  ChevronUp,
   Cpu,
   ExternalLink,
   FileText,
@@ -16,14 +14,9 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { ScrollView, Text, View } from 'react-native';
+import { Accordion, Button, Surface } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { type WorkedBlockDto } from '@/data/chatRows';
 import { useChatStore } from '@/data/chatStore';
 import { cn } from '@/lib/utils';
@@ -63,77 +56,83 @@ const ToolCallRow = React.memo(function ToolCallRow({
   onToggleExpand: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
-
   const statusColorClass =
     item.status === 'error' || item.status === 'denied'
-      ? 'text-destructive'
+      ? 'text-danger'
       : item.status === 'waiting_approval'
         ? 'text-warning'
         : item.status === 'completed'
           ? 'text-success'
-          : 'text-primary';
+          : 'text-accent';
 
   const canOpenFile = Boolean(
     item.display.opensArtifact && item.display.fullPath,
   );
   const hasResult = Boolean(item.result?.trim());
 
+  const headerContent = (
+    <View className="flex-1 flex-row items-center gap-2.5">
+      <Icon
+        as={iconForTool(item.display.icon)}
+        className={cn('size-4.5', statusColorClass)}
+      />
+      <View className="flex-1 gap-0.5">
+        <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
+          {item.display.label}
+        </Text>
+        {item.display.targetText ? (
+          <Text numberOfLines={1} className="text-muted text-xs">
+            {item.display.targetText}
+            {item.display.lineRange ? ` (${item.display.lineRange})` : ''}
+          </Text>
+        ) : null}
+      </View>
+
+      {canOpenFile ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          isIconOnly
+          accessibilityLabel="Open file"
+          onPress={() =>
+            onOpenFile(
+              item.display.fullPath!,
+              item.display.filename || item.display.label,
+            )
+          }
+        >
+          <Icon as={ExternalLink} className="text-accent size-4.5" />
+        </Button>
+      ) : null}
+    </View>
+  );
+
+  if (!hasResult) {
+    return (
+      <Surface className="border-border mb-2 rounded-xl border p-3">
+        {headerContent}
+      </Surface>
+    );
+  }
+
   return (
-    <Collapsible
-      open={expanded && hasResult}
-      onOpenChange={() => {
-        if (hasResult) onToggleExpand(item.id);
-      }}
-      className="border-border bg-card mb-2 overflow-hidden rounded-xl border p-3"
+    <Accordion
+      variant="surface"
+      selectionMode="single"
+      hideSeparator
+      value={expanded ? item.id : undefined}
+      onValueChange={() => onToggleExpand(item.id)}
+      className="border-border mb-2 rounded-xl border"
     >
-      <CollapsibleTrigger asChild disabled={!hasResult}>
-        <Pressable className="flex-row items-center gap-2.5 active:opacity-80">
-          <Icon
-            as={iconForTool(item.display.icon)}
-            className={cn('size-4.5', statusColorClass)}
-          />
-          <View className="flex-1 gap-0.5">
-            <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
-              {item.display.label}
-            </Text>
-            {item.display.targetText ? (
-              <Text numberOfLines={1} className="text-muted-foreground text-xs">
-                {item.display.targetText}
-                {item.display.lineRange ? ` (${item.display.lineRange})` : ''}
-              </Text>
-            ) : null}
-          </View>
+      <Accordion.Item value={item.id}>
+        <Accordion.Trigger className="px-3 py-3">
+          {headerContent}
+          <Accordion.Indicator />
+        </Accordion.Trigger>
 
-          {canOpenFile ? (
-            <Pressable
-              onPress={() =>
-                onOpenFile(
-                  item.display.fullPath!,
-                  item.display.filename || item.display.label,
-                )
-              }
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Open file"
-              className="active:opacity-70"
-            >
-              <Icon as={ExternalLink} className="text-primary size-4.5" />
-            </Pressable>
-          ) : null}
-
-          {hasResult ? (
-            <Icon
-              as={expanded ? ChevronUp : ChevronDown}
-              className="text-muted-foreground size-4.5"
-            />
-          ) : null}
-        </Pressable>
-      </CollapsibleTrigger>
-
-      {hasResult ? (
-        <CollapsibleContent className="gap-1 pt-2">
+        <Accordion.Content className="gap-1 px-3 pb-3 pt-0">
           <View className="flex-row items-center justify-between">
-            <Text className="text-muted-foreground text-xs font-medium">Output</Text>
+            <Text className="text-muted text-xs font-medium">Output</Text>
             <CopyButton text={item.result ?? ''} size={14} />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -144,9 +143,9 @@ const ToolCallRow = React.memo(function ToolCallRow({
               {item.result}
             </Text>
           </ScrollView>
-        </CollapsibleContent>
-      ) : null}
-    </Collapsible>
+        </Accordion.Content>
+      </Accordion.Item>
+    </Accordion>
   );
 });
 
@@ -213,14 +212,14 @@ export function WorkPanelContent({
       renderItem={({ item }) => {
         if (item.type === 'thought') {
           return (
-            <View className="bg-surface-low mb-2 gap-1.5 rounded-xl p-3">
+            <View className="bg-surface-secondary mb-2 gap-1.5 rounded-xl p-3">
               <View className="flex-row items-center gap-1.5">
-                <Icon as={Lightbulb} className="text-muted-foreground size-4" />
-                <Text className="text-muted-foreground text-xs font-medium">
+                <Icon as={Lightbulb} className="text-muted size-4" />
+                <Text className="text-muted text-xs font-medium">
                   Reasoning
                 </Text>
               </View>
-              <Text selectable className="text-muted-foreground text-xs leading-4.5">
+              <Text selectable className="text-muted text-xs leading-4.5">
                 {item.text}
               </Text>
             </View>

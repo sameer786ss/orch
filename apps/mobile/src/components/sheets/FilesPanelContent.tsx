@@ -3,9 +3,9 @@ import { basenameOfPath } from '@orch/api-client/pure';
 import { FlashList } from '@shopify/flash-list';
 import { ArrowUp, ChevronRight, FolderOpen, Search } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import {
   dirCacheKey,
   useWorkspaceFilesStore,
@@ -105,40 +105,40 @@ export function FilesPanelContent({
           contentContainerClassName="items-center gap-1 px-5"
         >
           {segments.length > 0 ? (
-            <Pressable
+            <PressableFeedback
               onPress={handleUp}
               accessibilityRole="button"
               accessibilityLabel="Up one folder"
-              className="bg-surface-high flex-row items-center rounded-full px-2.5 py-1.5 active:opacity-80"
+              className="bg-surface-secondary flex-row items-center rounded-full px-2.5 py-1.5"
             >
               <Icon as={ArrowUp} className="text-foreground size-3.5" />
-            </Pressable>
+            </PressableFeedback>
           ) : null}
-          <Pressable
+          <PressableFeedback
             onPress={() => setCurrentDir('')}
             className={cn(
-              'flex-row items-center gap-1 rounded-full px-2.5 py-1.5 active:opacity-80',
-              !currentDir ? 'bg-surface-highest' : 'bg-card'
+              'flex-row items-center gap-1 rounded-full px-2.5 py-1.5',
+              !currentDir ? 'bg-surface-tertiary' : 'bg-surface',
             )}
           >
             <Icon as={FolderOpen} className="text-foreground size-3.5" />
             <Text className="text-foreground text-xs font-medium">root</Text>
-          </Pressable>
+          </PressableFeedback>
           {segments.map((seg, idx) => {
             const targetPath = segments.slice(0, idx + 1).join('/');
             const active = idx === segments.length - 1;
             return (
               <React.Fragment key={targetPath}>
-                <Icon as={ChevronRight} className="text-muted-foreground size-3.5" />
-                <Pressable
+                <Icon as={ChevronRight} className="text-muted size-3.5" />
+                <PressableFeedback
                   onPress={() => setCurrentDir(targetPath)}
                   className={cn(
-                    'flex-row items-center rounded-full px-2.5 py-1.5 active:opacity-80',
-                    active ? 'bg-surface-highest' : 'bg-card'
+                    'flex-row items-center rounded-full px-2.5 py-1.5',
+                    active ? 'bg-surface-tertiary' : 'bg-surface',
                   )}
                 >
                   <Text className="text-foreground text-xs font-medium">{seg}</Text>
-                </Pressable>
+                </PressableFeedback>
               </React.Fragment>
             );
           })}
@@ -177,7 +177,7 @@ export function FilesPanelContent({
             renderItem={({ item }) => {
               const name = basenameOfPath(item.path) || item.path;
               return (
-                <Pressable
+                <PressableFeedback
                   onPress={() =>
                     onOpenArtifact({
                       path: item.path,
@@ -185,7 +185,7 @@ export function FilesPanelContent({
                       workspaceUri,
                     })
                   }
-                  className="px-5 py-2.5 active:opacity-80"
+                  className="px-5 py-2.5"
                 >
                   <View className="flex-row items-center gap-3">
                     <FileIcon name={name} size={20} />
@@ -198,13 +198,13 @@ export function FilesPanelContent({
                         {item.line != null ? `:${item.line}` : ''}
                       </Text>
                       {item.text ? (
-                        <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                        <Text numberOfLines={1} className="text-muted text-xs">
                           {item.text.trim()}
                         </Text>
                       ) : null}
                     </View>
                   </View>
-                </Pressable>
+                </PressableFeedback>
               );
             }}
             ListEmptyComponent={
@@ -225,12 +225,12 @@ export function FilesPanelContent({
             <RefreshControl
               refreshing={loading && entries.length > 0}
               onRefresh={() => void loadWorkspaceDir(workspaceUri, requestDir, true)}
-              tintColorClassName="text-primary"
-              colorsClassName="text-primary"
+              tintColorClassName="text-accent"
+              colorsClassName="text-accent"
             />
           }
           renderItem={({ item }) => (
-            <Pressable
+            <PressableFeedback
               onPress={() => {
                 if (item.isDir) {
                   setCurrentDir(item.path);
@@ -242,7 +242,7 @@ export function FilesPanelContent({
                   });
                 }
               }}
-              className="px-5 py-2.5 active:opacity-80"
+              className="px-5 py-2.5"
             >
               <View className="flex-row items-center gap-3">
                 <FileIcon name={item.name} isDir={item.isDir} size={20} />
@@ -255,14 +255,14 @@ export function FilesPanelContent({
                   </Text>
                 </View>
                 {!item.isDir && item.sizeBytes != null ? (
-                  <Text className="text-muted-foreground text-xs">
+                  <Text className="text-muted text-xs">
                     {formatBytes(item.sizeBytes)}
                   </Text>
                 ) : item.isDir ? (
-                  <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+                  <Icon as={ChevronRight} className="text-muted size-4.5" />
                 ) : null}
               </View>
-            </Pressable>
+            </PressableFeedback>
           )}
           ListEmptyComponent={
             <EmptyState

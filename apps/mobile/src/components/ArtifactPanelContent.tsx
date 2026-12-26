@@ -1,17 +1,15 @@
 import { AtSign, Download, ExternalLink } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Image } from '@/components/ui/image';
-import { Text } from '@/components/ui/text';
+import { Button, Card } from 'heroui-native';
+import { Icon } from '@/components/Icon';
+import { Image } from '@/components/Image';
 import {
   loadArtifact,
   previewArtifactLocally,
@@ -223,7 +221,7 @@ export function ArtifactPanelContent({
             <FileIcon name={content.title} size={18} />
             <Text
               numberOfLines={1}
-              className="text-muted-foreground flex-1 text-xs font-medium"
+              className="text-muted flex-1 text-xs font-medium"
             >
               {content.filePath}
             </Text>
@@ -234,7 +232,8 @@ export function ArtifactPanelContent({
             ) : null}
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="sm"
+              isIconOnly
               accessibilityLabel="Save to device"
               onPress={() => void handleSave()}
             >
@@ -243,11 +242,11 @@ export function ArtifactPanelContent({
             {canMention ? (
               <Button
                 variant="secondary"
-                size="xs"
+                size="sm"
                 onPress={() => onMentionPath?.(content.filePath)}
               >
                 <Icon as={AtSign} className="text-foreground size-3.5" />
-                <Text>Mention</Text>
+                <Button.Label>Mention</Button.Label>
               </Button>
             ) : null}
           </View>
@@ -289,33 +288,36 @@ export function ArtifactPanelContent({
         </ScrollView>
       ) : content?.kind === 'DownloadOnly' ? (
         <View className="flex-1 items-center justify-center p-5">
-          <Card className="w-full max-w-[340px] items-center gap-2.5 rounded-2xl p-6">
-            <FileIcon name={content.title} size={42} />
-            <Text className="text-foreground text-center text-base font-semibold">
-              {content.title}
-            </Text>
-            {content.sizeBytes != null ? (
-              <Text className="text-muted-foreground text-center text-xs">
-                {formatBytes(content.sizeBytes)} · {content.mime}
-              </Text>
-            ) : null}
-            <View className="mt-2 flex-row gap-2">
+          <Card className="w-full max-w-[340px] rounded-2xl p-6">
+            <Card.Body className="items-center gap-2.5 p-0">
+              <FileIcon name={content.title} size={42} />
+              <Card.Title className="text-center text-base font-semibold">
+                {content.title}
+              </Card.Title>
+              {content.sizeBytes != null ? (
+                <Card.Description className="text-center text-xs">
+                  {formatBytes(content.sizeBytes)} · {content.mime}
+                </Card.Description>
+              ) : null}
+            </Card.Body>
+            <Card.Footer className="mt-4 flex-row justify-center gap-2">
               <Button
                 variant="secondary"
                 size="sm"
                 onPress={() => void handleNativePreview()}
               >
-                <Icon as={ExternalLink} className="text-secondary-foreground size-4" />
-                <Text>Open</Text>
+                <Icon as={ExternalLink} className="text-foreground size-4" />
+                <Button.Label>Open</Button.Label>
               </Button>
               <Button
+                variant="primary"
                 size="sm"
                 onPress={() => void handleSave()}
               >
-                <Icon as={Download} className="text-primary-foreground size-4" />
-                <Text>Save to device</Text>
+                <Icon as={Download} className="text-accent-foreground size-4" />
+                <Button.Label>Save to device</Button.Label>
               </Button>
-            </View>
+            </Card.Footer>
           </Card>
         </View>
       ) : content?.kind === 'Text' ? (

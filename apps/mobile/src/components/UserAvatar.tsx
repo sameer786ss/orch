@@ -1,6 +1,6 @@
 import React from 'react';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Text } from '@/components/ui/text';
+import { Text } from 'react-native';
+import { Avatar } from 'heroui-native';
 import { cn } from '@/lib/utils';
 
 export function UserAvatar({
@@ -22,18 +22,19 @@ export function UserAvatar({
   return (
     <Avatar
       alt={name?.trim() || email?.trim() || 'User avatar'}
+      color="default"
       style={{ width: size, height: size }}
       className={cn('bg-avatar', className)}
     >
-      {cleanUrl ? <AvatarImage source={{ uri: cleanUrl }} /> : null}
-      <AvatarFallback className="bg-avatar">
+      {cleanUrl ? <Avatar.Image source={{ uri: cleanUrl }} /> : null}
+      <Avatar.Fallback className="bg-avatar">
         <Text
-          className="text-foreground font-semibold"
+          className="text-white font-semibold"
           style={{ fontSize: Math.max(12, Math.round(size * 0.42)) }}
         >
           {initialSource}
         </Text>
-      </AvatarFallback>
+      </Avatar.Fallback>
     </Avatar>
   );
 }

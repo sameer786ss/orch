@@ -1,8 +1,7 @@
 import { fileExt } from '@orch/api-client/pure';
 import { Prism, useTokenize, type Token } from 'prism-react-renderer';
 import React, { useMemo } from 'react';
-import { ScrollView, Text as RNText, View } from 'react-native';
-import { Text } from '@/components/ui/text';
+import { ScrollView, Text as RNText, Text, View } from 'react-native';
 import { FONT_MONO, useAppTheme, type SyntaxPalette } from '@/lib/theme';
 import { CopyButton } from './CopyButton';
 import { NoticeBanner } from './NoticeBanner';
@@ -212,7 +211,7 @@ export const CodeBlockView = React.memo(function CodeBlockView({
   return (
     <View className="border-border bg-surface-low overflow-hidden rounded-md border">
       <View className="border-border flex-row items-center justify-between border-b px-3 py-1.5">
-        <Text className="text-muted-foreground text-xs font-medium">
+        <Text className="text-muted text-xs font-medium">
           {language?.trim() || 'code'}
         </Text>
         <CopyButton text={code} size={14} accessibilityLabel="Copy code" />
@@ -228,7 +227,7 @@ export const CodeBlockView = React.memo(function CodeBlockView({
               {lines.map((_, idx) => (
                 <Text
                   key={idx}
-                  className="text-muted-foreground/65 font-mono text-[12.5px] leading-5"
+                  className="text-muted/65 font-mono text-[12.5px] leading-5"
                 >
                   {String(idx + 1).padStart(3, ' ')}
                 </Text>
@@ -285,7 +284,7 @@ export const FullCodeViewer = React.memo(function FullCodeViewer({
           showsHorizontalScrollIndicator
           contentContainerClassName="flex-row items-start pr-5"
         >
-          <Text className="text-muted-foreground/55 w-11.5 pr-3 text-right font-mono text-[12.5px] leading-5">
+          <Text className="text-muted/55 w-11.5 pr-3 text-right font-mono text-[12.5px] leading-5">
             {gutterNumbers}
           </Text>
           <HighlightedLinesText

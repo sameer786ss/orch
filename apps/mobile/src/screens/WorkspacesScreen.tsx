@@ -5,14 +5,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import { Boxes, CheckCircle2, ChevronRight, Plus } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, View } from 'react-native';
+import { RefreshControl, Text, View } from 'react-native';
+import { Button, PressableFeedback } from 'heroui-native';
 import { showConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { useIntervalTick } from '@/components/StatusIndicators';
 import { SwipeToDeleteRow } from '@/components/SwipeToDeleteRow';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
 import { GitHubIcon } from '@/icons/BrandSvgs';
 import { LAYOUT, useAppTheme } from '@/lib/theme';
@@ -77,8 +76,8 @@ export function WorkspacesScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            tintColorClassName="text-primary"
-            colorsClassName="text-primary"
+            tintColorClassName="text-accent"
+            colorsClassName="text-accent"
           />
         }
         renderItem={({ item }) => {
@@ -95,8 +94,8 @@ export function WorkspacesScreen() {
                 borderRadius={28}
                 onDelete={() => confirmDelete(item)}
               >
-                <Pressable
-                  disabled={deleting}
+                <PressableFeedback
+                  isDisabled={deleting}
                   onPress={() => {
                     void setActiveWorkspaceUri(item.workspaceUri);
                     navigation.navigate('Workspace', {
@@ -104,18 +103,18 @@ export function WorkspacesScreen() {
                     });
                   }}
                   className={cn(
-                    'overflow-hidden rounded-2xl border px-4 py-3.5 active:opacity-85',
+                    'overflow-hidden rounded-2xl border px-4 py-3.5',
                     selected
-                      ? 'border-input bg-surface-high'
-                      : 'bg-card border-transparent',
-                    deleting && 'opacity-50'
+                      ? 'border-accent/40 bg-surface-secondary'
+                      : 'bg-surface border-transparent',
+                    deleting && 'opacity-50',
                   )}
                 >
                   <View className="flex-row items-center gap-3.5">
                     {item.repoUrl ? (
                       <GitHubIcon size={22} color={colors.foreground} />
                     ) : (
-                      <Icon as={Boxes} className="text-primary size-5.5" />
+                      <Icon as={Boxes} className="text-accent size-5.5" />
                     )}
                     <View className="flex-1 gap-0.5">
                       <Text
@@ -124,18 +123,18 @@ export function WorkspacesScreen() {
                       >
                         {workspaceDisplayName(item)}
                       </Text>
-                      <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                      <Text numberOfLines={1} className="text-muted text-xs">
                         {workspaceSecondaryLabel(item)} · {runCount} run
                         {runCount === 1 ? '' : 's'} · {relTime}
                       </Text>
                     </View>
                     {selected ? (
-                      <Icon as={CheckCircle2} className="text-primary size-5" />
+                      <Icon as={CheckCircle2} className="text-accent size-5" />
                     ) : (
-                      <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
+                      <Icon as={ChevronRight} className="text-muted size-4.5" />
                     )}
                   </View>
-                </Pressable>
+                </PressableFeedback>
               </SwipeToDeleteRow>
             </View>
           );
@@ -156,14 +155,14 @@ export function WorkspacesScreen() {
       />
 
       <Button
-        variant="tonal"
-        size="fab"
+        variant="primary"
+        size="lg"
         onPress={() => navigation.navigate('NewWorkspaceSheet')}
         accessibilityLabel="New workspace"
-        className="absolute right-5 bottom-4"
+        className="absolute right-5 bottom-4 rounded-2xl shadow-md"
       >
-        <Icon as={Plus} className="text-primary-container-foreground size-5.5" />
-        <Text>New workspace</Text>
+        <Icon as={Plus} className="text-accent-foreground size-5.5" />
+        <Button.Label className="font-semibold">New workspace</Button.Label>
       </Button>
     </View>
   );

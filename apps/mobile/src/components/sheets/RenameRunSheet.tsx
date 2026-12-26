@@ -2,13 +2,11 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Trash2 } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Input } from '@/components/ui/input';
-import { Text } from '@/components/ui/text';
+import { Button, Input, Spinner, useThemeColor } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useChatStore } from '@/data/chatStore';
 import { LAYOUT } from '@/lib/theme';
 import type { RootStackParamList } from '@/navigation/types';
@@ -21,6 +19,7 @@ export function RenameRunSheet() {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'RenameRunSheet'>>();
   const insets = useSafeAreaInsets();
+  const accentForeground = useThemeColor('accent-foreground');
   const renameThread = useChatStore((s) => s.renameThread);
   const deleteThread = useChatStore((s) => s.deleteThread);
 
@@ -60,7 +59,7 @@ export function RenameRunSheet() {
   return (
     <KeyboardAvoidingView
       behavior="padding"
-      className="flex-1 justify-end bg-black/50"
+      className="flex-1 justify-end bg-backdrop"
     >
       <Pressable
         accessibilityRole="button"
@@ -69,14 +68,14 @@ export function RenameRunSheet() {
         className="flex-1"
       />
       <View
-        className="bg-popover pt-2.5"
+        className="bg-overlay pt-2.5"
         style={{
           borderTopLeftRadius: LAYOUT.SHEET_TOP_RADIUS,
           borderTopRightRadius: LAYOUT.SHEET_TOP_RADIUS,
           paddingBottom: Math.max(20, insets.bottom + 12),
         }}
       >
-        <View className="bg-input/70 mb-1 h-1 w-9 self-center rounded-full" />
+        <View className="bg-border mb-1 h-1 w-9 self-center rounded-full" />
         <SheetHeader
           title="Rename run"
           subtitle={thread.workspaceLabel || 'Workspace'}
@@ -94,27 +93,29 @@ export function RenameRunSheet() {
           />
           <View className="flex-row items-center justify-between gap-2">
             <Button
-              variant="ghost"
+              variant="danger-soft"
+              size="sm"
               onPress={handleRequestDelete}
             >
-              <Icon as={Trash2} className="text-destructive size-4" />
-              <Text className="text-destructive">Delete</Text>
+              <Icon as={Trash2} className="text-danger-soft-foreground size-4" />
+              <Button.Label>Delete</Button.Label>
             </Button>
             <View className="flex-row items-center gap-2">
               <Button
                 variant="ghost"
                 onPress={() => navigation.goBack()}
               >
-                <Text className="text-primary">Cancel</Text>
+                <Button.Label className="text-accent">Cancel</Button.Label>
               </Button>
               <Button
-                disabled={!title.trim() || saving}
+                variant="primary"
+                isDisabled={!title.trim() || saving}
                 onPress={() => void handleSave()}
               >
                 {saving ? (
-                  <ActivityIndicator size={16} colorClassName="text-primary-foreground" />
+                  <Spinner size="sm" color={accentForeground} />
                 ) : null}
-                <Text>Save</Text>
+                <Button.Label>Save</Button.Label>
               </Button>
             </View>
           </View>

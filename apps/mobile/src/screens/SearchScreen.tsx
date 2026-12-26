@@ -2,13 +2,13 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Boxes, ChevronRight, Search } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PressableFeedback } from 'heroui-native';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { RunsList, type RunsListEntry } from '@/components/RunList';
 import { SearchBar } from '@/components/SearchBar';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
 import { GitHubIcon } from '@/icons/BrandSvgs';
 import { useAppTheme } from '@/lib/theme';
@@ -85,24 +85,24 @@ export function SearchScreen() {
           matchingWorkspaces.length > 0 ? (
             <View className="pb-1">
               <View className="px-5 pt-3 pb-1.5">
-                <Text className="text-muted-foreground text-sm font-semibold">
+                <Text className="text-muted text-sm font-semibold">
                   Workspaces
                 </Text>
               </View>
               {matchingWorkspaces.map((ws) => (
-                <Pressable
+                <PressableFeedback
                   key={ws.workspaceUri}
                   onPress={() =>
                     navigation.navigate('Workspace', {
                       workspaceUri: ws.workspaceUri,
                     })
                   }
-                  className="flex-row items-center gap-3 overflow-hidden rounded-md px-5 py-2.5 active:opacity-80"
+                  className="flex-row items-center gap-3 overflow-hidden rounded-md px-5 py-2.5"
                 >
                   {ws.repoUrl ? (
                     <GitHubIcon size={20} color={colors.foreground} />
                   ) : (
-                    <Icon as={Boxes} className="text-primary size-5" />
+                    <Icon as={Boxes} className="text-accent size-5" />
                   )}
                   <View className="flex-1 gap-0.5">
                     <Text
@@ -111,12 +111,12 @@ export function SearchScreen() {
                     >
                       {workspaceDisplayName(ws)}
                     </Text>
-                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                    <Text numberOfLines={1} className="text-muted text-xs">
                       {workspaceSecondaryLabel(ws)}
                     </Text>
                   </View>
-                  <Icon as={ChevronRight} className="text-muted-foreground size-4.5" />
-                </Pressable>
+                  <Icon as={ChevronRight} className="text-muted size-4.5" />
+                </PressableFeedback>
               ))}
             </View>
           ) : null

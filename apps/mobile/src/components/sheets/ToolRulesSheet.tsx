@@ -1,11 +1,9 @@
 import { Shield, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { Button, Card, Spinner, useThemeColor } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useSessionStore } from '@/data/sessionStore';
 import { showConfirmDialog } from '../ConfirmDialog';
 import { EmptyState } from '../EmptyState';
@@ -15,6 +13,7 @@ import { CenteredLoader } from '../StatusIndicators';
 
 export function ToolRulesSheet() {
   const insets = useSafeAreaInsets();
+  const dangerColor = useThemeColor('danger');
   const policies = useSessionStore((s) => s.policies);
   const policiesLoading = useSessionStore((s) => s.policiesLoading);
   const deletingPolicyId = useSessionStore((s) => s.deletingPolicyId);
@@ -28,7 +27,7 @@ export function ToolRulesSheet() {
 
   return (
     <ScrollView
-      className="bg-popover flex-1"
+      className="bg-overlay flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
@@ -63,50 +62,49 @@ export function ToolRulesSheet() {
             {policies.map((p) => {
               const deleting = deletingPolicyId === p.id;
               return (
-                <Card
-                  key={p.id}
-                  padding="compact"
-                  className="flex-row items-center rounded-2xl py-3"
-                >
-                  <View className="flex-1 gap-0.5">
-                    <Text
-                      numberOfLines={2}
-                      className="text-foreground font-mono text-[12.5px] leading-5"
+                <Card key={p.id} className="rounded-2xl p-3">
+                  <Card.Body className="flex-row items-center gap-3 p-0">
+                    <View className="flex-1 gap-0.5">
+                      <Text
+                        numberOfLines={2}
+                        className="text-foreground font-mono text-[12.5px] leading-5"
+                      >
+                        {p.pattern}
+                      </Text>
+                      <Text numberOfLines={1} className="text-muted text-xs">
+                        {p.workspaceUri}
+                      </Text>
+                    </View>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      isIconOnly
+                      isDisabled={deleting}
+                      accessibilityLabel="Delete tool rule"
+                      onPress={() =>
+                        showConfirmDialog({
+                          title: 'Remove tool rule?',
+                          description: `Stop automatically allowing "${p.pattern}" in this workspace?`,
+                          confirmLabel: 'Remove',
+                          destructive: true,
+                          onConfirm: () => {
+                            setDeleteError(null);
+                            void deletePolicy(p.id).catch((err) => {
+                              setDeleteError(
+                                err instanceof Error ? err.message : 'Failed to delete rule',
+                              );
+                            });
+                          },
+                        })
+                      }
                     >
-                      {p.pattern}
-                    </Text>
-                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
-                      {p.workspaceUri}
-                    </Text>
-                  </View>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={deleting}
-                    accessibilityLabel="Delete tool rule"
-                    onPress={() =>
-                      showConfirmDialog({
-                        title: 'Remove tool rule?',
-                        description: `Stop automatically allowing "${p.pattern}" in this workspace?`,
-                        confirmLabel: 'Remove',
-                        destructive: true,
-                        onConfirm: () => {
-                          setDeleteError(null);
-                          void deletePolicy(p.id).catch((err) => {
-                            setDeleteError(
-                              err instanceof Error ? err.message : 'Failed to delete rule',
-                            );
-                          });
-                        },
-                      })
-                    }
-                  >
-                    {deleting ? (
-                      <ActivityIndicator size={16} colorClassName="text-destructive" />
-                    ) : (
-                      <Icon as={Trash2} className="text-destructive size-4.5" />
-                    )}
-                  </Button>
+                      {deleting ? (
+                        <Spinner size="sm" color={dangerColor} />
+                      ) : (
+                        <Icon as={Trash2} className="text-danger size-4.5" />
+                      )}
+                    </Button>
+                  </Card.Body>
                 </Card>
               );
             })}

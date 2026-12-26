@@ -2,11 +2,10 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CheckCircle2, FolderOpen, Plus } from 'lucide-react-native';
 import React from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
+import { Button, PressableFeedback } from 'heroui-native';
+import { Icon } from '@/components/Icon';
 import { useSessionStore } from '@/data/sessionStore';
 import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
 import { GitHubIcon } from '@/icons/BrandSvgs';
@@ -33,7 +32,7 @@ export function WorkspacePickerSheet() {
 
   return (
     <ScrollView
-      className="bg-popover flex-1"
+      className="bg-overlay flex-1"
       contentContainerStyle={{
         paddingTop: 6,
         paddingBottom: Math.max(24, insets.bottom + 14),
@@ -45,11 +44,11 @@ export function WorkspacePickerSheet() {
         trailing={
           <Button
             variant="secondary"
-            size="xs"
+            size="sm"
             onPress={() => navigation.replace('NewWorkspaceSheet')}
           >
-            <Icon as={Plus} className="text-secondary-foreground size-3.5" />
-            <Text>New</Text>
+            <Icon as={Plus} className="text-foreground size-3.5" />
+            <Button.Label>New</Button.Label>
           </Button>
         }
       />
@@ -66,7 +65,7 @@ export function WorkspacePickerSheet() {
           workspaces.map((ws) => {
             const selected = ws.workspaceUri === activeWorkspaceUri;
             return (
-              <Pressable
+              <PressableFeedback
                 key={ws.workspaceUri}
                 onPress={() => {
                   void setActiveWorkspaceUri(ws.workspaceUri);
@@ -74,31 +73,31 @@ export function WorkspacePickerSheet() {
                   navigation.goBack();
                 }}
                 className={cn(
-                  'overflow-hidden rounded-2xl border px-4 py-3 active:opacity-85',
+                  'overflow-hidden rounded-2xl border px-4 py-3',
                   selected
-                    ? 'border-primary bg-surface-highest'
-                    : 'bg-surface-high border-transparent'
+                    ? 'border-accent bg-surface-tertiary'
+                    : 'bg-surface-secondary border-transparent',
                 )}
               >
                 <View className="flex-row items-center gap-3">
                   {ws.repoUrl ? (
                     <GitHubIcon size={22} color={colors.foreground} />
                   ) : (
-                    <Icon as={FolderOpen} className="text-primary size-5.5" />
+                    <Icon as={FolderOpen} className="text-accent size-5.5" />
                   )}
                   <View className="flex-1 gap-0.5">
                     <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
                       {workspaceDisplayName(ws)}
                     </Text>
-                    <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                    <Text numberOfLines={1} className="text-muted text-xs">
                       {workspaceSecondaryLabel(ws)}
                     </Text>
                   </View>
                   {selected ? (
-                    <Icon as={CheckCircle2} className="text-primary size-5" />
+                    <Icon as={CheckCircle2} className="text-accent size-5" />
                   ) : null}
                 </View>
-              </Pressable>
+              </PressableFeedback>
             );
           })
         )}

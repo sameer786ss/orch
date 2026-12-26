@@ -1,4 +1,7 @@
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
 import {
   NavigationContainer,
   createNavigationContainerRef,
@@ -8,11 +11,20 @@ import {
   createNativeStackNavigator,
   type NativeStackNavigationProp,
 } from '@react-navigation/native-stack';
-import { Boxes, Download, Layers, Puzzle, Search, type LucideIcon } from 'lucide-react-native';
+import {
+  Boxes,
+  Download,
+  Layers,
+  Puzzle,
+  Search,
+  type LucideIcon,
+} from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
-import { Pressable, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button, PressableFeedback, Surface } from 'heroui-native';
 import { OrchNative } from '../modules/orch-native';
+import { Icon } from './components/Icon';
 import { UserAvatar } from './components/UserAvatar';
 import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
@@ -24,8 +36,6 @@ import { ToolRulesSheet } from './components/sheets/ToolRulesSheet';
 import { UpdateSheet } from './components/sheets/UpdateSheet';
 import { UsageSheet } from './components/sheets/UsageSheet';
 import { WorkspacePickerSheet } from './components/sheets/WorkspacePickerSheet';
-import { Button } from './components/ui/button';
-import { Icon } from './components/ui/icon';
 import { useAuthStore } from './data/authStore';
 import { useUpdateStore } from './data/updateStore';
 import { LAYOUT, NAV_THEME, useAppTheme } from './lib/theme';
@@ -44,24 +54,87 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tabs = createBottomTabNavigator<HomeTabsParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-function TabBarIconBadge({
-  icon,
-  focused,
-  color,
-}: {
-  icon: LucideIcon;
-  focused: boolean;
-  color: string;
-}) {
+const TAB_META: Record<
+  keyof HomeTabsParamList,
+  { label: string; icon: LucideIcon }
+> = {
+  RunsTab: { label: 'Runs', icon: Layers },
+  WorkspacesTab: { label: 'Workspaces', icon: Boxes },
+  ConnectorsTab: { label: 'Apps', icon: Puzzle },
+};
+
+function HeroBottomTabBar({
+  state,
+  descriptors,
+  navigation,
+}: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
+
   return (
-    <View
-      className={cn(
-        'h-7.5 w-14 items-center justify-center rounded-full',
-        focused && 'bg-surface-highest'
-      )}
+    <Surface
+      variant="default"
+      className="bg-background border-border/60 flex-row border-t px-3 pt-1.5"
+      style={{ paddingBottom: Math.max(8, insets.bottom) }}
     >
-      <Icon as={icon} size={21} color={color} />
-    </View>
+      {state.routes.map((route, index) => {
+        const focused = state.index === index;
+        const meta = TAB_META[route.name as keyof HomeTabsParamList];
+        const options = descriptors[route.key]?.options;
+        const label = meta?.label ?? route.name;
+
+        const onPress = () => {
+          const event = navigation.emit({
+            type: 'tabPress',
+            target: route.key,
+            canPreventDefault: true,
+          });
+          if (!focused && !event.defaultPrevented) {
+            navigation.navigate(route.name);
+          }
+        };
+
+        const onLongPress = () => {
+          navigation.emit({
+            type: 'tabLongPress',
+            target: route.key,
+          });
+        };
+
+        return (
+          <PressableFeedback
+            key={route.key}
+            accessibilityRole="tab"
+            accessibilityState={focused ? { selected: true } : {}}
+            accessibilityLabel={options?.tabBarAccessibilityLabel ?? label}
+            onPress={onPress}
+            onLongPress={onLongPress}
+            className="flex-1 items-center justify-center gap-0.5 rounded-2xl py-1"
+          >
+            <View
+              className={cn(
+                'h-7.5 w-15 items-center justify-center rounded-full',
+                focused && 'bg-accent-soft',
+              )}
+            >
+              {meta ? (
+                <Icon
+                  as={meta.icon}
+                  className={cn('size-5', focused ? 'text-accent' : 'text-muted')}
+                />
+              ) : null}
+            </View>
+            <Text
+              className={cn(
+                'text-[11px] font-semibold',
+                focused ? 'text-accent' : 'text-muted',
+              )}
+            >
+              {label}
+            </Text>
+          </PressableFeedback>
+        );
+      })}
+    </Surface>
   );
 }
 
@@ -76,28 +149,31 @@ function HomeHeaderActions() {
     <View className="flex-row items-center gap-1">
       {manifest ? (
         <Button
-          variant="tonal"
-          size="icon-sm"
+          variant="secondary"
+          size="sm"
+          isIconOnly
+          className="bg-accent-soft"
           accessibilityLabel="App update available"
           onPress={() => navigation.navigate('UpdateSheet')}
         >
-          <Icon as={Download} className="text-primary size-4.5" />
+          <Icon as={Download} className="text-accent size-4.5" />
         </Button>
       ) : null}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="sm"
+        isIconOnly
         accessibilityLabel="Search"
         onPress={() => navigation.navigate('Search')}
       >
         <Icon as={Search} className="text-foreground size-5" />
       </Button>
-      <Pressable
+      <PressableFeedback
         onPress={() => navigation.navigate('AccountSheet')}
         accessibilityRole="button"
         accessibilityLabel="Account"
         hitSlop={6}
-        className="ml-1 rounded-full active:opacity-80"
+        className="ml-1 rounded-full"
       >
         <UserAvatar
           photoUrl={profile?.photoUrl ?? user?.photoURL}
@@ -105,17 +181,17 @@ function HomeHeaderActions() {
           email={profile?.email ?? user?.email}
           size={34}
         />
-      </Pressable>
+      </PressableFeedback>
     </View>
   );
 }
 
 function HomeTabsNavigator() {
   const { colors } = useAppTheme();
-  const insets = useSafeAreaInsets();
 
   return (
     <Tabs.Navigator
+      tabBar={(props) => <HeroBottomTabBar {...props} />}
       screenOptions={{
         headerShown: true,
         headerShadowVisible: false,
@@ -129,21 +205,6 @@ function HomeTabsNavigator() {
         headerRightContainerStyle: { paddingRight: 14 },
         headerRight: () => <HomeHeaderActions />,
         lazy: true,
-        tabBarShowLabel: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedForeground,
-        tabBarStyle: {
-          backgroundColor: colors.background,
-          borderTopWidth: 0,
-          elevation: 0,
-          paddingTop: 10,
-          paddingBottom: Math.max(10, insets.bottom),
-          height: 70 + insets.bottom,
-        },
-        tabBarItemStyle: {
-          justifyContent: 'center',
-          alignItems: 'center',
-        },
       }}
     >
       <Tabs.Screen
@@ -152,9 +213,6 @@ function HomeTabsNavigator() {
         options={{
           title: 'Runs',
           tabBarAccessibilityLabel: 'Runs',
-          tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge icon={Layers} focused={focused} color={color} />
-          ),
         }}
       />
       <Tabs.Screen
@@ -163,9 +221,6 @@ function HomeTabsNavigator() {
         options={{
           title: 'Workspaces',
           tabBarAccessibilityLabel: 'Workspaces',
-          tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge icon={Boxes} focused={focused} color={color} />
-          ),
         }}
       />
       <Tabs.Screen
@@ -174,9 +229,6 @@ function HomeTabsNavigator() {
         options={{
           title: 'Apps',
           tabBarAccessibilityLabel: 'Apps',
-          tabBarIcon: ({ focused, color }) => (
-            <TabBarIconBadge icon={Puzzle} focused={focused} color={color} />
-          ),
         }}
       />
     </Tabs.Navigator>
