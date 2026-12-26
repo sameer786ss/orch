@@ -1,6 +1,5 @@
 import {
   withAndroidManifest,
-  withAndroidStyles,
   withAppBuildGradle,
   withDangerousMod,
   withMainApplication,
@@ -37,6 +36,10 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
       }
     };
     upsert('app_name', 'Orch');
+    upsert(
+      'orch_api_base_url',
+      process.env.ORCH_API_BASE_URL?.trim() || 'https://api.orch.live',
+    );
     resources.string = strings;
     return cfg;
   });
@@ -113,15 +116,6 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
       app.receiver = receivers;
 
       const services = app.service ?? [];
-      const rnfbMessaging = 'io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService';
-      if (!services.some((s) => s.$?.['android:name'] === rnfbMessaging)) {
-        services.push({
-          $: {
-            'android:name': rnfbMessaging,
-            'tools:node': 'remove',
-          },
-        } as (typeof services)[number]);
-      }
       if (!services.some((s) => s.$?.['android:name'] === 'com.orch.app.bridge.OrchFirebaseMessagingService')) {
         services.push({
           $: {
@@ -161,8 +155,6 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
 
     if (!gradle.includes('FIREBASE_API_KEY')) {
       const buildConfigSnippet = `
-        def sentryDsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim() ?: ""
-        buildConfigField "String", "SENTRY_DSN", "\\"\${sentryDsn.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"")}\\""
         def firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim() ?: ""
         def firebaseProjectId = providers.environmentVariable("FIREBASE_PROJECT_ID").orNull?.trim() ?: ""
         def firebaseAppId = providers.environmentVariable("FIREBASE_APP_ID").orNull?.trim() ?: ""
@@ -190,13 +182,6 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
       );
     }
 
-    if (!gradle.includes('androidx.browser:browser')) {
-      gradle = gradle.replace(
-        /dependencies\s*\{/,
-        `dependencies {\n    implementation("androidx.browser:browser:1.10.0")`
-      );
-    }
-
     cfg.modResults.contents = gradle;
     return cfg;
   });
@@ -214,13 +199,16 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         path.join(androidMain, 'assets', 'symbols')
       );
 
-      // Copy bundled xterm assets for SandboxTerminal WebView
-      copyDirRecursive(
-        path.join(projectRoot, 'assets', 'terminal'),
-        path.join(androidMain, 'assets', 'terminal')
-      );
+      // Copy bundled xterm assets + shared font for SandboxTerminal WebView
+      const terminalDestDir = path.join(androidMain, 'assets', 'terminal');
+      copyDirRecursive(path.join(projectRoot, 'assets', 'terminal'), terminalDestDir);
+      const sharedMonoFont = path.join(projectRoot, 'assets', 'fonts', 'monaspace_neon_regular.otf');
+      if (fs.existsSync(sharedMonoFont)) {
+        fs.mkdirSync(terminalDestDir, { recursive: true });
+        fs.copyFileSync(sharedMonoFont, path.join(terminalDestDir, 'monaspace_neon_regular.otf'));
+      }
 
-      // Copy notification drawables (skip mipmap-* which Expo generates from app.config.ts)
+      // Copy notification drawables
       const resNotifDir = path.join(projectRoot, 'assets', 'res-notif');
       if (fs.existsSync(resNotifDir)) {
         for (const entry of fs.readdirSync(resNotifDir, { withFileTypes: true })) {
@@ -233,7 +221,7 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         }
       }
 
-      // Ensure colors.xml and values-night/colors.xml for notification tint & splash background
+      // Ensure orch_colors.xml and values-night/orch_colors.xml for notification tint & background
       const valuesDir = path.join(resDir, 'values');
       const nightDir = path.join(resDir, 'values-night');
       fs.mkdirSync(valuesDir, { recursive: true });
@@ -251,39 +239,9 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="orch_background">#0E0D0C</color>\n    <color name="orch_error">#FF5C78</color>\n</resources>\n`
       );
 
-      const drawableDir = path.join(resDir, 'drawable');
-      fs.mkdirSync(drawableDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(drawableDir, 'orch_splash.xml'),
-        `<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/orch_background" />\n    <item\n        android:width="108dp"\n        android:height="108dp"\n        android:drawable="@drawable/ic_orch_logo"\n        android:gravity="center" />\n</layer-list>\n`
-      );
-
       return cfg;
     },
   ]);
-
-  config = withAndroidStyles(config, (cfg) => {
-    const styles = cfg.modResults.resources.style ?? [];
-    const splashStyle = styles.find((s) => s.$?.name === 'Theme.App.SplashScreen');
-    if (splashStyle) {
-      const items = splashStyle.item ?? [];
-      const upsertItem = (name: string, value: string) => {
-        const existing = items.find((i) => i.$?.name === name);
-        if (existing) {
-          existing._ = value;
-        } else {
-          items.push({ $: { name }, _: value });
-        }
-      };
-      upsertItem('android:windowBackground', '@drawable/orch_splash');
-      upsertItem('android:windowSplashScreenBackground', '@color/orch_background');
-      upsertItem('android:windowSplashScreenAnimatedIcon', '@drawable/ic_orch_logo');
-      upsertItem('android:windowSplashScreenIconBackgroundColor', '@color/orch_background');
-      splashStyle.item = items;
-    }
-    cfg.modResults.resources.style = styles;
-    return cfg;
-  });
 
   return config;
 };

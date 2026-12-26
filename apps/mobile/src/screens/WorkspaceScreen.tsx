@@ -1,21 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
-import { OrchActionChip, OrchButton, OrchIconButton } from '../components/Actions';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FlashList } from '@shopify/flash-list';
+import type { ThreadSummaryDto } from '@orch/api-client';
+import {
+  OrchActionChip,
+  OrchButton,
+  OrchIconButton,
+} from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
 import { useNowMillis } from '../components/HomeChrome';
-import {
-  RunActionSheets,
-  RunRowItem,
-  useRunRowActions,
-} from '../components/RunList';
+import { confirmDeleteThread, RunRowItem } from '../components/RunList';
 import { OrchSectionLabel } from '../components/Rows';
 import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
-import { OrchConfirmSheet } from '../components/SheetLayout';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
 import { Symbols } from '../icons/Symbols';
+import type { RootStackParamList } from '../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 import {
@@ -23,34 +26,26 @@ import {
   workspaceSecondaryLabel,
 } from '../utils/workspaceDisplay';
 
-export function WorkspaceScreen({
-  workspaceUri,
-  onBack,
-  onNewRun,
-  onOpenThread,
-  onOpenFiles,
-  onOpenTerminal,
-}: {
-  workspaceUri: string;
-  onBack: () => void;
-  onNewRun: (workspaceUri: string) => void;
-  onOpenThread: (threadId: string) => void;
-  onOpenFiles: (workspaceUri: string) => void;
-  onOpenTerminal: (workspaceUri: string) => void;
-}) {
+export function WorkspaceScreen() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<RootStackParamList, 'Workspace'>>();
+  const { workspaceUri } = route.params;
   const { colors } = useOrchTheme();
+
   const workspaces = useSessionStore((s) => s.workspaces);
   const threads = useSessionStore((s) => s.threads);
   const warmingWorkspaceUri = useSessionStore((s) => s.warmingWorkspaceUri);
+  const deletingWorkspaceUri = useSessionStore((s) => s.deletingWorkspaceUri);
   const warmWorkspace = useSessionStore((s) => s.warmWorkspace);
   const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
+  const refreshWorkspaces = useSessionStore((s) => s.refreshWorkspaces);
+  const bootstrap = useSessionStore((s) => s.bootstrap);
 
+  const startNewChat = useChatStore((s) => s.startNewChat);
   const deleteThread = useChatStore((s) => s.deleteThread);
-  const renameThread = useChatStore((s) => s.renameThread);
 
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const { actionState, setActionState, openActions, requestDelete } =
-    useRunRowActions();
+  const [refreshing, setRefreshing] = useState(false);
   const nowMs = useNowMillis(true, 30_000);
 
   const workspace = useMemo(
@@ -63,49 +58,114 @@ export function WorkspaceScreen({
     [threads, workspaceUri],
   );
 
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await Promise.all([refreshWorkspaces(), bootstrap(true)]);
+    setRefreshing(false);
+  };
+
+  const handleNewRun = useCallback(() => {
+    startNewChat(workspaceUri);
+    navigation.navigate('Chat', { workspaceUri });
+  }, [navigation, startNewChat, workspaceUri]);
+
+  const handleLongPress = useCallback(
+    (thread: ThreadSummaryDto) => {
+      navigation.navigate('RunActionsSheet', { thread });
+    },
+    [navigation],
+  );
+
+  const handleRequestDeleteThread = useCallback(
+    (thread: ThreadSummaryDto) => {
+      confirmDeleteThread(thread, (target) => {
+        void deleteThread(target.id);
+      });
+    },
+    [deleteThread],
+  );
+
   if (!workspace) {
     return (
-      <OrchScaffold topBar={<OrchTopBar title="Workspace" onBack={onBack} />}>
+      <OrchScaffold
+        applyBottomInset
+        topBar={
+          <OrchTopBar title="Workspace" onBack={() => navigation.goBack()} />
+        }
+      >
         <OrchEmptyState
           glyph={Symbols.FolderOpen}
           title="Workspace unavailable"
           subtitle="This workspace was deleted or is no longer available."
           actionLabel="Go back"
-          onAction={onBack}
+          onAction={() => navigation.goBack()}
         />
       </OrchScaffold>
     );
   }
 
   const warming = warmingWorkspaceUri === workspace.workspaceUri;
+  const deleting = deletingWorkspaceUri === workspace.workspaceUri;
+
+  const confirmDeleteWorkspace = () => {
+    Alert.alert(
+      'Delete workspace?',
+      `Removes "${workspaceDisplayName(workspace)}" and all associated runs from your sandbox.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void deleteWorkspace(workspace.workspaceUri)
+              .then(() => {
+                navigation.goBack();
+              })
+              .catch(() => {});
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <OrchScaffold
+      applyBottomInset
       topBar={
         <OrchTopBar
           title={workspaceDisplayName(workspace)}
-          onBack={onBack}
+          onBack={() => navigation.goBack()}
           actions={
             <OrchIconButton
               glyph={Symbols.Delete}
               color={colors.error}
+              loading={deleting}
+              disabled={deleting}
               accessibilityLabel="Delete workspace"
-              onPress={() => setConfirmDelete(true)}
+              onPress={confirmDeleteWorkspace}
             />
           }
         />
       }
     >
-      <FlatList
+      <FlashList
         data={wsThreads}
         keyExtractor={(item) => item.id}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
         ListHeaderComponent={
           <View style={styles.headerBlock}>
-            <Surface
-              elevation={0}
-              backgroundColor={colors.surfaceContainer}
-              borderRadius={OrchShapes.extraLarge}
-              style={styles.heroCard}
+            <View
+              style={[
+                styles.heroCard,
+                { backgroundColor: colors.surfaceContainer },
+              ]}
             >
               <View style={styles.heroTop}>
                 {workspace.repoUrl ? (
@@ -129,26 +189,35 @@ export function WorkspaceScreen({
                   label="New run"
                   glyph={Symbols.Add}
                   size="small"
-                  onPress={() => onNewRun(workspace.workspaceUri)}
+                  onPress={handleNewRun}
                 />
                 <OrchActionChip
                   label="Files"
                   glyph={Symbols.FolderOpen}
-                  onPress={() => onOpenFiles(workspace.workspaceUri)}
+                  onPress={() =>
+                    navigation.navigate('Inspector', {
+                      target: { type: 'files', workspaceUri: workspace.workspaceUri },
+                    })
+                  }
                 />
                 <OrchActionChip
                   label="Terminal"
                   glyph={Symbols.Terminal}
-                  onPress={() => onOpenTerminal(workspace.workspaceUri)}
+                  onPress={() =>
+                    navigation.navigate('Inspector', {
+                      target: { type: 'terminal', workspaceUri: workspace.workspaceUri },
+                    })
+                  }
                 />
                 <OrchActionChip
                   label={warming ? 'Waking…' : 'Wake'}
                   glyph={Symbols.Refresh}
+                  loading={warming}
                   disabled={warming}
                   onPress={() => void warmWorkspace(workspace.workspaceUri)}
                 />
               </View>
-            </Surface>
+            </View>
 
             <OrchSectionLabel text="Runs in this workspace" />
           </View>
@@ -157,9 +226,9 @@ export function WorkspaceScreen({
           <RunRowItem
             thread={item}
             nowMs={nowMs}
-            onPress={() => onOpenThread(item.id)}
-            onLongPress={openActions}
-            onRequestDelete={requestDelete}
+            onPress={() => navigation.navigate('Chat', { threadId: item.id })}
+            onLongPress={handleLongPress}
+            onRequestDelete={handleRequestDeleteThread}
           />
         )}
         ListEmptyComponent={
@@ -168,32 +237,10 @@ export function WorkspaceScreen({
             title="No runs here yet"
             subtitle="Start a run in this workspace to inspect or edit files."
             actionLabel="Start run"
-            onAction={() => onNewRun(workspace.workspaceUri)}
+            onAction={handleNewRun}
           />
         }
-        contentContainerStyle={
-          wsThreads.length === 0 ? styles.emptyContainer : styles.listContent
-        }
-      />
-
-      <RunActionSheets
-        state={actionState}
-        onChangeState={setActionState}
-        onRename={(thread, title) => void renameThread(thread.id, title)}
-        onDelete={(thread) => void deleteThread(thread.id)}
-      />
-
-      <OrchConfirmSheet
-        visible={confirmDelete}
-        title="Delete workspace?"
-        body={`Removes "${workspaceDisplayName(workspace)}" and all associated runs from your sandbox.`}
-        confirmLabel="Delete"
-        confirmVariant="danger"
-        onConfirm={() => {
-          setConfirmDelete(false);
-          void deleteWorkspace(workspace.workspaceUri).then(onBack);
-        }}
-        onDismiss={() => setConfirmDelete(false)}
+        contentContainerStyle={styles.listContent}
       />
     </OrchScaffold>
   );
@@ -226,8 +273,5 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: OrchDimens.ListBottom,
-  },
-  emptyContainer: {
-    flexGrow: 1,
   },
 });

@@ -1,7 +1,6 @@
 import React, { useRef } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { Text } from 'react-native-paper';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
@@ -23,38 +22,14 @@ export function OrchSectionLabel({
   );
 }
 
-export function OrchMeta({
-  text,
-  glyph,
-  color,
-  style,
-}: {
-  text: string;
-  glyph?: string;
-  color?: string;
-  style?: StyleProp<ViewStyle>;
-}) {
-  const { colors } = useOrchTheme();
-  const fg = color ?? colors.onSurfaceVariant;
-  return (
-    <View style={[styles.metaRow, style]}>
-      {glyph ? <Symbol glyph={glyph} size={14} color={fg} /> : null}
-      <Text
-        numberOfLines={1}
-        style={[OrchTextStyles.labelSmall, { color: fg }]}
-      >
-        {text}
-      </Text>
-    </View>
-  );
-}
-
 export function OrchSwipeToDelete({
   enabled = true,
+  borderRadius = OrchShapes.medium,
   onDelete,
   children,
 }: {
   enabled?: boolean;
+  borderRadius?: number;
   onDelete: () => void;
   children: React.ReactNode;
 }) {
@@ -71,10 +46,10 @@ export function OrchSwipeToDelete({
       overshootRight={false}
       friction={2}
       rightThreshold={72}
-      containerStyle={styles.swipeContainer}
+      containerStyle={[styles.swipeContainer, { borderRadius }]}
       onSwipeableOpen={(direction) => {
         swipeableRef.current?.close();
-        if (direction === 'left' || direction === 'right') {
+        if (direction === 'right') {
           onDelete();
         }
       }}
@@ -99,13 +74,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 6,
   },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   swipeContainer: {
-    borderRadius: OrchShapes.medium,
     overflow: 'hidden',
   },
   deleteAction: {

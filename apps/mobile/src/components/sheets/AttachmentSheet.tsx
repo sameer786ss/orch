@@ -1,53 +1,49 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Surface, Text } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { OrchNotice } from '../Feedback';
 import { OrchTile } from '../Identity';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
+import {
+  resolveChatWorkspaceUriSnapshot,
+  useActiveChatModel,
+  useResolvedChatWorkspaceUri,
+} from '../../data/selectors';
 import { useSessionStore } from '../../data/sessionStore';
 import { CameraIcon } from '../../icons/BrandSvgs';
-import { Symbols } from '../../icons/Symbols';
+import { Symbol, Symbols } from '../../icons/Symbols';
+import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
-export function AttachmentSheet({
-  visible,
-  onDismiss,
-  onBrowseWorkspaceFiles,
-}: {
-  visible: boolean;
-  onDismiss: () => void;
-  onBrowseWorkspaceFiles?: () => void;
-}) {
+export function AttachmentSheet() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<RootStackParamList, 'AttachmentSheet'>>();
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
+
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
-  const models = useSessionStore((s) => s.models);
-  const threads = useSessionStore((s) => s.threads);
-  const defaultModelId = useSessionStore((s) => s.defaultModelId);
-
   const attachFile = useChatStore((s) => s.attachFile);
-  const activeThreadId = useChatStore((s) => s.activeThreadId);
-  const draftModelId = useChatStore((s) => s.draftModelId);
+  const { model } = useActiveChatModel();
+  const resolvedWorkspaceUri = useResolvedChatWorkspaceUri();
 
-  const activeThread = activeThreadId
-    ? threads.find((t) => t.id === activeThreadId) ?? null
-    : null;
-  const activeModelId = activeThread?.modelId ?? draftModelId ?? defaultModelId;
-  const activeModel = models.find((m) => m.id === activeModelId) ?? null;
-  const supportsImages = activeModel?.modalities?.image ?? true;
-
-  const warnUnsupportedImage = () => {
-    showSnackbar(`${activeModel?.name ?? 'Current model'} does not support images`);
-  };
+  const workspaceUri =
+    route.params?.workspaceUri ??
+    resolvedWorkspaceUri ??
+    resolveChatWorkspaceUriSnapshot();
+  const supportsImages = model?.modalities?.image ?? true;
 
   const handleCamera = async () => {
     if (!supportsImages) {
-      warnUnsupportedImage();
+      showSnackbar(`${model?.name ?? 'Current model'} does not support images`);
       return;
     }
-    onDismiss();
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
@@ -59,6 +55,7 @@ export function AttachmentSheet({
         quality: 0.9,
       });
       if (res.canceled || !res.assets[0]) return;
+      navigation.goBack();
       const asset = res.assets[0];
       await attachFile({
         uri: asset.uri,
@@ -73,10 +70,9 @@ export function AttachmentSheet({
 
   const handlePhotos = async () => {
     if (!supportsImages) {
-      warnUnsupportedImage();
+      showSnackbar(`${model?.name ?? 'Current model'} does not support images`);
       return;
     }
-    onDismiss();
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -84,6 +80,7 @@ export function AttachmentSheet({
         quality: 0.92,
       });
       if (res.canceled) return;
+      navigation.goBack();
       let firstError: string | null = null;
       for (const asset of res.assets) {
         try {
@@ -108,13 +105,13 @@ export function AttachmentSheet({
   };
 
   const handleFiles = async () => {
-    onDismiss();
     try {
       const res = await DocumentPicker.getDocumentAsync({
         multiple: true,
         copyToCacheDirectory: true,
       });
       if (res.canceled) return;
+      navigation.goBack();
       let firstError: string | null = null;
       for (const asset of res.assets) {
         try {
@@ -138,117 +135,193 @@ export function AttachmentSheet({
     }
   };
 
+  const handleBrowseWorkspaceFiles = () => {
+    if (!workspaceUri) return;
+    navigation.replace('Inspector', {
+      target: { type: 'files', workspaceUri },
+    });
+  };
+
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss}>
-      <OrchSheetHeader title="Attach" />
-      <View style={styles.grid}>
-        <Surface
-          elevation={0}
-          backgroundColor={colors.surfaceContainerHigh}
-          borderRadius={OrchShapes.large}
-          style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
-        >
-          <Pressable onPress={() => void handleCamera()} style={styles.tileTap}>
+    <View
+      style={[
+        styles.root,
+        {
+          backgroundColor: colors.surfaceContainerLow,
+          paddingBottom: Math.max(20, insets.bottom + 12),
+        },
+      ]}
+    >
+      <OrchSheetHeader
+        title="Add to prompt"
+        subtitle={model?.name ? `Model: ${model.name}` : undefined}
+      />
+
+      <View style={styles.body}>
+        <View style={styles.heroRow}>
+          <Pressable
+            onPress={() => void handleCamera()}
+            android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
+            accessibilityRole="button"
+            accessibilityLabel="Take photo with camera"
+            accessibilityState={{ disabled: !supportsImages }}
+            style={({ pressed }) => [
+              styles.heroCard,
+              { backgroundColor: colors.surfaceContainerHigh },
+              !supportsImages && styles.disabledCard,
+              pressed && styles.pressed,
+            ]}
+          >
             <View
               style={[
-                styles.cameraTile,
+                styles.iconTile,
                 { backgroundColor: `${colors.primary}1F` },
               ]}
             >
               <CameraIcon size={22} color={colors.primary} />
             </View>
-            <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
+            <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
               Camera
             </Text>
           </Pressable>
-        </Surface>
 
-        <Surface
-          elevation={0}
-          backgroundColor={colors.surfaceContainerHigh}
-          borderRadius={OrchShapes.large}
-          style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
-        >
-          <Pressable onPress={() => void handlePhotos()} style={styles.tileTap}>
+          <Pressable
+            onPress={() => void handlePhotos()}
+            android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
+            accessibilityRole="button"
+            accessibilityLabel="Choose photos from library"
+            accessibilityState={{ disabled: !supportsImages }}
+            style={({ pressed }) => [
+              styles.heroCard,
+              { backgroundColor: colors.surfaceContainerHigh },
+              !supportsImages && styles.disabledCard,
+              pressed && styles.pressed,
+            ]}
+          >
             <OrchTile glyph={Symbols.PhotoLibrary} color={colors.secondary} size={44} />
-            <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
+            <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
               Photos
             </Text>
           </Pressable>
-        </Surface>
+        </View>
 
-        <Surface
-          elevation={0}
-          backgroundColor={colors.surfaceContainerHigh}
-          borderRadius={OrchShapes.large}
-          style={styles.tileCard}
-        >
-          <Pressable onPress={() => void handleFiles()} style={styles.tileTap}>
-            <OrchTile glyph={Symbols.Description} color={colors.tertiary} size={44} />
-            <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
-              Files
-            </Text>
-          </Pressable>
-        </Surface>
-
-        {onBrowseWorkspaceFiles ? (
-          <Surface
-            elevation={0}
-            backgroundColor={colors.surfaceContainerHigh}
-            borderRadius={OrchShapes.large}
-            style={styles.tileCard}
-          >
-            <Pressable
-              onPress={() => {
-                onDismiss();
-                onBrowseWorkspaceFiles();
-              }}
-              style={styles.tileTap}
-            >
-              <OrchTile
-                glyph={Symbols.FolderOpen}
-                color={colors.onSurfaceVariant}
-                size={44}
-              />
-              <Text style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
-                Workspace
-              </Text>
-            </Pressable>
-          </Surface>
+        {!supportsImages ? (
+          <OrchNotice
+            tone="info"
+            message={`${model?.name ?? 'Current model'} does not support images. Switch to a vision model for camera or photo uploads.`}
+          />
         ) : null}
+
+        <View
+          style={[
+            styles.actionList,
+            { backgroundColor: colors.surfaceContainerHigh },
+          ]}
+        >
+          <Pressable
+            onPress={() => void handleFiles()}
+            android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+          >
+            <OrchTile glyph={Symbols.Description} color={colors.tertiary} size={40} />
+            <View style={styles.actionText}>
+              <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
+                Device files
+              </Text>
+              <Text style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}>
+                Documents, code, PDFs, or archives
+              </Text>
+            </View>
+            <Symbol glyph={Symbols.ChevronRight} size={20} color={colors.onSurfaceVariant} />
+          </Pressable>
+
+          {workspaceUri ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
+              <Pressable
+                onPress={handleBrowseWorkspaceFiles}
+                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+              >
+                <OrchTile glyph={Symbols.FolderOpen} color={colors.primary} size={40} />
+                <View style={styles.actionText}>
+                  <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}>
+                    Workspace files
+                  </Text>
+                  <Text
+                    style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
+                  >
+                    Browse and @mention files from this sandbox
+                  </Text>
+                </View>
+                <Symbol
+                  glyph={Symbols.ChevronRight}
+                  size={20}
+                  color={colors.onSurfaceVariant}
+                />
+              </Pressable>
+            </>
+          ) : null}
+        </View>
       </View>
-    </OrchSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    paddingHorizontal: OrchDimens.PageGutter,
-    paddingBottom: 10,
-  },
-  tileCard: {
+  root: {
     flex: 1,
-    minWidth: '45%',
+    paddingTop: 6,
+  },
+  body: {
+    paddingHorizontal: OrchDimens.PageGutter,
+    gap: 12,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  heroCard: {
+    flex: 1,
     borderRadius: OrchShapes.large,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 18,
+    gap: 10,
     overflow: 'hidden',
   },
-  tileDisabled: {
-    opacity: 0.45,
-  },
-  cameraTile: {
+  iconTile: {
     width: 44,
     height: 44,
     borderRadius: OrchShapes.medium,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tileTap: {
+  disabledCard: {
+    opacity: 0.45,
+  },
+  actionList: {
+    borderRadius: OrchShapes.large,
+    overflow: 'hidden',
+  },
+  actionRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    gap: 8,
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  actionText: {
+    flex: 1,
+    gap: 2,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 66,
+  },
+  pressed: {
+    opacity: 0.85,
   },
 });

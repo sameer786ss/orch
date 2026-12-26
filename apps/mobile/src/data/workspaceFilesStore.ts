@@ -4,6 +4,8 @@ import { WorkspaceFileIndex } from '@orch/api-client/pure';
 import { orchApi } from './apiClient';
 
 const indexMap = new Map<string, WorkspaceFileIndex>();
+const searchSeqByWs = new Map<string, number>();
+const pendingRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function getOrCreateIndex(workspaceUri: string): WorkspaceFileIndex {
   let idx = indexMap.get(workspaceUri);
@@ -27,6 +29,7 @@ export interface WorkspaceFilesState {
   truncatedByDir: Record<string, boolean>;
   searchResults: Record<string, FileSearchMatchDto[]>;
   searchingByWs: Record<string, boolean>;
+  activeDirByWs: Record<string, string>;
 
   loadWorkspaceIndex(workspaceUri: string): Promise<void>;
   loadWorkspaceDir(workspaceUri: string, dir?: string): Promise<DirEntryDto[]>;
@@ -34,8 +37,6 @@ export interface WorkspaceFilesState {
   applyFilesChanged(workspaceUri: string, paths: string[], fullRescan?: boolean): void;
   reset(): void;
 }
-
-const pendingRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => ({
   indexedPaths: {},
@@ -45,6 +46,7 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
   truncatedByDir: {},
   searchResults: {},
   searchingByWs: {},
+  activeDirByWs: {},
 
   async loadWorkspaceIndex(workspaceUri) {
     if (!workspaceUri) return;
@@ -68,6 +70,7 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
     const reqDir = dir.trim() || '.';
     const key = dirCacheKey(workspaceUri, reqDir);
     set((s) => ({
+      activeDirByWs: { ...s.activeDirByWs, [workspaceUri]: reqDir },
       loadingByDir: { ...s.loadingByDir, [key]: true },
       errorByDir: { ...s.errorByDir, [key]: null },
     }));
@@ -97,6 +100,9 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
 
   async searchWorkspaceFiles(workspaceUri, query) {
     const trimmed = query.trim();
+    const seq = (searchSeqByWs.get(workspaceUri) ?? 0) + 1;
+    searchSeqByWs.set(workspaceUri, seq);
+
     if (!trimmed) {
       set((s) => ({
         searchResults: { ...s.searchResults, [workspaceUri]: [] },
@@ -106,7 +112,6 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
     }
 
     const idx = getOrCreateIndex(workspaceUri);
-    // Provide immediate local filename matches while remote content search runs
     const localOnly = idx.mergeSearch(trimmed, [], false).matches;
     set((s) => ({
       searchResults: { ...s.searchResults, [workspaceUri]: localOnly },
@@ -115,6 +120,9 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
 
     try {
       const res = await orchApi.searchFiles(workspaceUri, trimmed);
+      if (searchSeqByWs.get(workspaceUri) !== seq) {
+        return get().searchResults[workspaceUri] ?? [];
+      }
       const merged = idx.mergeSearch(trimmed, res.matches, res.truncated).matches;
       set((s) => ({
         searchResults: { ...s.searchResults, [workspaceUri]: merged },
@@ -122,9 +130,11 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       }));
       return merged;
     } catch {
-      set((s) => ({
-        searchingByWs: { ...s.searchingByWs, [workspaceUri]: false },
-      }));
+      if (searchSeqByWs.get(workspaceUri) === seq) {
+        set((s) => ({
+          searchingByWs: { ...s.searchingByWs, [workspaceUri]: false },
+        }));
+      }
       return localOnly;
     }
   },
@@ -151,14 +161,9 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
         if (fullRescan) {
           void get().loadWorkspaceIndex(workspaceUri);
         }
-        // Refresh cached directory listings for this workspace
-        const prefix = `${workspaceUri}::`;
-        const cachedKeys = Object.keys(get().entriesByDir).filter((k) =>
-          k.startsWith(prefix),
-        );
-        for (const k of cachedKeys) {
-          const dir = k.slice(prefix.length);
-          void get().loadWorkspaceDir(workspaceUri, dir);
+        const activeDir = get().activeDirByWs[workspaceUri];
+        if (activeDir) {
+          void get().loadWorkspaceDir(workspaceUri, activeDir);
         }
       }, 450),
     );
@@ -169,6 +174,7 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       clearTimeout(timer);
     }
     pendingRefreshTimers.clear();
+    searchSeqByWs.clear();
     indexMap.clear();
     set({
       indexedPaths: {},
@@ -178,6 +184,7 @@ export const useWorkspaceFilesStore = create<WorkspaceFilesState>((set, get) => 
       truncatedByDir: {},
       searchResults: {},
       searchingByWs: {},
+      activeDirByWs: {},
     });
   },
 }));

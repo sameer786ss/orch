@@ -1,41 +1,33 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Switch, Text } from 'react-native-paper';
-import type { WorkspaceRefDto } from '@orch/api-client';
+import React, { useState } from 'react';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import { OrchField } from '../Fields';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
+import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
+import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
-export function NewWorkspaceSheet({
-  visible,
-  onDismiss,
-  onCreated,
-}: {
-  visible: boolean;
-  onDismiss: () => void;
-  onCreated?: (ws: WorkspaceRefDto) => void;
-}) {
+export function NewWorkspaceSheet() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<RootStackParamList, 'NewWorkspaceSheet'>>();
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
+
   const createWorkspace = useSessionStore((s) => s.createWorkspace);
   const creatingWorkspace = useSessionStore((s) => s.creatingWorkspace);
+  const setDraftWorkspace = useChatStore((s) => s.setDraftWorkspace);
 
   const [label, setLabel] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [initGit, setInitGit] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!visible) {
-      setLabel('');
-      setRepoUrl('');
-      setInitGit(true);
-      setError(null);
-    }
-  }, [visible]);
 
   const handleSubmit = async () => {
     if (!label.trim()) {
@@ -49,8 +41,10 @@ export function NewWorkspaceSheet({
         repoUrl: repoUrl.trim() || null,
         initGit: !repoUrl.trim() ? initGit : false,
       });
-      onDismiss();
-      onCreated?.(ws);
+      if (route.params?.returnToChat) {
+        void setDraftWorkspace(ws.workspaceUri);
+      }
+      navigation.goBack();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to create workspace',
@@ -59,7 +53,15 @@ export function NewWorkspaceSheet({
   };
 
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
+    <ScrollView
+      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      contentContainerStyle={{
+        paddingTop: 6,
+        paddingBottom: Math.max(24, insets.bottom + 14),
+      }}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       <OrchSheetHeader
         title="New workspace"
         subtitle="Create a cloud sandbox or clone a repository"
@@ -98,12 +100,24 @@ export function NewWorkspaceSheet({
                 Creates a fresh git repo inside your sandbox
               </Text>
             </View>
-            <Switch value={initGit} onValueChange={setInitGit} />
+            <Switch
+              value={initGit}
+              onValueChange={setInitGit}
+              trackColor={{
+                false: colors.surfaceContainerHighest,
+                true: colors.primary,
+              }}
+              thumbColor={initGit ? colors.onPrimary : colors.outline}
+            />
           </View>
         ) : null}
 
         <View style={styles.actions}>
-          <OrchButton label="Cancel" variant="text" onPress={onDismiss} />
+          <OrchButton
+            label="Cancel"
+            variant="text"
+            onPress={() => navigation.goBack()}
+          />
           <OrchButton
             label="Create workspace"
             loading={creatingWorkspace}
@@ -112,11 +126,14 @@ export function NewWorkspaceSheet({
           />
         </View>
       </View>
-    </OrchSheet>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   body: {
     paddingHorizontal: OrchDimens.PageGutter,
     gap: 14,

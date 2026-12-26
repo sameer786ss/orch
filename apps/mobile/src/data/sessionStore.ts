@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import * as SystemUI from 'expo-system-ui';
 import type {
   BudgetStatusDto,
   ClientLimitsDto,
@@ -12,7 +11,6 @@ import type {
 } from '@orch/api-client';
 import { getClientConstants, isThinkingLevel } from '@orch/api-client/pure';
 import { OrchNative } from '../native/OrchNative';
-import { DarkScheme, LightScheme } from '../theme/colors';
 import type { ThemeMode } from '../theme/theme';
 import { orchApi } from './apiClient';
 import { useAuthStore } from './authStore';
@@ -20,13 +18,13 @@ import { OrchPreferences } from './preferences';
 
 const CONSTANTS = getClientConstants();
 
-export function sortThreadsDesc(threads: ThreadSummaryDto[]): ThreadSummaryDto[] {
+function sortThreadsDesc(threads: ThreadSummaryDto[]): ThreadSummaryDto[] {
   return [...threads].sort(
     (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
   );
 }
 
-export function upsertThreadInList(
+function upsertThreadInList(
   threads: ThreadSummaryDto[],
   next: ThreadSummaryDto,
 ): ThreadSummaryDto[] {
@@ -38,15 +36,11 @@ export function upsertThreadInList(
   return sortThreadsDesc(updated);
 }
 
-export function resolveSystemBgColor(mode: ThemeMode, isSystemDark: boolean): string {
-  const dark = mode === 'dark' ? true : mode === 'light' ? false : isSystemDark;
-  return dark ? DarkScheme.background : LightScheme.background;
-}
-
 export interface SessionState {
   bootstrapped: boolean;
   bootstrapping: boolean;
   bootstrapError: string | null;
+  lastBootstrappedAt: number;
 
   themeMode: ThemeMode;
   defaultModelId: string;
@@ -64,11 +58,14 @@ export interface SessionState {
   toolkitsLoading: boolean;
   toolkitsError: string | null;
   connectingToolkit: string | null;
+  disconnectingConnectionId: string | null;
 
   policies: ToolPolicyDto[];
   policiesLoading: boolean;
+  deletingPolicyId: string | null;
 
   creatingWorkspace: boolean;
+  deletingWorkspaceUri: string | null;
   warmingWorkspaceUri: string | null;
 
   snackbarMessage: string | null;
@@ -111,6 +108,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   bootstrapped: false,
   bootstrapping: false,
   bootstrapError: null,
+  lastBootstrappedAt: 0,
 
   themeMode: 'system',
   defaultModelId: CONSTANTS.defaultModelId,
@@ -128,11 +126,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   toolkitsLoading: false,
   toolkitsError: null,
   connectingToolkit: null,
+  disconnectingConnectionId: null,
 
   policies: [],
   policiesLoading: false,
+  deletingPolicyId: null,
 
   creatingWorkspace: false,
+  deletingWorkspaceUri: null,
   warmingWorkspaceUri: null,
 
   snackbarMessage: null,
@@ -142,7 +143,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       OrchNative.setSystemNightMode(mode);
     } catch {
-      // Ignore pre-init UiModeManager call
+      // Safe when UiModeManager isn't ready yet
     }
     if (!uid) {
       set({ themeMode: mode });
@@ -168,11 +169,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       OrchNative.setSystemNightMode(mode);
     } catch {
-      // Safe fallback
+      // Safe fallback on unsupported devices
     }
-    void SystemUI.setBackgroundColorAsync(
-      mode === 'light' ? LightScheme.background : DarkScheme.background,
-    ).catch(() => {});
     await OrchPreferences.setThemeMode(mode);
   },
 
@@ -200,7 +198,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (get().bootstrapped && !force) return get().activeWorkspaceUri;
 
     const uid = useAuthStore.getState().user?.uid;
-    await get().loadInitialPreferences(uid);
+    if (!get().bootstrapped) {
+      await get().loadInitialPreferences(uid);
+    }
 
     set({ bootstrapping: true, bootstrapError: null });
     try {
@@ -228,6 +228,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       set({
         bootstrapped: true,
         bootstrapping: false,
+        lastBootstrappedAt: Date.now(),
         limits: data.limits,
         models,
         threads: sortedThreads,
@@ -236,6 +237,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         defaultModelId: resolvedModelId,
       });
 
+      if (!useAuthStore.getState().profile) {
+        void useAuthStore.getState().refreshProfile();
+      }
       void get().refreshBudget();
       return resolvedWs;
     } catch (err) {
@@ -268,8 +272,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           ? current
           : (workspaces[0]?.workspaceUri ?? null),
       });
-    } catch {
-      // Keep existing list
+    } catch (err) {
+      get().showSnackbar(
+        err instanceof Error ? err.message : 'Failed to refresh workspaces',
+      );
     }
   },
 
@@ -281,7 +287,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   patchThread(threadId, updater) {
     set((s) => ({
-      threads: s.threads.map((t) => (t.id === threadId ? updater(t) : t)),
+      threads: sortThreadsDesc(
+        s.threads.map((t) => (t.id === threadId ? updater(t) : t)),
+      ),
     }));
   },
 
@@ -336,11 +344,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   async deleteWorkspace(workspaceUri) {
+    set({ deletingWorkspaceUri: workspaceUri });
     try {
       await orchApi.deleteWorkspace(workspaceUri);
       get().removeWorkspaceLocal(workspaceUri);
+      set({ deletingWorkspaceUri: null });
       get().showSnackbar('Workspace deleted');
     } catch (err) {
+      set({ deletingWorkspaceUri: null });
       get().showSnackbar(
         err instanceof Error ? err.message : 'Failed to delete workspace',
       );
@@ -405,6 +416,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   async disconnectToolkit(connectionId) {
+    if (!connectionId) {
+      get().showSnackbar('Unable to disconnect: missing connection ID');
+      return;
+    }
+    set({ disconnectingConnectionId: connectionId });
     try {
       await orchApi.disconnectComposioConnection(connectionId);
       await get().loadToolkits();
@@ -412,6 +428,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       get().showSnackbar(
         err instanceof Error ? err.message : 'Failed to disconnect app',
       );
+    } finally {
+      set({ disconnectingConnectionId: null });
     }
   },
 
@@ -429,12 +447,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   async deletePolicy(policyId) {
+    set({ deletingPolicyId: policyId });
     try {
       await orchApi.deletePolicy(policyId);
       set((s) => ({
+        deletingPolicyId: null,
         policies: s.policies.filter((p) => p.id !== policyId),
       }));
     } catch (err) {
+      set({ deletingPolicyId: null });
       get().showSnackbar(
         err instanceof Error ? err.message : 'Failed to delete rule',
       );
@@ -454,6 +475,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       bootstrapped: false,
       bootstrapping: false,
       bootstrapError: null,
+      lastBootstrappedAt: 0,
       threads: [],
       workspaces: [],
       models: CONSTANTS.modelCatalog,
@@ -463,9 +485,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       toolkitsLoading: false,
       toolkitsError: null,
       connectingToolkit: null,
+      disconnectingConnectionId: null,
       policies: [],
       policiesLoading: false,
+      deletingPolicyId: null,
       creatingWorkspace: false,
+      deletingWorkspaceUri: null,
       warmingWorkspaceUri: null,
     });
   },

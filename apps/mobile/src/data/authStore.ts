@@ -19,11 +19,20 @@ import { OrchNative } from '../native/OrchNative';
 import { OrchHttpError, orchApi, setApiTokenProvider } from './apiClient';
 import { OrchPreferences } from './preferences';
 
-const ANDROID_CALLBACK_HOST = 'orch.live';
 const ANDROID_CALLBACK_PATH = '/auth/android-callback';
-const ANDROID_REDIRECT_URI = `https://${ANDROID_CALLBACK_HOST}${ANDROID_CALLBACK_PATH}`;
-const COMPOSIO_CALLBACK_HOST = 'orch.live';
 const COMPOSIO_CALLBACK_PATH = '/oauth/composio';
+
+function getWebAppOrigin(): string {
+  return getClientConstants().defaultWebAppUrl.replace(/\/+$/, '');
+}
+
+function getWebAppHost(): string {
+  try {
+    return new URL(getWebAppOrigin()).host;
+  } catch {
+    return 'orch.live';
+  }
+}
 
 export interface AuthState {
   loading: boolean;
@@ -68,6 +77,7 @@ async function generatePkcePair() {
 
 let inflightProfileUid: string | null = null;
 let inflightProfilePromise: Promise<void> | null = null;
+let inflightRevoke: Promise<void> | null = null;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   loading: true,
@@ -155,16 +165,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const { codeVerifier, state, codeChallenge } = await generatePkcePair();
       await OrchPreferences.savePendingPkce(codeVerifier, state);
 
+      const webOrigin = getWebAppOrigin();
+      const callbackHost = getWebAppHost();
+      const redirectUri = `${webOrigin}${ANDROID_CALLBACK_PATH}`;
       const url = buildAuthAuthorizeUrl({
-        webAppUrl: getClientConstants().defaultWebAppUrl,
-        redirectUri: ANDROID_REDIRECT_URI,
+        webAppUrl: webOrigin,
+        redirectUri,
         challenge: codeChallenge,
         state,
         platform: 'android',
       });
       const result = await OrchNative.openAuthTab(
         url,
-        ANDROID_CALLBACK_HOST,
+        callbackHost,
         ANDROID_CALLBACK_PATH,
       );
 
@@ -216,7 +229,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const result = await OrchNative.openAuthTab(
         redirectUrl,
-        COMPOSIO_CALLBACK_HOST,
+        getWebAppHost(),
         COMPOSIO_CALLBACK_PATH,
       );
       if (result.type === 'cancel') return 'cancel';
@@ -233,19 +246,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async handleSessionRevoked(): Promise<void> {
-    await OrchPreferences.clearPendingPkce();
-    try {
-      await firebaseSignOut(getAuth());
-    } catch {
-      // Ignore Firebase signOut error on revoked token
-    }
-    Sentry.setUser(null);
-    set({
-      user: null,
-      profile: null,
-      signingIn: false,
-      error: 'Your session expired. Sign in again.',
+    if (inflightRevoke) return inflightRevoke;
+    inflightRevoke = (async () => {
+      await OrchPreferences.clearPendingPkce();
+      try {
+        await firebaseSignOut(getAuth());
+      } catch {
+        // Ignore Firebase signOut error on revoked token
+      }
+      Sentry.setUser(null);
+      set({
+        user: null,
+        profile: null,
+        signingIn: false,
+        error: 'Your session expired. Sign in again.',
+      });
+    })().finally(() => {
+      inflightRevoke = null;
     });
+    return inflightRevoke;
   },
 
   async signOut(): Promise<void> {

@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
-import { Text, TouchableRipple } from 'react-native-paper';
+import { FlashList } from '@shopify/flash-list';
 import type { DirEntryDto, FileSearchMatchDto } from '@orch/api-client';
 import { basenameOfPath } from '@orch/api-client/pure';
 import { OrchSearchField } from '../Fields';
@@ -54,6 +54,7 @@ export function FilesPanelContent({
   );
   const loading = useWorkspaceFilesStore((s) => Boolean(s.loadingByDir[key]));
   const error = useWorkspaceFilesStore((s) => s.errorByDir[key] ?? null);
+  const truncated = useWorkspaceFilesStore((s) => Boolean(s.truncatedByDir[key]));
   const searchResults = useWorkspaceFilesStore(
     (s) => s.searchResults[workspaceUri] ?? EMPTY_SEARCH,
   );
@@ -84,6 +85,14 @@ export function FilesPanelContent({
     [currentDir],
   );
 
+  const handleUp = () => {
+    if (segments.length <= 1) {
+      setCurrentDir('');
+    } else {
+      setCurrentDir(segments.slice(0, -1).join('/'));
+    }
+  };
+
   return (
     <View style={styles.root}>
       <View style={styles.searchWrap}>
@@ -101,8 +110,23 @@ export function FilesPanelContent({
           style={styles.crumbsBar}
           contentContainerStyle={styles.crumbsContent}
         >
+          {segments.length > 0 ? (
+            <Pressable
+              onPress={handleUp}
+              android_ripple={{ color: `${colors.onSurface}1F` }}
+              accessibilityRole="button"
+              accessibilityLabel="Up one folder"
+              style={[
+                styles.crumbChip,
+                { backgroundColor: colors.surfaceContainerHigh },
+              ]}
+            >
+              <Symbol glyph={Symbols.ArrowUpward} size={14} color={colors.onSurface} />
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={() => setCurrentDir('')}
+            android_ripple={{ color: `${colors.onSurface}1F` }}
             style={[
               styles.crumbChip,
               {
@@ -129,6 +153,7 @@ export function FilesPanelContent({
                 />
                 <Pressable
                   onPress={() => setCurrentDir(targetPath)}
+                  android_ripple={{ color: `${colors.onSurface}1F` }}
                   style={[
                     styles.crumbChip,
                     {
@@ -161,19 +186,28 @@ export function FilesPanelContent({
         </View>
       ) : null}
 
+      {truncated && !isSearching ? (
+        <View style={styles.noticeWrap}>
+          <OrchNotice
+            tone="info"
+            message="Showing partial directory listing; use search for deeper matches."
+          />
+        </View>
+      ) : null}
+
       {loading && entries.length === 0 && !isSearching ? (
         <OrchCenteredLoader />
       ) : isSearching ? (
         searching && searchResults.length === 0 ? (
           <OrchCenteredLoader />
         ) : (
-          <FlatList
+          <FlashList
             data={searchResults}
             keyExtractor={(item, idx) => `${item.path}:${item.line ?? 0}:${idx}`}
             renderItem={({ item }) => {
               const name = basenameOfPath(item.path) || item.path;
               return (
-                <TouchableRipple
+                <Pressable
                   onPress={() =>
                     onOpenArtifact({
                       path: item.path,
@@ -181,6 +215,7 @@ export function FilesPanelContent({
                       workspaceUri,
                     })
                   }
+                  android_ripple={{ color: `${colors.onSurface}18` }}
                   style={styles.row}
                 >
                   <View style={styles.rowInner}>
@@ -206,7 +241,7 @@ export function FilesPanelContent({
                       ) : null}
                     </View>
                   </View>
-                </TouchableRipple>
+                </Pressable>
               );
             }}
             ListEmptyComponent={
@@ -216,13 +251,11 @@ export function FilesPanelContent({
                 subtitle={`No files or lines matched "${searchQuery.trim()}".`}
               />
             }
-            contentContainerStyle={
-              searchResults.length === 0 ? styles.emptyContainer : styles.listContent
-            }
+            contentContainerStyle={styles.listContent}
           />
         )
       ) : (
-        <FlatList
+        <FlashList
           data={entries}
           keyExtractor={(item) => item.path}
           refreshControl={
@@ -234,7 +267,7 @@ export function FilesPanelContent({
             />
           }
           renderItem={({ item }) => (
-            <TouchableRipple
+            <Pressable
               onPress={() => {
                 if (item.isDir) {
                   setCurrentDir(item.path);
@@ -246,6 +279,7 @@ export function FilesPanelContent({
                   });
                 }
               }}
+              android_ripple={{ color: `${colors.onSurface}18` }}
               style={styles.row}
             >
               <View style={styles.rowInner}>
@@ -284,7 +318,7 @@ export function FilesPanelContent({
                   />
                 ) : null}
               </View>
-            </TouchableRipple>
+            </Pressable>
           )}
           ListEmptyComponent={
             <OrchEmptyState
@@ -293,9 +327,7 @@ export function FilesPanelContent({
               subtitle="Pull down to refresh files."
             />
           }
-          contentContainerStyle={
-            entries.length === 0 ? styles.emptyContainer : styles.listContent
-          }
+          contentContainerStyle={styles.listContent}
         />
       )}
     </View>
@@ -330,6 +362,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: OrchShapes.extraExtraLarge,
+    overflow: 'hidden',
   },
   row: {
     paddingHorizontal: OrchDimens.PageGutter,
@@ -346,8 +379,5 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: 24,
-  },
-  emptyContainer: {
-    flexGrow: 1,
   },
 });

@@ -32,6 +32,29 @@ export function formatBytes(bytes: number): string {
   return `${gb.toFixed(1)} GB`;
 }
 
+export function base64ToUint8Array(base64: string): Uint8Array {
+  const clean = base64.replace(/\s+/g, '');
+  const binary = globalThis.atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function decodeDataUrlToBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) {
+    throw new Error('Malformed data URI');
+  }
+  const meta = dataUrl.slice(0, comma).toLowerCase();
+  const body = dataUrl.slice(comma + 1);
+  if (meta.includes(';base64')) {
+    return base64ToUint8Array(body);
+  }
+  return new TextEncoder().encode(decodeURIComponent(body));
+}
+
 const ALLOWED_EXTERNAL_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'tel:']);
 
 export async function openExternalUri(rawUri: string): Promise<boolean> {

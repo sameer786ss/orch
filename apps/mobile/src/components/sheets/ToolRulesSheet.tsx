@@ -1,36 +1,37 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchIconButton } from '../Actions';
 import { OrchEmptyState } from '../Feedback';
 import { OrchCenteredLoader } from '../Progress';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
 import { useSessionStore } from '../../data/sessionStore';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
 
-export function ToolRulesSheet({
-  visible,
-  onDismiss,
-}: {
-  visible: boolean;
-  onDismiss: () => void;
-}) {
+export function ToolRulesSheet() {
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const policies = useSessionStore((s) => s.policies);
   const policiesLoading = useSessionStore((s) => s.policiesLoading);
+  const deletingPolicyId = useSessionStore((s) => s.deletingPolicyId);
   const loadPolicies = useSessionStore((s) => s.loadPolicies);
   const deletePolicy = useSessionStore((s) => s.deletePolicy);
 
   useEffect(() => {
-    if (visible) {
-      void loadPolicies();
-    }
-  }, [visible, loadPolicies]);
+    void loadPolicies();
+  }, [loadPolicies]);
 
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
+    <ScrollView
+      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      contentContainerStyle={{
+        paddingTop: 6,
+        paddingBottom: Math.max(24, insets.bottom + 14),
+      }}
+      showsVerticalScrollIndicator={false}
+    >
       <OrchSheetHeader
         title="Tool approval rules"
         subtitle="Commands always allowed inside their workspace"
@@ -48,48 +49,56 @@ export function ToolRulesSheet({
           />
         ) : (
           <View style={styles.list}>
-            {policies.map((p) => (
-              <Surface
-                key={p.id}
-                elevation={0}
-                backgroundColor={colors.surfaceContainerHigh}
-                borderRadius={OrchShapes.large}
-                style={styles.policyCard}
-              >
-                <View style={styles.policyText}>
-                  <Text
-                    numberOfLines={2}
-                    style={[CodeTextStyle, { color: colors.onSurface }]}
-                  >
-                    {p.pattern}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      OrchTextStyles.bodySmall,
-                      { color: colors.onSurfaceVariant },
-                    ]}
-                  >
-                    {p.workspaceUri}
-                  </Text>
+            {policies.map((p) => {
+              const deleting = deletingPolicyId === p.id;
+              return (
+                <View
+                  key={p.id}
+                  style={[
+                    styles.policyCard,
+                    { backgroundColor: colors.surfaceContainerHigh },
+                  ]}
+                >
+                  <View style={styles.policyText}>
+                    <Text
+                      numberOfLines={2}
+                      style={[CodeTextStyle, { color: colors.onSurface }]}
+                    >
+                      {p.pattern}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        OrchTextStyles.bodySmall,
+                        { color: colors.onSurfaceVariant },
+                      ]}
+                    >
+                      {p.workspaceUri}
+                    </Text>
+                  </View>
+                  <OrchIconButton
+                    glyph={Symbols.Delete}
+                    size="extra-small"
+                    color={colors.error}
+                    loading={deleting}
+                    disabled={deleting}
+                    accessibilityLabel="Delete tool rule"
+                    onPress={() => void deletePolicy(p.id)}
+                  />
                 </View>
-                <OrchIconButton
-                  glyph={Symbols.Delete}
-                  size="extra-small"
-                  color={colors.error}
-                  accessibilityLabel="Delete tool rule"
-                  onPress={() => void deletePolicy(p.id)}
-                />
-              </Surface>
-            ))}
+              );
+            })}
           </View>
         )}
       </View>
-    </OrchSheet>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   body: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingBottom: 12,
@@ -105,8 +114,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderRadius: OrchShapes.large,
-    paddingLeft: 14,
-    paddingRight: 8,
+    paddingHorizontal: 14,
     paddingVertical: 12,
   },
   policyText: {

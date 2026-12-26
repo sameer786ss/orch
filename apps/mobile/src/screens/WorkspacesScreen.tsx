@@ -1,44 +1,49 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import { Text, TouchableRipple } from 'react-native-paper';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FlashList } from '@shopify/flash-list';
 import type { WorkspaceRefDto } from '@orch/api-client';
 import { formatRelativeIso } from '@orch/api-client/pure';
 import { OrchButton } from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
-import { LargeTitle, LauncherPill, useNowMillis } from '../components/HomeChrome';
+import { LargeTitle, useNowMillis } from '../components/HomeChrome';
 import { OrchTile } from '../components/Identity';
 import { OrchSwipeToDelete } from '../components/Rows';
-import { OrchConfirmSheet } from '../components/SheetLayout';
+import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
 import { Symbol, Symbols } from '../icons/Symbols';
-import { OrchDimens, useOrchTheme } from '../theme/theme';
+import type { RootStackParamList } from '../navigation/types';
+import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
-import { stackPosition, stackShape } from '../utils/stackShapes';
 import {
   workspaceDisplayName,
   workspaceSecondaryLabel,
 } from '../utils/workspaceDisplay';
 
-export function WorkspacesScreen({
-  onOpenWorkspace,
-  onNewWorkspace,
-  onStartNewRun,
-}: {
-  onOpenWorkspace: (ws: WorkspaceRefDto) => void;
-  onNewWorkspace: () => void;
-  onStartNewRun: () => void;
-}) {
+export function WorkspacesScreen() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors } = useOrchTheme();
+
   const workspaces = useSessionStore((s) => s.workspaces);
   const activeWorkspaceUri = useSessionStore((s) => s.activeWorkspaceUri);
+  const deletingWorkspaceUri = useSessionStore((s) => s.deletingWorkspaceUri);
   const threads = useSessionStore((s) => s.threads);
   const refreshWorkspaces = useSessionStore((s) => s.refreshWorkspaces);
   const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
   const setActiveWorkspaceUri = useSessionStore((s) => s.setActiveWorkspaceUri);
+  const startNewChat = useChatStore((s) => s.startNewChat);
 
   const [refreshing, setRefreshing] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<WorkspaceRefDto | null>(null);
   const nowMs = useNowMillis(workspaces.length > 0, 60_000);
 
   const runCountByWs = useMemo(() => {
@@ -55,9 +60,34 @@ export function WorkspacesScreen({
     setRefreshing(false);
   };
 
+  const confirmDelete = useCallback(
+    (ws: WorkspaceRefDto) => {
+      Alert.alert(
+        'Delete workspace?',
+        `Removes "${workspaceDisplayName(ws)}" and all associated runs from your cloud sandbox.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              void deleteWorkspace(ws.workspaceUri).catch(() => {});
+            },
+          },
+        ],
+      );
+    },
+    [deleteWorkspace],
+  );
+
+  const handleStartNewRun = useCallback(() => {
+    startNewChat();
+    navigation.navigate('Chat');
+  }, [navigation, startNewChat]);
+
   return (
-    <View style={styles.root}>
-      <FlatList
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <FlashList
         data={workspaces}
         keyExtractor={(item) => item.workspaceUri}
         refreshControl={
@@ -77,34 +107,41 @@ export function WorkspacesScreen({
                 variant="tonal"
                 glyph={Symbols.Add}
                 size="extra-small"
-                onPress={onNewWorkspace}
+                onPress={() => navigation.navigate('NewWorkspaceSheet')}
               />
             }
           />
         }
-        renderItem={({ item, index }) => {
-          const pos = stackPosition(index, workspaces.length);
-          const radii = stackShape(pos);
+        renderItem={({ item }) => {
           const selected = item.workspaceUri === activeWorkspaceUri;
+          const deleting = deletingWorkspaceUri === item.workspaceUri;
           const runCount = runCountByWs.get(item.workspaceUri) ?? 0;
           const relTime = formatRelativeIso(item.lastUsedAt, nowMs);
 
           return (
             <View style={styles.itemWrap}>
-              <OrchSwipeToDelete onDelete={() => setDeleteTarget(item)}>
-                <TouchableRipple
+              <OrchSwipeToDelete
+                enabled={!deleting}
+                borderRadius={OrchShapes.large}
+                onDelete={() => confirmDelete(item)}
+              >
+                <Pressable
+                  disabled={deleting}
                   onPress={() => {
                     void setActiveWorkspaceUri(item.workspaceUri);
-                    onOpenWorkspace(item);
+                    navigation.navigate('Workspace', {
+                      workspaceUri: item.workspaceUri,
+                    });
                   }}
+                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
                   style={[
                     styles.card,
-                    radii,
                     {
                       backgroundColor: selected
                         ? colors.surfaceContainerHigh
                         : colors.surfaceContainer,
                       borderColor: selected ? colors.outline : 'transparent',
+                      opacity: deleting ? 0.5 : 1,
                     },
                   ]}
                 >
@@ -161,7 +198,7 @@ export function WorkspacesScreen({
                       />
                     )}
                   </View>
-                </TouchableRipple>
+                </Pressable>
               </OrchSwipeToDelete>
             </View>
           );
@@ -172,37 +209,36 @@ export function WorkspacesScreen({
             title="No workspaces yet"
             subtitle="Create a cloud sandbox or clone a GitHub repository."
             actionLabel="New workspace"
-            onAction={onNewWorkspace}
+            onAction={() => navigation.navigate('NewWorkspaceSheet')}
           />
         }
-        contentContainerStyle={
-          workspaces.length === 0 ? styles.emptyContainer : styles.listContent
-        }
+        contentContainerStyle={styles.listContent}
       />
 
-      <LauncherPill
-        placeholder="Ask Orch anything…"
-        onPress={onStartNewRun}
-        onAttachPress={onStartNewRun}
-      />
-
-      <OrchConfirmSheet
-        visible={Boolean(deleteTarget)}
-        title="Delete workspace?"
-        body={
-          deleteTarget
-            ? `Removes "${workspaceDisplayName(deleteTarget)}" and all associated runs from your cloud sandbox.`
-            : undefined
-        }
-        confirmLabel="Delete"
-        confirmVariant="danger"
-        onConfirm={() => {
-          const target = deleteTarget;
-          setDeleteTarget(null);
-          if (target) void deleteWorkspace(target.workspaceUri);
-        }}
-        onDismiss={() => setDeleteTarget(null)}
-      />
+      <View
+        style={[
+          styles.fabWrap,
+          { backgroundColor: colors.primaryContainer },
+        ]}
+      >
+        <Pressable
+          onPress={handleStartNewRun}
+          android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
+          accessibilityRole="button"
+          accessibilityLabel="New run"
+          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        >
+          <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
+          <Text
+            style={[
+              OrchTextStyles.labelLarge,
+              { color: colors.onPrimaryContainer },
+            ]}
+          >
+            New run
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -213,11 +249,12 @@ const styles = StyleSheet.create({
   },
   itemWrap: {
     paddingHorizontal: OrchDimens.PageGutter,
-    marginBottom: 4,
+    marginBottom: 8,
   },
   card: {
     paddingHorizontal: 14,
     paddingVertical: 14,
+    borderRadius: OrchShapes.large,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -229,7 +266,7 @@ const styles = StyleSheet.create({
   tileBox: {
     width: 40,
     height: 40,
-    borderRadius: 14,
+    borderRadius: OrchShapes.medium,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -240,7 +277,22 @@ const styles = StyleSheet.create({
   listContent: {
     paddingBottom: OrchDimens.ListBottom,
   },
-  emptyContainer: {
-    flexGrow: 1,
+  fabWrap: {
+    position: 'absolute',
+    right: 20,
+    bottom: 16,
+    borderRadius: OrchShapes.large,
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  fab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 52,
+    paddingHorizontal: 18,
+  },
+  fabPressed: {
+    opacity: 0.88,
   },
 });

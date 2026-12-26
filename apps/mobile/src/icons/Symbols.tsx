@@ -13,8 +13,6 @@ export const Symbols = {
   Checklist: '\uE6B1',
   ChevronRight: '\uE5CC',
   Close: '\uE5CD',
-  Cloud: '\uF15C',
-  Compress: '\uE94D',
   ContentCopy: '\uE14D',
   Contrast: '\uEB37',
   DarkMode: '\uE51C',
@@ -30,22 +28,16 @@ export const Symbols = {
   FolderOpen: '\uE2C8',
   Help: '\uE8FD',
   Info: '\uE88E',
-  InkEraser: '\uE6D0',
   Language: '\uEA07',
   LightMode: '\uE518',
   Lightbulb: '\uE90F',
-  Link: '\uE250',
   Logout: '\uE9BA',
   Memory: '\uE322',
-  MenuBook: '\uEA19',
   Mic: '\uE31D',
   MoreHoriz: '\uE5D3',
   Notifications: '\uE7F5',
   OpenInNew: '\uE89E',
-  Palette: '\uE40A',
   PhotoLibrary: '\uE413',
-  PowerSettingsNew: '\uF8C7',
-  RadioButtonChecked: '\uE837',
   RadioButtonUnchecked: '\uE836',
   Refresh: '\uE5D5',
   Search: '\uEF7A',
@@ -55,11 +47,10 @@ export const Symbols = {
   Stop: '\uE047',
   Table: '\uF191',
   Terminal: '\uEB8E',
-  Visibility: '\uE8F4',
   Warning: '\uF083',
 } as const;
 
-export interface SymbolProps {
+interface SymbolProps {
   glyph: string;
   size?: number;
   color?: string;

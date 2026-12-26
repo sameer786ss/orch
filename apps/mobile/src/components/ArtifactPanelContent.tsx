@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FlatList,
   ScrollView,
   StyleSheet,
+  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { FlashList, type ViewToken } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,14 +14,9 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Surface, Text } from 'react-native-paper';
-import { OrchButton, OrchIconButton } from './Actions';
-import { OrchCopyButton } from './CopyButton';
-import { OrchNotice } from './Feedback';
-import { OrchCenteredLoader } from './Progress';
-import { ChatMarkdown } from './chat/ChatMarkdown';
 import {
   loadArtifact,
+  previewArtifactLocally,
   saveArtifactToDevice,
   type ArtifactContent,
   type ArtifactRequest,
@@ -29,16 +25,20 @@ import { FileIcon } from '../icons/FileIcon';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchNative, type PdfPageDimension } from '../native/OrchNative';
 import {
-  OrchDarkColorsOverlay,
   OrchDimens,
   OrchShapes,
   useOrchTheme,
 } from '../theme/theme';
-import { CodeTextStyle, OrchTextStyles } from '../theme/typography';
-import { highlightCodeLines, type HighlightSpan } from '../utils/codeHighlighter';
+import { OrchTextStyles } from '../theme/typography';
 import { formatBytes } from '../utils/formatting';
+import { OrchButton, OrchIconButton } from './Actions';
+import { FullCodeViewer } from './CodeBlockView';
+import { OrchCopyButton } from './CopyButton';
+import { OrchNotice } from './Feedback';
+import { OrchCenteredLoader } from './Progress';
+import { ChatMarkdown } from './chat/ChatMarkdown';
 
-function ZoomableImage({ uri }: { uri: string }) {
+function ZoomableStage({ children }: { children: React.ReactNode }) {
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -74,8 +74,17 @@ function ZoomableImage({ uri }: { uri: string }) {
     });
 
   const pan = Gesture.Pan()
+    .minPointers(1)
+    .manualActivation(true)
+    .onTouchesMove((_, state) => {
+      if (scale.value > 1.05) {
+        state.activate();
+      } else {
+        state.fail();
+      }
+    })
     .onUpdate((e) => {
-      if (scale.value > 1) {
+      if (scale.value > 1.05) {
         const maxX = Math.max(0, (stageW.value * (scale.value - 1)) / 2);
         const maxY = Math.max(0, (stageH.value * (scale.value - 1)) / 2);
         translateX.value = Math.max(
@@ -129,7 +138,7 @@ function ZoomableImage({ uri }: { uri: string }) {
     >
       <GestureDetector gesture={composed}>
         <Animated.View style={[styles.imageStage, animStyle]}>
-          <Image source={{ uri }} contentFit="contain" style={styles.fullImage} />
+          {children}
         </Animated.View>
       </GestureDetector>
     </View>
@@ -200,14 +209,17 @@ function PdfPageRow({
 }
 
 function PdfViewer({ fileUri }: { fileUri: string }) {
+  const { colors } = useOrchTheme();
   const { width } = useWindowDimensions();
   const [pages, setPages] = useState<PdfPageDimension[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setCurrentPage(1);
     void OrchNative.getPdfInfo(fileUri)
       .then((info) => {
         if (!cancelled) {
@@ -226,6 +238,17 @@ function PdfViewer({ fileUri }: { fileUri: string }) {
     };
   }, [fileUri]);
 
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 45 }).current;
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: Array<ViewToken<PdfPageDimension>> }) => {
+      const first = viewableItems[0];
+      if (first?.index != null) {
+        setCurrentPage(first.index + 1);
+      }
+    },
+    [],
+  );
+
   if (loading) return <OrchCenteredLoader />;
   if (error) {
     return (
@@ -238,82 +261,45 @@ function PdfViewer({ fileUri }: { fileUri: string }) {
   const targetWidth = Math.max(240, Math.min(720, width - 32));
 
   return (
-    <FlatList
-      data={pages}
-      keyExtractor={(_, idx) => String(idx)}
-      contentContainerStyle={styles.pdfList}
-      renderItem={({ item, index }) => (
-        <PdfPageRow
-          fileUri={fileUri}
-          pageIndex={index}
-          aspectRatio={item.aspectRatio}
-          targetWidth={targetWidth}
-        />
-      )}
-    />
-  );
-}
-
-function CodeViewer({
-  text,
-  title,
-  truncated,
-}: {
-  text: string;
-  title: string;
-  truncated?: boolean;
-}) {
-  const { colors, extra } = useOrchTheme();
-  const highlighted = useMemo(
-    () => highlightCodeLines(text, title, extra.syntax),
-    [text, title, extra.syntax],
-  );
-
-  return (
     <View style={styles.flex}>
-      {truncated ? (
-        <View style={styles.padded}>
-          <OrchNotice
-            tone="warning"
-            message="Showing preview (large file truncated)."
+      <ZoomableStage>
+        <View style={styles.flexFull}>
+          <FlashList
+            data={pages}
+            keyExtractor={(_, idx) => String(idx)}
+            contentContainerStyle={styles.pdfList}
+            viewabilityConfig={viewabilityConfig}
+            onViewableItemsChanged={onViewableItemsChanged}
+            renderItem={({ item, index }) => (
+              <PdfPageRow
+                fileUri={fileUri}
+                pageIndex={index}
+                aspectRatio={item.aspectRatio}
+                targetWidth={targetWidth}
+              />
+            )}
           />
         </View>
+      </ZoomableStage>
+
+      {pages.length > 1 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.pagePill,
+            { backgroundColor: colors.surfaceContainerHighest },
+          ]}
+        >
+          <Text
+            style={[
+              OrchTextStyles.LabelSmallTabular,
+              { color: colors.onSurface },
+            ]}
+          >
+            {currentPage} / {pages.length}
+          </Text>
+        </View>
       ) : null}
-      <FlatList
-        data={highlighted}
-        keyExtractor={(_, idx) => String(idx)}
-        initialNumToRender={45}
-        maxToRenderPerBatch={60}
-        windowSize={7}
-        contentContainerStyle={styles.codeContent}
-        renderItem={({ item, index }) => (
-          <View style={styles.codeRow}>
-            <Text
-              style={[
-                CodeTextStyle,
-                styles.gutter,
-                { color: colors.onSurfaceVariant },
-              ]}
-            >
-              {String(index + 1).padStart(4, ' ')}
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
-                {item.length === 0
-                  ? ' '
-                  : item.map((sp: HighlightSpan, sIdx: number) => (
-                      <Text
-                        key={sIdx}
-                        style={sp.color ? { color: sp.color } : undefined}
-                      >
-                        {sp.text}
-                      </Text>
-                    ))}
-              </Text>
-            </ScrollView>
-          </View>
-        )}
-      />
     </View>
   );
 }
@@ -323,11 +309,13 @@ export function ArtifactPanelContent({
   allowMention = false,
   onMentionPath,
   onSnackbar,
+  onOpenArtifact,
 }: {
   request: ArtifactRequest;
   allowMention?: boolean;
   onMentionPath?: (path: string) => void;
   onSnackbar: (msg: string) => void;
+  onOpenArtifact?: (req: ArtifactRequest) => void;
 }) {
   const { colors } = useOrchTheme();
   const [loading, setLoading] = useState(true);
@@ -383,6 +371,18 @@ export function ArtifactPanelContent({
     }
   };
 
+  const handleNativePreview = async () => {
+    if (!content || content.kind !== 'DownloadOnly') return;
+    try {
+      const opened = await previewArtifactLocally(content.fileUri);
+      if (!opened) {
+        onSnackbar('No installed app can open this file type');
+      }
+    } catch (err) {
+      onSnackbar(err instanceof Error ? err.message : 'Unable to preview file');
+    }
+  };
+
   return (
     <View style={styles.flex}>
       {content ? (
@@ -434,24 +434,41 @@ export function ArtifactPanelContent({
           <OrchNotice message={error} tone="error" />
         </View>
       ) : content?.kind === 'Image' ? (
-        <OrchDarkColorsOverlay>
-          <View style={[styles.flex, { backgroundColor: '#0E0D0C' }]}>
-            <ZoomableImage uri={content.uri} />
-          </View>
-        </OrchDarkColorsOverlay>
+        <View style={[styles.flex, { backgroundColor: '#0E0D0C' }]}>
+          <ZoomableStage>
+            <Image
+              source={{ uri: content.uri }}
+              contentFit="contain"
+              style={styles.fullImage}
+            />
+          </ZoomableStage>
+        </View>
       ) : content?.kind === 'Pdf' ? (
         <PdfViewer fileUri={content.fileUri} />
       ) : content?.kind === 'Markdown' ? (
         <ScrollView contentContainerStyle={styles.markdownPad}>
-          <ChatMarkdown markdown={content.text} />
+          <ChatMarkdown
+            markdown={content.text}
+            workspaceUri={request.workspaceUri}
+            onOpenWorkspaceFile={
+              onOpenArtifact
+                ? (path, title) =>
+                    onOpenArtifact({
+                      path,
+                      title,
+                      workspaceUri: request.workspaceUri,
+                    })
+                : undefined
+            }
+          />
         </ScrollView>
       ) : content?.kind === 'DownloadOnly' ? (
         <View style={styles.downloadCenter}>
-          <Surface
-            elevation={0}
-            backgroundColor={colors.surfaceContainerHigh}
-            borderRadius={OrchShapes.extraLarge}
-            style={styles.downloadCard}
+          <View
+            style={[
+              styles.downloadCard,
+              { backgroundColor: colors.surfaceContainerHigh },
+            ]}
           >
             <FileIcon name={content.title} size={42} />
             <Text
@@ -469,17 +486,25 @@ export function ArtifactPanelContent({
                 {formatBytes(content.sizeBytes)} · {content.mime}
               </Text>
             ) : null}
-            <OrchButton
-              label="Save to device"
-              glyph={Symbols.Download}
-              onPress={() => void handleSave()}
-            />
-          </Surface>
+            <View style={styles.downloadButtons}>
+              <OrchButton
+                label="Open"
+                variant="tonal"
+                glyph={Symbols.OpenInNew}
+                onPress={() => void handleNativePreview()}
+              />
+              <OrchButton
+                label="Save to device"
+                glyph={Symbols.Download}
+                onPress={() => void handleSave()}
+              />
+            </View>
+          </View>
         </View>
       ) : content?.kind === 'Text' ? (
-        <CodeViewer
+        <FullCodeViewer
           text={content.text}
-          title={content.title}
+          fileName={content.title}
           truncated={content.truncated}
         />
       ) : null}
@@ -490,6 +515,10 @@ export function ArtifactPanelContent({
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+  },
+  flexFull: {
+    flex: 1,
+    width: '100%',
   },
   padded: {
     padding: OrchDimens.PageGutter,
@@ -516,6 +545,7 @@ const styles = StyleSheet.create({
   },
   imageStage: {
     flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -524,13 +554,14 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   pdfList: {
-    alignItems: 'center',
-    gap: 12,
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   pdfPageBox: {
     borderRadius: OrchShapes.medium,
     overflow: 'hidden',
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   pdfError: {
     flex: 1,
@@ -539,24 +570,17 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 16,
   },
+  pagePill: {
+    position: 'absolute',
+    bottom: 14,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: OrchShapes.extraExtraLarge,
+  },
   markdownPad: {
     padding: OrchDimens.PageGutter,
     paddingBottom: 32,
-  },
-  codeContent: {
-    paddingVertical: 10,
-    paddingRight: 16,
-  },
-  codeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 1,
-  },
-  gutter: {
-    width: 44,
-    paddingRight: 10,
-    textAlign: 'right',
-    opacity: 0.55,
   },
   downloadCenter: {
     flex: 1,
@@ -571,5 +595,10 @@ const styles = StyleSheet.create({
     padding: 24,
     alignItems: 'center',
     gap: 10,
+  },
+  downloadButtons: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
   },
 });

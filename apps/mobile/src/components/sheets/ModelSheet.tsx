@@ -1,62 +1,44 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ThinkingLevel } from '@orch/api-client';
 import { formatTokens } from '@orch/api-client/pure';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchSegmentedControl } from '../Actions';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
+import { useActiveChatModel } from '../../data/selectors';
 import { useSessionStore } from '../../data/sessionStore';
 import { Symbol, Symbols } from '../../icons/Symbols';
+import type { RootStackParamList } from '../../navigation/types';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
-export function ModelSheet({
-  visible,
-  onDismiss,
-}: {
-  visible: boolean;
-  onDismiss: () => void;
-}) {
+export function ModelSheet() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors } = useOrchTheme();
-  const models = useSessionStore((s) => s.models);
-  const threads = useSessionStore((s) => s.threads);
-  const defaultModelId = useSessionStore((s) => s.defaultModelId);
-  const thinkingEffort = useSessionStore((s) => s.thinkingEffort);
+  const insets = useSafeAreaInsets();
 
-  const activeThreadId = useChatStore((s) => s.activeThreadId);
-  const draftModelId = useChatStore((s) => s.draftModelId);
-  const draftThinkingLevel = useChatStore((s) => s.draftThinkingLevel);
+  const models = useSessionStore((s) => s.models);
   const setThreadModelAndThinking = useChatStore(
     (s) => s.setThreadModelAndThinking,
   );
-
-  const activeThread = activeThreadId
-    ? threads.find((t) => t.id === activeThreadId) ?? null
-    : null;
-  const currentModelId = activeThread?.modelId ?? draftModelId ?? defaultModelId;
-  const currentThinking: ThinkingLevel =
-    activeThread?.thinkingLevel ?? draftThinkingLevel ?? thinkingEffort;
+  const { modelId: currentModelId, thinkingLevel: currentThinking } =
+    useActiveChatModel();
 
   const [selectedModelId, setSelectedModelId] = useState(currentModelId);
   const [selectedThinking, setSelectedThinking] =
     useState<ThinkingLevel>(currentThinking);
 
-  useEffect(() => {
-    if (visible) {
-      setSelectedModelId(currentModelId);
-      setSelectedThinking(currentThinking);
-    }
-  }, [visible, currentModelId, currentThinking]);
-
-  const effectiveModelId = visible ? selectedModelId : currentModelId;
   const chosenModel = useMemo(
     () =>
-      models.find((m) => m.id === effectiveModelId) ??
+      models.find((m) => m.id === selectedModelId) ??
       models.find((m) => m.id === currentModelId) ??
       models[0] ??
       null,
-    [models, effectiveModelId, currentModelId],
+    [models, selectedModelId, currentModelId],
   );
 
   const supportedLevels = chosenModel?.thinkingLevels ?? ['low', 'medium', 'high'];
@@ -71,7 +53,14 @@ export function ModelSheet({
   };
 
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
+    <ScrollView
+      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      contentContainerStyle={{
+        paddingTop: 6,
+        paddingBottom: Math.max(24, insets.bottom + 14),
+      }}
+      showsVerticalScrollIndicator={false}
+    >
       <OrchSheetHeader
         title="Model & reasoning"
         subtitle="Applies to this run and becomes your default"
@@ -93,7 +82,7 @@ export function ModelSheet({
                   ? selectedThinking
                   : supportedLevels[0]!
               }
-              onChange={(next) => applySelection(effectiveModelId, next)}
+              onChange={(next) => applySelection(selectedModelId, next)}
               options={supportedLevels.map((lvl) => ({
                 value: lvl,
                 label: lvl.charAt(0).toUpperCase() + lvl.slice(1),
@@ -104,29 +93,26 @@ export function ModelSheet({
 
         <View style={styles.list}>
           {models.map((m) => {
-            const selected = m.id === effectiveModelId;
+            const selected = m.id === selectedModelId;
             return (
-              <Surface
+              <Pressable
                 key={m.id}
-                elevation={0}
-                backgroundColor={
-                  selected
-                    ? colors.surfaceContainerHighest
-                    : colors.surfaceContainerHigh
-                }
-                borderRadius={OrchShapes.large}
+                onPress={() => {
+                  applySelection(m.id, selectedThinking);
+                  navigation.goBack();
+                }}
+                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
                 style={[
                   styles.modelCard,
-                  { borderColor: selected ? colors.primary : 'transparent' },
+                  {
+                    backgroundColor: selected
+                      ? colors.surfaceContainerHighest
+                      : colors.surfaceContainerHigh,
+                    borderColor: selected ? colors.primary : 'transparent',
+                  },
                 ]}
               >
-                <Pressable
-                  onPress={() => {
-                    applySelection(m.id, selectedThinking);
-                    onDismiss();
-                  }}
-                  style={styles.modelRow}
-                >
+                <View style={styles.modelRow}>
                   <View style={styles.modelInfo}>
                     <Text
                       style={[
@@ -154,17 +140,20 @@ export function ModelSheet({
                       filled
                     />
                   ) : null}
-                </Pressable>
-              </Surface>
+                </View>
+              </Pressable>
             );
           })}
         </View>
       </View>
-    </OrchSheet>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   body: {
     paddingHorizontal: OrchDimens.PageGutter,
     gap: 16,

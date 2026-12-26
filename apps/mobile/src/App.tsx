@@ -1,149 +1,142 @@
-import React, { useEffect } from 'react';
-import { AppState, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from 'react-native';
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import * as Sentry from '@sentry/react-native';
+import React, { useEffect, useRef } from 'react';
+import { AppState, StyleSheet, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
-import { Image } from 'expo-image';
+import * as Sentry from '@sentry/react-native';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { enableScreens } from 'react-native-screens';
 import { OrchApp } from './OrchApp';
 import { OrchSnackbar } from './components/Feedback';
-import { OrchCenteredLoader } from './components/Progress';
 import { UpdateSheet } from './components/sheets/UpdateSheet';
 import {
   bootstrapAppSession,
+  handleAppBackground,
+  handleAppForeground,
   resetSessionState,
   startEventStream,
-  stopEventStream,
 } from './data/appStore';
 import { useAuthStore } from './data/authStore';
 import { useSessionStore } from './data/sessionStore';
 import { useUpdateStore } from './data/updateStore';
-import { AuthScreen } from './screens/AuthScreen';
+import { OrchNative } from './native/OrchNative';
 import { OrchThemeProvider, useOrchTheme } from './theme/theme';
 
-enableScreens(true);
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const ORCH_LOGO = require('../assets/images/ic_orch_logo.png');
-
-const sentryDsn =
-  (Constants.expoConfig?.extra?.sentryDsn as string | undefined)?.trim() || '';
-
-if (sentryDsn && !__DEV__) {
+const extraSentryDsn = (
+  Constants.expoConfig?.extra as { sentryDsn?: string } | undefined
+)?.sentryDsn;
+const SENTRY_DSN =
+  process.env.EXPO_PUBLIC_SENTRY_DSN?.trim() || extraSentryDsn?.trim() || '';
+if (SENTRY_DSN) {
   Sentry.init({
-    dsn: sentryDsn,
-    tracesSampleRate: 0.2,
+    dsn: SENTRY_DSN,
+    enableNative: true,
+    tracesSampleRate: 0.1,
   });
 }
 
-function RootStage() {
-  const { colors, dark } = useOrchTheme();
-  const loading = useAuthStore((s) => s.loading);
-  const user = useAuthStore((s) => s.user);
-  const initAuth = useAuthStore((s) => s.init);
-  const checkOnForeground = useUpdateStore((s) => s.checkOnForeground);
+function AppShell() {
+  const { dark } = useOrchTheme();
   const snackbarMessage = useSessionStore((s) => s.snackbarMessage);
   const clearSnackbar = useSessionStore((s) => s.clearSnackbar);
 
-  useEffect(() => {
-    const unsubAuth = initAuth();
-    void useSessionStore.getState().loadInitialPreferences();
-    return () => {
-      unsubAuth();
-    };
-  }, [initAuth]);
-
-  useEffect(() => {
-    if (!user) {
-      resetSessionState();
-      return;
-    }
-
-    if (Platform.OS === 'android' && Platform.Version >= 33) {
-      void PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-      ).catch(() => {});
-    }
-
-    void bootstrapAppSession(false);
-    startEventStream();
-    void checkOnForeground();
-
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        startEventStream();
-        void bootstrapAppSession(true);
-        void checkOnForeground();
-      } else {
-        stopEventStream();
-      }
-    });
-
-    return () => {
-      sub.remove();
-      stopEventStream();
-    };
-  }, [user, checkOnForeground]);
-
   return (
-    <View style={[styles.stage, { backgroundColor: colors.background }]}>
-      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-      {loading ? (
-        <View style={styles.splash}>
-          <Image source={ORCH_LOGO} style={styles.splashLogo} contentFit="contain" />
-          <OrchCenteredLoader />
-        </View>
-      ) : !user ? (
-        <AuthScreen />
-      ) : (
-        <>
-          <OrchApp />
-          <OrchSnackbar
-            message={snackbarMessage}
-            visible={Boolean(snackbarMessage)}
-            onDismiss={clearSnackbar}
-          />
-          <UpdateSheet />
-        </>
-      )}
-    </View>
+    <>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <OrchApp />
+      <OrchSnackbar
+        message={snackbarMessage}
+        visible={Boolean(snackbarMessage)}
+        onDismiss={clearSnackbar}
+      />
+      <UpdateSheet />
+    </>
   );
 }
 
-export function App() {
+function RootApp() {
+  const user = useAuthStore((s) => s.user);
+  const authLoading = useAuthStore((s) => s.loading);
+  const initAuth = useAuthStore((s) => s.init);
+
   const themeMode = useSessionStore((s) => s.themeMode);
+  const loadInitialPreferences = useSessionStore(
+    (s) => s.loadInitialPreferences,
+  );
+  const appStateRef = useRef<AppStateStatus>(
+    (AppState.currentState ?? 'active') as AppStateStatus,
+  );
+
+  useEffect(() => {
+    const unsub = initAuth();
+    return () => unsub();
+  }, [initAuth]);
+
+  useEffect(() => {
+    if (!authLoading) {
+      SplashScreen.hide();
+    }
+  }, [authLoading]);
+
+  useEffect(() => {
+    OrchNative.setSystemNightMode(themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (user) {
+      void loadInitialPreferences(user.uid).then(() => {
+        void bootstrapAppSession(true);
+        startEventStream();
+        void useUpdateStore.getState().checkOnForeground();
+      });
+    } else {
+      void loadInitialPreferences();
+      resetSessionState();
+    }
+  }, [user, authLoading, loadInitialPreferences]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+
+      if (prevState !== 'active' && nextState === 'active') {
+        handleAppForeground();
+        if (useAuthStore.getState().user) {
+          void useUpdateStore.getState().checkOnForeground();
+        }
+      } else if (prevState === 'active' && nextState === 'background') {
+        handleAppBackground();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
 
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView style={styles.flex}>
       <SafeAreaProvider>
-        <OrchThemeProvider mode={themeMode}>
-          <BottomSheetModalProvider>
-            <RootStage />
-          </BottomSheetModalProvider>
-        </OrchThemeProvider>
+        <KeyboardProvider preserveEdgeToEdge>
+          <OrchThemeProvider mode={themeMode}>
+            <AppShell />
+          </OrchThemeProvider>
+        </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  flex: {
     flex: 1,
-  },
-  stage: {
-    flex: 1,
-  },
-  splash: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  splashLogo: {
-    width: 64,
-    height: 64,
-    marginTop: 64,
   },
 });
 
-export default Sentry.wrap(App);
+export const App = SENTRY_DSN ? Sentry.wrap(RootApp) : RootApp;
+
+export default App;

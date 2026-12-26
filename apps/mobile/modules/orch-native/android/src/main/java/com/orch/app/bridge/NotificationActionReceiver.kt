@@ -22,7 +22,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
     const val EXTRA_REPLY_VALUE = "reply_value"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
     const val KEY_REPLY_TEXT = "key_reply_text"
-    private const val API_BASE = "https://api.orch.live"
+    private const val DEFAULT_API_BASE = "https://api.orch.live"
+
+    private fun resolveApiBase(context: Context): String {
+      val resId = context.resources.getIdentifier("orch_api_base_url", "string", context.packageName)
+      val configured = if (resId != 0) context.getString(resId).trim().trimEnd('/') else ""
+      return configured.ifEmpty { DEFAULT_API_BASE }
+    }
   }
 
   override fun onReceive(context: Context, intent: Intent) {
@@ -39,7 +45,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
       ?.toString()
       ?.trim()
       .orEmpty()
-    val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, interactionId.hashCode())
+    val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, "interaction:$interactionId".hashCode())
+    val apiBase = resolveApiBase(context)
 
     val pending = goAsync()
     CoroutineScope(Dispatchers.IO).launch {
@@ -58,7 +65,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
           }
         }
 
-        val url = URL("$API_BASE/v1/interactions/$interactionId/respond")
+        val url = URL("$apiBase/v1/interactions/$interactionId/respond")
         val conn = (url.openConnection() as HttpURLConnection).apply {
           requestMethod = "POST"
           connectTimeout = 10_000

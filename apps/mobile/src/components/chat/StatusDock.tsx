@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ThreadStatusDto } from '@orch/api-client';
-import { OrchExpandable } from '../ScreenLayout';
-import { OrchLoader } from '../Progress';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
+import { OrchLoader } from '../Progress';
+import { OrchExpandable } from '../ScreenLayout';
 
 export function StatusDock({
   status,
@@ -25,14 +24,18 @@ export function StatusDock({
 
   return (
     <View style={styles.outer}>
-      <Surface
-        elevation={0}
-        backgroundColor={colors.surfaceContainer}
-        borderRadius={OrchShapes.large}
-        style={[styles.card, { borderColor: colors.outlineVariant }]}
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.surfaceContainer,
+            borderColor: colors.outlineVariant,
+          },
+        ]}
       >
         <Pressable
           onPress={() => setExpanded((e) => !e)}
+          android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
           style={styles.headerRow}
         >
           {currentStep?.status === 'in_progress' ? (
@@ -113,7 +116,7 @@ export function StatusDock({
             })}
           </View>
         </OrchExpandable>
-      </Surface>
+      </View>
     </View>
   );
 }
@@ -131,6 +134,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    overflow: 'hidden',
   },
   headerRow: {
     flexDirection: 'row',

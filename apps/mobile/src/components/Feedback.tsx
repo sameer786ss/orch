@@ -1,6 +1,6 @@
-import React from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Snackbar, Surface, Text } from 'react-native-paper';
+import React, { useEffect } from 'react';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchShapes, useOrchTheme } from '../theme/theme';
@@ -44,12 +44,7 @@ export function OrchNotice({
         : Symbols.Info);
 
   return (
-    <Surface
-      elevation={0}
-      backgroundColor={bg}
-      borderRadius={OrchShapes.medium}
-      style={[styles.notice, style]}
-    >
+    <View style={[styles.notice, { backgroundColor: bg }, style]}>
       <Symbol glyph={iconGlyph} size={18} color={fg} />
       <Text style={[OrchTextStyles.bodySmall, styles.noticeText, { color: fg }]}>
         {message}
@@ -57,7 +52,7 @@ export function OrchNotice({
       {actionLabel && onAction ? (
         <OrchButton label={actionLabel} variant="text" size="extra-small" onPress={onAction} />
       ) : null}
-    </Surface>
+    </View>
   );
 }
 
@@ -138,29 +133,50 @@ export function OrchSnackbar({
 }) {
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (!visible || !message) return;
+    const t = setTimeout(onDismiss, duration);
+    return () => clearTimeout(t);
+  }, [visible, message, duration, onDismiss]);
+
+  if (!visible || !message) return null;
+
   return (
-    <Snackbar
-      visible={visible && Boolean(message)}
-      onDismiss={onDismiss}
-      duration={duration}
-      message={message ?? ''}
-      messageStyle={[OrchTextStyles.bodyMedium, { color: colors.inverseOnSurface }]}
-      wrapperStyle={{ bottom: insets.bottom }}
-      action={
-        actionLabel && onAction
-          ? { label: actionLabel, onPress: onAction }
-          : undefined
-      }
-      theme={{
-        colors: {
-          inverseSurface: colors.inverseSurface,
-          inversePrimary: colors.inversePrimary,
-        },
-        shapes: {
-          corner: { extraSmall: OrchShapes.medium },
-        },
-      }}
-    />
+    <Animated.View
+      entering={FadeInDown.duration(180)}
+      exiting={FadeOutDown.duration(150)}
+      pointerEvents="box-none"
+      style={[
+        styles.snackbarWrap,
+        { bottom: Math.max(16, insets.bottom + 12) },
+      ]}
+    >
+      <View
+        style={[
+          styles.snackbar,
+          { backgroundColor: colors.inverseSurface },
+        ]}
+      >
+        <Text
+          style={[
+            OrchTextStyles.bodyMedium,
+            styles.snackbarText,
+            { color: colors.inverseOnSurface },
+          ]}
+        >
+          {message}
+        </Text>
+        {actionLabel && onAction ? (
+          <OrchButton
+            label={actionLabel}
+            variant="text"
+            size="extra-small"
+            onPress={onAction}
+          />
+        ) : null}
+      </View>
+    </Animated.View>
   );
 }
 
@@ -200,5 +216,26 @@ const styles = StyleSheet.create({
   },
   emptyAction: {
     marginTop: 6,
+  },
+  snackbarWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 100,
+  },
+  snackbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    maxWidth: 520,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: OrchShapes.medium,
+    elevation: 4,
+  },
+  snackbarText: {
+    flex: 1,
   },
 });

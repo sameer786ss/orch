@@ -1,28 +1,23 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   formatBudgetResetDate,
   formatTokens,
   formatUsd,
 } from '@orch/api-client/pure';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchEmptyState } from '../Feedback';
 import { OrchProgressRing, OrchWavyProgress } from '../Progress';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
 import { useChatStore } from '../../data/chatStore';
 import { useSessionStore } from '../../data/sessionStore';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
-export function UsageSheet({
-  visible,
-  onDismiss,
-}: {
-  visible: boolean;
-  onDismiss: () => void;
-}) {
+export function UsageSheet() {
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const budget = useSessionStore((s) => s.budget);
   const timeline = useChatStore((s) => s.timeline);
 
@@ -37,7 +32,14 @@ export function UsageSheet({
       : 0;
 
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
+    <ScrollView
+      style={[styles.root, { backgroundColor: colors.surfaceContainerLow }]}
+      contentContainerStyle={{
+        paddingTop: 6,
+        paddingBottom: Math.max(24, insets.bottom + 14),
+      }}
+      showsVerticalScrollIndicator={false}
+    >
       <OrchSheetHeader title="Usage & budget" />
       <View style={styles.body}>
         {!budget && !timeline.threadId ? (
@@ -49,11 +51,11 @@ export function UsageSheet({
         ) : null}
 
         {budget ? (
-          <Surface
-            elevation={0}
-            backgroundColor={colors.surfaceContainerHigh}
-            borderRadius={OrchShapes.extraLarge}
-            style={styles.card}
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.surfaceContainerHigh },
+            ]}
           >
             <View style={styles.budgetHeader}>
               <View style={styles.budgetText}>
@@ -90,15 +92,15 @@ export function UsageSheet({
               progress={budgetPct}
               color={budget.exceeded ? colors.error : colors.primary}
             />
-          </Surface>
+          </View>
         ) : null}
 
         {timeline.threadId ? (
-          <Surface
-            elevation={0}
-            backgroundColor={colors.surfaceContainerHigh}
-            borderRadius={OrchShapes.extraLarge}
-            style={styles.card}
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.surfaceContainerHigh },
+            ]}
           >
             <Text
               style={[
@@ -191,14 +193,17 @@ export function UsageSheet({
                 </Text>
               </View>
             </View>
-          </Surface>
+          </View>
         ) : null}
       </View>
-    </OrchSheet>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   body: {
     paddingHorizontal: OrchDimens.PageGutter,
     gap: 12,

@@ -1,10 +1,10 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import { OrchWavyProgress } from '../Progress';
-import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
+import { OrchSheetHeader } from '../ScreenLayout';
 import { useUpdateStore } from '../../data/updateStore';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
@@ -13,6 +13,7 @@ import { formatBytes } from '../../utils/formatting';
 
 export function UpdateSheet() {
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const status = useUpdateStore((s) => s.status);
   const sheetVisible = useUpdateStore((s) => s.sheetVisible);
   const manifest = useUpdateStore((s) => s.manifest);
@@ -24,93 +25,148 @@ export function UpdateSheet() {
   const retry = useUpdateStore((s) => s.retry);
   const dismissSheet = useUpdateStore((s) => s.dismissSheet);
 
-  if (!manifest) return null;
+  if (!manifest || !sheetVisible) return null;
 
   const progress =
     totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0;
+  const busy = status === 'downloading' || status === 'installing';
 
   return (
-    <OrchSheet visible={sheetVisible} onDismiss={dismissSheet}>
-      <OrchSheetHeader
-        title={`Orch ${manifest.versionName}`}
-        subtitle={`New Android arm64 release (${formatBytes(manifest.sizeBytes || totalBytes)})`}
-      />
-      <View style={styles.body}>
-        {error ? <OrchNotice message={error} tone="error" /> : null}
+    <Modal
+      visible={sheetVisible}
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={() => {
+        if (!busy) dismissSheet();
+      }}
+    >
+      <View style={styles.overlay}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => {
+            if (!busy) dismissSheet();
+          }}
+        />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.surfaceContainerLow,
+              paddingBottom: Math.max(20, insets.bottom + 14),
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.grabber,
+              { backgroundColor: colors.outlineVariant },
+            ]}
+          />
+          <OrchSheetHeader
+            title={`Orch ${manifest.versionName}`}
+            subtitle={`New Android arm64 release (${formatBytes(manifest.sizeBytes || totalBytes)})`}
+          />
+          <View style={styles.body}>
+            {error ? <OrchNotice message={error} tone="error" /> : null}
 
-        {status === 'downloading' ? (
-          <Surface
-            elevation={0}
-            backgroundColor={colors.surfaceContainerHigh}
-            borderRadius={OrchShapes.large}
-            style={styles.progressCard}
-          >
-            <View style={styles.progressHeader}>
-              <Text
-                style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}
-              >
-                Downloading APK…
-              </Text>
-              <Text
+            {status === 'downloading' ? (
+              <View
                 style={[
-                  OrchTextStyles.labelSmall,
-                  { color: colors.onSurfaceVariant },
+                  styles.progressCard,
+                  { backgroundColor: colors.surfaceContainerHigh },
                 ]}
               >
-                {formatBytes(downloadedBytes)} /{' '}
-                {formatBytes(totalBytes || manifest.sizeBytes)}
-              </Text>
+                <View style={styles.progressHeader}>
+                  <Text
+                    style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}
+                  >
+                    Downloading APK…
+                  </Text>
+                  <Text
+                    style={[
+                      OrchTextStyles.labelSmall,
+                      { color: colors.onSurfaceVariant },
+                    ]}
+                  >
+                    {formatBytes(downloadedBytes)} /{' '}
+                    {formatBytes(totalBytes || manifest.sizeBytes)}
+                  </Text>
+                </View>
+                <OrchWavyProgress progress={progress} />
+              </View>
+            ) : null}
+
+            {status === 'needs_permission' ? (
+              <OrchNotice
+                tone="warning"
+                message="Enable 'Allow from this source' in Android Settings, then return and tap Install."
+              />
+            ) : null}
+
+            <View style={styles.actions}>
+              {!busy ? (
+                <OrchButton label="Later" variant="text" onPress={dismissSheet} />
+              ) : null}
+
+              {status === 'ready' || status === 'needs_permission' ? (
+                <OrchButton
+                  label="Install update"
+                  glyph={Symbols.Download}
+                  onPress={() => void triggerInstall()}
+                />
+              ) : status === 'error' ? (
+                <OrchButton
+                  label="Retry"
+                  glyph={Symbols.Refresh}
+                  onPress={() => void retry()}
+                />
+              ) : (
+                <OrchButton
+                  label={
+                    status === 'downloading'
+                      ? 'Downloading…'
+                      : status === 'installing'
+                        ? 'Installing…'
+                        : 'Download & install'
+                  }
+                  glyph={Symbols.Download}
+                  loading={busy}
+                  disabled={busy}
+                  onPress={() => void startDownload(false)}
+                />
+              )}
             </View>
-            <OrchWavyProgress progress={progress} />
-          </Surface>
-        ) : null}
-
-        {status === 'needs_permission' ? (
-          <OrchNotice
-            tone="warning"
-            message="Enable 'Allow from this source' in Android Settings, then return and tap Install."
-          />
-        ) : null}
-
-        <View style={styles.actions}>
-          {status !== 'downloading' && status !== 'installing' ? (
-            <OrchButton label="Later" variant="text" onPress={dismissSheet} />
-          ) : null}
-
-          {status === 'ready' || status === 'needs_permission' ? (
-            <OrchButton
-              label="Install update"
-              glyph={Symbols.Download}
-              onPress={() => void triggerInstall()}
-            />
-          ) : status === 'error' ? (
-            <OrchButton
-              label="Retry"
-              glyph={Symbols.Refresh}
-              onPress={() => void retry()}
-            />
-          ) : (
-            <OrchButton
-              label={
-                status === 'downloading'
-                  ? 'Downloading…'
-                  : status === 'installing'
-                    ? 'Installing…'
-                    : 'Download & install'
-              }
-              glyph={Symbols.Download}
-              loading={status === 'downloading' || status === 'installing'}
-              disabled={status === 'downloading' || status === 'installing'}
-              onPress={() => void startDownload(false)}
-            />
-          )}
+          </View>
         </View>
       </View>
-    </OrchSheet>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  sheet: {
+    borderTopLeftRadius: OrchDimens.SheetTopRadius,
+    borderTopRightRadius: OrchDimens.SheetTopRadius,
+    paddingTop: 10,
+    maxWidth: OrchDimens.ContentMaxWidth,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  grabber: {
+    width: 34,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+  },
   body: {
     paddingHorizontal: OrchDimens.PageGutter,
     gap: 14,

@@ -7,6 +7,7 @@ import {
   formatDurationSeconds,
   isWriteToolName,
 } from '@orch/api-client/pure';
+import type { StagedAttachment } from './attachmentUploader';
 
 type WorkedToolCallUnion = Extract<WorkedItemDto, { type: 'tool_call' }>;
 
@@ -16,11 +17,16 @@ export const MAX_WORKED_FILE_CHIPS = 3;
 export type WorkedBlockDto = Extract<TimelineBlockDto, { kind: 'worked' }>;
 export type CompactionBlockDto = Extract<TimelineBlockDto, { kind: 'compaction' }>;
 export type UserBlockDto = Extract<TimelineBlockDto, { kind: 'user' }>;
-export type ResponseBlockDto = Extract<TimelineBlockDto, { kind: 'response' }>;
 
 export interface ChangedFileChip {
   fullPath: string;
   label: string;
+}
+
+export interface PendingSendMessage {
+  key: string;
+  text: string;
+  attachments: StagedAttachment[];
 }
 
 export type ChatRow =
@@ -30,9 +36,16 @@ export type ChatRow =
       block: UserBlockDto;
     }
   | {
+      type: 'optimistic_user';
+      key: string;
+      text: string;
+      attachments: StagedAttachment[];
+    }
+  | {
       type: 'bot';
       key: string;
-      block: ResponseBlockDto;
+      blockId: string;
+      text: string;
     }
   | {
       type: 'work';
@@ -65,7 +78,7 @@ export type ChatRow =
       timestampMs: number;
     };
 
-export function workedStatusText(
+function workedStatusText(
   items: WorkedItemDto[],
   durationMs: number | null,
   startedAt: number,
@@ -106,7 +119,7 @@ export function workedStatusText(
   return `Thought for ${formatted}`;
 }
 
-export function extractChangedFiles(items: WorkedItemDto[]): ChangedFileChip[] {
+function extractChangedFiles(items: WorkedItemDto[]): ChangedFileChip[] {
   const seen = new Set<string>();
   const chips: ChangedFileChip[] = [];
   for (const item of items) {
@@ -129,6 +142,7 @@ export function rowsOfTimeline(
   blocks: TimelineBlockDto[],
   activeRunId: string | null,
   running: boolean,
+  pendingSend?: PendingSendMessage | null,
 ): ChatRow[] {
   const sorted = [...blocks].sort((a, b) => a.seq - b.seq);
   const rows: ChatRow[] = [];
@@ -146,7 +160,6 @@ export function rowsOfTimeline(
       continue;
     }
 
-    // Collect an entire assistant turn (consecutive non-user blocks)
     const turnStart = i;
     while (i < sorted.length && sorted[i]!.kind !== 'user') {
       i += 1;
@@ -172,7 +185,10 @@ export function rowsOfTimeline(
         const startedAt = tb.startedAt;
         let finishedAt: number | null = tb.finishedAt ?? null;
         let totalDurationMs: number | null = tb.durationMs ?? null;
-        let live = tb.finishedAt == null && running && (activeRunId ? runId === activeRunId : isLastTurn);
+        let live =
+          tb.finishedAt == null &&
+          running &&
+          (activeRunId ? runId === activeRunId : isLastTurn);
         const combinedItems: WorkedItemDto[] = [];
 
         while (j < turnEnd && sorted[j]!.kind === 'worked' && sorted[j]!.runId === runId) {
@@ -190,8 +206,8 @@ export function rowsOfTimeline(
           lastTimestampMs = w.finishedAt ?? w.startedAt ?? lastTimestampMs;
           if (w.finishedAt != null) {
             totalDurationMs = Math.max(0, w.finishedAt - startedAt);
-          } else if (totalDurationMs == null && w.durationMs != null) {
-            totalDurationMs = w.durationMs;
+          } else if (w.finishedAt == null) {
+            totalDurationMs = null;
           }
           j += 1;
         }
@@ -240,7 +256,8 @@ export function rowsOfTimeline(
         rows.push({
           type: 'bot',
           key: `bot:${tb.id}`,
-          block: tb,
+          blockId: tb.id,
+          text: tb.text,
         });
       }
       j += 1;
@@ -254,7 +271,7 @@ export function rowsOfTimeline(
         type: 'copy',
         key: `copy:${lastBlock.id}`,
         turnText: mergedText,
-        timestampMs: lastTimestampMs || Date.now(),
+        timestampMs: lastTimestampMs,
       });
     } else if (isLastTurn && running && !hasOpenBlock) {
       rows.push({
@@ -263,6 +280,20 @@ export function rowsOfTimeline(
         label: 'Working',
       });
     }
+  }
+
+  if (pendingSend) {
+    rows.push({
+      type: 'optimistic_user',
+      key: pendingSend.key,
+      text: pendingSend.text,
+      attachments: pendingSend.attachments,
+    });
+    rows.push({
+      type: 'pending',
+      key: 'pending:sending',
+      label: 'Sending…',
+    });
   }
 
   return rows;

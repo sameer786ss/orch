@@ -1,32 +1,37 @@
-import React, { useMemo, useState } from 'react';
-import { RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FlashList } from '@shopify/flash-list';
 import type { ThreadSummaryDto } from '@orch/api-client';
-import { LargeTitle, LauncherPill, useNowMillis } from '../components/HomeChrome';
 import { OrchFilterChip } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
+import { LargeTitle, useNowMillis } from '../components/HomeChrome';
 import { OrchCenteredLoader } from '../components/Progress';
 import { OrchSectionLabel } from '../components/Rows';
 import {
-  RunActionSheets,
-  RunRowItem,
+  confirmDeleteThread,
   isThreadRunning,
-  useRunRowActions,
+  RunRowItem,
 } from '../components/RunList';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
-import { Symbols } from '../icons/Symbols';
-import { OrchDimens, useOrchTheme } from '../theme/theme';
+import { Symbol, Symbols } from '../icons/Symbols';
+import type { RootStackParamList } from '../navigation/types';
+import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
+import { OrchTextStyles } from '../theme/typography';
 
 type RunFilter = 'all' | 'active';
 
-export function RunsScreen({
-  onOpenThread,
-  onStartNewRun,
-}: {
-  onOpenThread: (threadId: string) => void;
-  onStartNewRun: () => void;
-}) {
+type RunsListItem =
+  | { kind: 'header'; key: string; title: string }
+  | { kind: 'row'; key: string; thread: ThreadSummaryDto };
+
+export function RunsScreen() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { colors } = useOrchTheme();
+
   const threads = useSessionStore((s) => s.threads);
   const bootstrapping = useSessionStore((s) => s.bootstrapping);
   const bootstrapped = useSessionStore((s) => s.bootstrapped);
@@ -34,13 +39,11 @@ export function RunsScreen({
   const bootstrap = useSessionStore((s) => s.bootstrap);
 
   const activeThreadId = useChatStore((s) => s.activeThreadId);
+  const startNewChat = useChatStore((s) => s.startNewChat);
   const deleteThread = useChatStore((s) => s.deleteThread);
-  const renameThread = useChatStore((s) => s.renameThread);
 
   const [filter, setFilter] = useState<RunFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
-  const { actionState, setActionState, openActions, requestDelete } =
-    useRunRowActions();
 
   const hasLiveRuns = useMemo(
     () => threads.some((t) => isThreadRunning(t)),
@@ -48,15 +51,21 @@ export function RunsScreen({
   );
   const nowMs = useNowMillis(threads.length > 0, hasLiveRuns ? 1000 : 30_000);
 
-  const sections = useMemo(() => {
+  const items = useMemo<RunsListItem[]>(() => {
     const running = threads.filter((t) => isThreadRunning(t));
     const recent = threads.filter((t) => !isThreadRunning(t));
-    const list: Array<{ title: string; data: ThreadSummaryDto[] }> = [];
+    const list: RunsListItem[] = [];
     if (running.length > 0) {
-      list.push({ title: 'Active', data: running });
+      list.push({ kind: 'header', key: 'hdr:active', title: 'Active' });
+      for (const thread of running) {
+        list.push({ kind: 'row', key: thread.id, thread });
+      }
     }
     if (filter === 'all' && recent.length > 0) {
-      list.push({ title: 'Recent', data: recent });
+      list.push({ kind: 'header', key: 'hdr:recent', title: 'Recent' });
+      for (const thread of recent) {
+        list.push({ kind: 'row', key: thread.id, thread });
+      }
     }
     return list;
   }, [threads, filter]);
@@ -67,16 +76,37 @@ export function RunsScreen({
     setRefreshing(false);
   };
 
+  const handleStartNewRun = useCallback(() => {
+    startNewChat();
+    navigation.navigate('Chat');
+  }, [navigation, startNewChat]);
+
+  const handleLongPress = useCallback(
+    (thread: ThreadSummaryDto) => {
+      navigation.navigate('RunActionsSheet', { thread });
+    },
+    [navigation],
+  );
+
+  const handleRequestDelete = useCallback(
+    (thread: ThreadSummaryDto) => {
+      confirmDeleteThread(thread, (target) => {
+        void deleteThread(target.id);
+      });
+    },
+    [deleteThread],
+  );
+
   if (!bootstrapped && bootstrapping) {
     return <OrchCenteredLoader />;
   }
 
   return (
-    <View style={styles.root}>
-      <SectionList
-        sections={sections}
-        keyExtractor={(item) => item.id}
-        stickySectionHeadersEnabled={false}
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <FlashList
+        data={items}
+        keyExtractor={(item) => item.key}
+        getItemType={(item) => item.kind}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -112,22 +142,28 @@ export function RunsScreen({
             ) : null}
           </View>
         }
-        renderSectionHeader={({ section }) => (
-          <OrchSectionLabel
-            text={section.title}
-            style={styles.sectionHeader}
-          />
-        )}
-        renderItem={({ item }) => (
-          <RunRowItem
-            thread={item}
-            nowMs={nowMs}
-            selected={item.id === activeThreadId}
-            onPress={() => onOpenThread(item.id)}
-            onLongPress={openActions}
-            onRequestDelete={requestDelete}
-          />
-        )}
+        renderItem={({ item }) => {
+          if (item.kind === 'header') {
+            return (
+              <OrchSectionLabel
+                text={item.title}
+                style={styles.sectionHeader}
+              />
+            );
+          }
+          return (
+            <RunRowItem
+              thread={item.thread}
+              nowMs={nowMs}
+              selected={item.thread.id === activeThreadId}
+              onPress={() =>
+                navigation.navigate('Chat', { threadId: item.thread.id })
+              }
+              onLongPress={handleLongPress}
+              onRequestDelete={handleRequestDelete}
+            />
+          );
+        }}
         ListEmptyComponent={
           <OrchEmptyState
             glyph={Symbols.Stacks}
@@ -138,26 +174,36 @@ export function RunsScreen({
                 : 'Start a new run to ask Orch to inspect, edit, or run code.'
             }
             actionLabel="New run"
-            onAction={onStartNewRun}
+            onAction={handleStartNewRun}
           />
         }
-        contentContainerStyle={
-          sections.length === 0 ? styles.emptyContainer : styles.listContent
-        }
+        contentContainerStyle={styles.listContent}
       />
 
-      <LauncherPill
-        placeholder="Ask Orch anything…"
-        onPress={onStartNewRun}
-        onAttachPress={onStartNewRun}
-      />
-
-      <RunActionSheets
-        state={actionState}
-        onChangeState={setActionState}
-        onRename={(thread, title) => void renameThread(thread.id, title)}
-        onDelete={(thread) => void deleteThread(thread.id)}
-      />
+      <View
+        style={[
+          styles.fabWrap,
+          { backgroundColor: colors.primaryContainer },
+        ]}
+      >
+        <Pressable
+          onPress={handleStartNewRun}
+          android_ripple={{ color: `${colors.onPrimaryContainer}24`, foreground: true }}
+          accessibilityRole="button"
+          accessibilityLabel="New run"
+          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        >
+          <Symbol glyph={Symbols.Add} size={22} color={colors.onPrimaryContainer} />
+          <Text
+            style={[
+              OrchTextStyles.labelLarge,
+              { color: colors.onPrimaryContainer },
+            ]}
+          >
+            New run
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -182,7 +228,22 @@ const styles = StyleSheet.create({
   listContent: {
     paddingBottom: OrchDimens.ListBottom,
   },
-  emptyContainer: {
-    flexGrow: 1,
+  fabWrap: {
+    position: 'absolute',
+    right: 20,
+    bottom: 16,
+    borderRadius: OrchShapes.large,
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  fab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 52,
+    paddingHorizontal: 18,
+  },
+  fabPressed: {
+    opacity: 0.88,
   },
 });

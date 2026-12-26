@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Text } from 'react-native-paper';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   WebView,
@@ -57,10 +57,29 @@ export function TerminalPanelContent({
   const sendInput = useTerminalStore((s) => s.sendInput);
   const resize = useTerminalStore((s) => s.resize);
   const clearBuffer = useTerminalStore((s) => s.clearBuffer);
+  const disconnectIfWorkspace = useTerminalStore((s) => s.disconnectIfWorkspace);
   const addListener = useTerminalStore((s) => s.addListener);
 
   const [ctrlActive, setCtrlActive] = useState(false);
   const [altActive, setAltActive] = useState(false);
+  const ctrlRef = useRef(false);
+  const altRef = useRef(false);
+
+  const toggleCtrl = useCallback(() => {
+    setCtrlActive((prev) => {
+      const next = !prev;
+      ctrlRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const toggleAlt = useCallback(() => {
+    setAltActive((prev) => {
+      const next = !prev;
+      altRef.current = next;
+      return next;
+    });
+  }, []);
 
   const writeChunkToWebView = useCallback((chunk: string) => {
     if (!readyRef.current || !webViewRef.current) return;
@@ -76,50 +95,61 @@ export function TerminalPanelContent({
     };
   }, [addListener, writeChunkToWebView]);
 
-  const handleMessage = (ev: WebViewMessageEvent) => {
-    try {
-      const msg = JSON.parse(ev.nativeEvent.data) as {
-        type?: string;
-        cols?: number;
-        rows?: number;
-        data?: string;
-      };
-      if (msg.type === 'ready') {
-        readyRef.current = true;
-        const buffered = useTerminalStore.getState().buffer;
-        if (buffered) {
-          writeChunkToWebView(buffered);
-        }
-        const cols = Math.max(20, msg.cols || 80);
-        const rows = Math.max(10, msg.rows || 24);
-        dimsRef.current = { cols, rows };
-        void connect(workspaceUri, cols, rows);
-      } else if (msg.type === 'resize' && msg.cols && msg.rows) {
-        dimsRef.current = { cols: msg.cols, rows: msg.rows };
-        resize(msg.cols, msg.rows);
-      } else if (msg.type === 'input' && msg.data) {
-        let out = msg.data;
-        if (ctrlActive && out.length === 1) {
-          const code = out.toUpperCase().charCodeAt(0);
-          if (code >= 64 && code <= 95) {
-            out = String.fromCharCode(code - 64);
-          }
-          setCtrlActive(false);
-        } else if (altActive) {
-          out = `\u001b${out}`;
-          setAltActive(false);
-        }
-        sendInput(out);
-      }
-    } catch {
-      // Ignore malformed bridge messages
-    }
-  };
+  useEffect(() => {
+    return () => {
+      disconnectIfWorkspace(workspaceUri);
+    };
+  }, [disconnectIfWorkspace, workspaceUri]);
 
-  const handleReconnect = () => {
+  const handleMessage = useCallback(
+    (ev: WebViewMessageEvent) => {
+      try {
+        const msg = JSON.parse(ev.nativeEvent.data) as {
+          type?: string;
+          cols?: number;
+          rows?: number;
+          data?: string;
+        };
+        if (msg.type === 'ready') {
+          readyRef.current = true;
+          const buffered = useTerminalStore.getState().buffer;
+          if (buffered) {
+            writeChunkToWebView(buffered);
+          }
+          const cols = Math.max(20, msg.cols || 80);
+          const rows = Math.max(10, msg.rows || 24);
+          dimsRef.current = { cols, rows };
+          void connect(workspaceUri, cols, rows);
+        } else if (msg.type === 'resize' && msg.cols && msg.rows) {
+          dimsRef.current = { cols: msg.cols, rows: msg.rows };
+          resize(msg.cols, msg.rows);
+        } else if (msg.type === 'input' && msg.data) {
+          let out = msg.data;
+          if (ctrlRef.current && out.length === 1) {
+            const code = out.toUpperCase().charCodeAt(0);
+            if (code >= 64 && code <= 95) {
+              out = String.fromCharCode(code - 64);
+            }
+            ctrlRef.current = false;
+            setCtrlActive(false);
+          } else if (altRef.current) {
+            out = `\u001b${out}`;
+            altRef.current = false;
+            setAltActive(false);
+          }
+          sendInput(out);
+        }
+      } catch {
+        // Ignore malformed bridge messages
+      }
+    },
+    [connect, resize, sendInput, workspaceUri, writeChunkToWebView],
+  );
+
+  const handleReconnect = useCallback(() => {
     const { cols, rows } = dimsRef.current;
     void connect(workspaceUri, cols, rows, true);
-  };
+  }, [connect, workspaceUri]);
 
   const statusColor =
     status === 'connected'
@@ -146,7 +176,10 @@ export function TerminalPanelContent({
   >;
 
   return (
-    <View style={[styles.root, { backgroundColor: TerminalBackground }]}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={[styles.root, { backgroundColor: TerminalBackground }]}
+    >
       <View
         style={[
           styles.statusBar,
@@ -226,7 +259,7 @@ export function TerminalPanelContent({
         ]}
       >
         <Pressable
-          onPress={() => setCtrlActive((c) => !c)}
+          onPress={toggleCtrl}
           style={[
             styles.keyChip,
             {
@@ -247,7 +280,7 @@ export function TerminalPanelContent({
         </Pressable>
 
         <Pressable
-          onPress={() => setAltActive((a) => !a)}
+          onPress={toggleAlt}
           style={[
             styles.keyChip,
             {
@@ -282,7 +315,7 @@ export function TerminalPanelContent({
           </Pressable>
         ))}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

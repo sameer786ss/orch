@@ -1,96 +1,210 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
-  DarkTheme as NavDarkTheme,
-  DefaultTheme as NavLightTheme,
+  DarkTheme,
+  DefaultTheme,
   NavigationContainer,
   createNavigationContainerRef,
-  useFocusEffect,
   useNavigation,
-  type Theme as NavTheme,
+  type Theme as NavigationTheme,
 } from '@react-navigation/native';
 import {
   createNativeStackNavigator,
   type NativeStackNavigationProp,
 } from '@react-navigation/native-stack';
-import type { WorkspaceRefDto } from '@orch/api-client';
-import { ArtifactPanelContent } from './components/ArtifactPanelContent';
-import { HomeTopBar, OrchTabBar, type HomeTab } from './components/HomeChrome';
-import { OrchScaffold, OrchTopBar } from './components/ScreenLayout';
-import { WorkPanelContent } from './components/chat/WorkPanelContent';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { HomeHeader } from './components/HomeChrome';
 import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
-import { FilesPanelContent } from './components/sheets/FilesPanelContent';
 import { ModelSheet } from './components/sheets/ModelSheet';
 import { NewWorkspaceSheet } from './components/sheets/NewWorkspaceSheet';
-import { TerminalPanelContent } from './components/sheets/TerminalPanelContent';
+import {
+  RenameRunSheet,
+  RunActionsSheet,
+} from './components/sheets/RunActionSheets';
 import { ToolRulesSheet } from './components/sheets/ToolRulesSheet';
 import { UsageSheet } from './components/sheets/UsageSheet';
 import { WorkspacePickerSheet } from './components/sheets/WorkspacePickerSheet';
-import type { ArtifactRequest } from './data/artifactLoader';
-import { useChatStore } from './data/chatStore';
-import { useSessionStore } from './data/sessionStore';
+import { useAuthStore } from './data/authStore';
 import { useUpdateStore } from './data/updateStore';
-import { Symbols } from './icons/Symbols';
+import { Symbol, Symbols } from './icons/Symbols';
+import type { HomeTabsParamList, RootStackParamList } from './navigation/types';
 import { OrchNative } from './native/OrchNative';
+import { AuthScreen } from './screens/AuthScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConnectorsScreen } from './screens/ConnectorsScreen';
+import { InspectorScreen } from './screens/InspectorScreen';
 import { RunsScreen } from './screens/RunsScreen';
 import { SearchScreen } from './screens/SearchScreen';
 import { WorkspaceScreen } from './screens/WorkspaceScreen';
 import { WorkspacesScreen } from './screens/WorkspacesScreen';
-import { OrchDimens, useOrchAdaptiveInfo, useOrchTheme } from './theme/theme';
-
-export type InspectorTarget =
-  | { type: 'files'; workspaceUri: string }
-  | { type: 'terminal'; workspaceUri: string }
-  | { type: 'work'; runId: string; blockId: string }
-  | { type: 'artifact'; request: ArtifactRequest; allowMention?: boolean };
-
-export type RootStackParamList = {
-  Home: undefined;
-  Search: undefined;
-  Workspace: { workspaceUri: string };
-  Chat: undefined;
-  Inspector: { target: InspectorTarget };
-};
-
-type SheetState =
-  | 'account'
-  | 'attach'
-  | 'model'
-  | 'workspacePicker'
-  | 'newWorkspace'
-  | 'usage'
-  | 'toolRules'
-  | null;
+import { OrchDimens, useOrchTheme } from './theme/theme';
+import { FontFamilies } from './theme/typography';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tabs = createBottomTabNavigator<HomeTabsParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-function inspectorTitleFor(target: InspectorTarget): string {
-  switch (target.type) {
-    case 'files':
-      return 'Files';
-    case 'terminal':
-      return 'Terminal';
-    case 'work':
-      return 'Activity';
-    case 'artifact':
-      return target.request.title || 'File';
-  }
+function TabBarIconBadge({
+  glyph,
+  focused,
+  color,
+  activePillColor,
+}: {
+  glyph: string;
+  focused: boolean;
+  color: string;
+  activePillColor: string;
+}) {
+  return (
+    <View
+      style={[
+        styles.tabPill,
+        focused && { backgroundColor: activePillColor },
+      ]}
+    >
+      <Symbol glyph={glyph} size={22} color={color} filled={focused} />
+    </View>
+  );
+}
+
+function HomeTabsNavigator() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
+  const manifest = useUpdateStore((s) => s.manifest);
+  const openUpdateSheet = useUpdateStore((s) => s.openSheet);
+
+  return (
+    <View style={[styles.flex, { backgroundColor: colors.background }]}>
+      <HomeHeader
+        title="Orch"
+        hasUpdate={Boolean(manifest)}
+        onOpenSearch={() => navigation.navigate('Search')}
+        onOpenAccount={() => navigation.navigate('AccountSheet')}
+        onOpenUpdates={openUpdateSheet}
+      />
+      <Tabs.Navigator
+        screenOptions={{
+          headerShown: false,
+          lazy: true,
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.onSurfaceVariant,
+          tabBarAllowFontScaling: false,
+          tabBarStyle: {
+            backgroundColor: colors.surfaceContainer,
+            borderTopColor: colors.outlineVariant,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            paddingTop: 6,
+            paddingBottom: Math.max(8, insets.bottom),
+            height: 62 + insets.bottom,
+          },
+          tabBarItemStyle: {
+            paddingVertical: 2,
+          },
+          tabBarLabelStyle: {
+            fontFamily: FontFamilies.MonaSans,
+            fontSize: 12,
+            lineHeight: 16,
+            includeFontPadding: false,
+          },
+        }}
+      >
+        <Tabs.Screen
+          name="RunsTab"
+          component={RunsScreen}
+          options={{
+            title: 'Runs',
+            tabBarIcon: ({ focused, color }) => (
+              <TabBarIconBadge
+                glyph={Symbols.Stacks}
+                focused={focused}
+                color={color}
+                activePillColor={colors.surfaceContainerHighest}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="WorkspacesTab"
+          component={WorkspacesScreen}
+          options={{
+            title: 'Workspaces',
+            tabBarIcon: ({ focused, color }) => (
+              <TabBarIconBadge
+                glyph={Symbols.DeployedCode}
+                focused={focused}
+                color={color}
+                activePillColor={colors.surfaceContainerHighest}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="ConnectorsTab"
+          component={ConnectorsScreen}
+          options={{
+            title: 'Apps',
+            tabBarIcon: ({ focused, color }) => (
+              <TabBarIconBadge
+                glyph={Symbols.Extension}
+                focused={focused}
+                color={color}
+                activePillColor={colors.surfaceContainerHighest}
+              />
+            ),
+          }}
+        />
+      </Tabs.Navigator>
+    </View>
+  );
 }
 
 export function OrchApp() {
-  const { colors, dark } = useOrchTheme();
-  const { expanded } = useOrchAdaptiveInfo();
-  const [activeSheet, setActiveSheet] = useState<SheetState>(null);
-  const [dockedInspector, setDockedInspector] = useState<InspectorTarget | null>(null);
-  const [, setDockedHistory] = useState<InspectorTarget[]>([]);
-  const pendingThreadRef = useRef<string | null>(null);
+  const { dark, colors } = useOrchTheme();
+  const user = useAuthStore((s) => s.user);
+  const pendingThreadIdRef = useRef<string | null>(null);
+  const navReadyRef = useRef(false);
 
-  const navTheme = useMemo<NavTheme>(() => {
-    const base = dark ? NavDarkTheme : NavLightTheme;
+  const flushPendingThread = () => {
+    const threadId = pendingThreadIdRef.current;
+    if (!threadId || !navReadyRef.current || !useAuthStore.getState().user) {
+      return;
+    }
+    pendingThreadIdRef.current = null;
+    if (navigationRef.isReady()) {
+      navigationRef.navigate('Chat', { threadId });
+    }
+  };
+
+  useEffect(() => {
+    const initial = OrchNative.getInitialThreadId();
+    if (initial) {
+      pendingThreadIdRef.current = initial;
+      flushPendingThread();
+    }
+    const sub = OrchNative.addListener('onOpenThread', ({ threadId }) => {
+      if (!threadId) return;
+      pendingThreadIdRef.current = threadId;
+      flushPendingThread();
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      flushPendingThread();
+    } else {
+      pendingThreadIdRef.current = null;
+    }
+  }, [user]);
+
+  const navTheme = useMemo<NavigationTheme>(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
     return {
       ...base,
       dark,
@@ -101,541 +215,110 @@ export function OrchApp() {
         card: colors.surface,
         text: colors.onSurface,
         border: colors.outlineVariant,
-        notification: colors.primary,
+        notification: colors.error,
       },
     };
   }, [dark, colors]);
 
-  const navigateToChat = useCallback(() => {
-    if (!navigationRef.isReady()) return;
-    navigationRef.navigate('Chat');
-  }, []);
-
-  const openThreadAndNavigate = useCallback(
-    (threadId: string) => {
-      void useChatStore.getState().openThread(threadId);
-      setDockedInspector(null);
-      setDockedHistory([]);
-      if (navigationRef.isReady()) {
-        navigateToChat();
-      } else {
-        pendingThreadRef.current = threadId;
-      }
-    },
-    [navigateToChat],
-  );
-
-  const startNewRunAndNavigate = useCallback(
-    (workspaceUri?: string | null) => {
-      useChatStore.getState().startNewChat(workspaceUri);
-      setDockedInspector(null);
-      setDockedHistory([]);
-      navigateToChat();
-    },
-    [navigateToChat],
-  );
-
-  const openInspector = useCallback(
-    (next: InspectorTarget, preferDocked: boolean) => {
-      if (expanded && preferDocked) {
-        setDockedInspector((prev) => {
-          if (prev) setDockedHistory((h) => [...h, prev]);
-          return next;
-        });
-        return;
-      }
-      if (navigationRef.isReady()) {
-        navigationRef.navigate('Inspector', { target: next });
-      }
-    },
-    [expanded],
-  );
-
-  const closeDockedInspector = useCallback(() => {
-    setDockedHistory((h) => {
-      if (h.length > 0) {
-        const prev = h[h.length - 1]!;
-        setDockedInspector(prev);
-        return h.slice(0, -1);
-      }
-      setDockedInspector(null);
-      return h;
-    });
-  }, []);
-
-  // Notification tap routing
-  useEffect(() => {
-    const initialThread = OrchNative.getInitialThreadId();
-    if (initialThread) {
-      openThreadAndNavigate(initialThread);
-    }
-    const sub = OrchNative.addListener('onOpenThread', ({ threadId }) => {
-      if (threadId) openThreadAndNavigate(threadId);
-    });
-    return () => sub.remove();
-  }, [openThreadAndNavigate]);
-
-  // Collapse docked inspector into stack screen if viewport shrinks from tablet to phone
-  useEffect(() => {
-    if (!expanded && dockedInspector) {
-      setDockedInspector(null);
-      setDockedHistory([]);
-    }
-  }, [expanded, dockedInspector]);
-
-  const resolvedChatWsUri = useResolvedChatWorkspaceUri();
-
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <NavigationContainer
-        ref={navigationRef}
-        theme={navTheme}
-        onReady={() => {
-          const queued = pendingThreadRef.current;
-          if (queued) {
-            pendingThreadRef.current = null;
-            openThreadAndNavigate(queued);
-          }
+    <NavigationContainer
+      ref={navigationRef}
+      theme={navTheme}
+      onReady={() => {
+        navReadyRef.current = true;
+        flushPendingThread();
+      }}
+    >
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
         }}
       >
-        <Stack.Navigator
-          initialRouteName="Home"
-          screenOptions={{
-            headerShown: false,
-            animation: 'default',
-            contentStyle: { backgroundColor: colors.background },
-          }}
-        >
-          <Stack.Screen name="Home">
-            {() => (
-              <HomeScreen
-                onOpenAccount={() => setActiveSheet('account')}
-                onNewWorkspace={() => setActiveSheet('newWorkspace')}
-                onOpenThread={openThreadAndNavigate}
-                onStartNewRun={startNewRunAndNavigate}
+        {!user ? (
+          <Stack.Screen name="Auth" component={AuthScreen} />
+        ) : (
+          <>
+            <Stack.Group>
+              <Stack.Screen name="Home" component={HomeTabsNavigator} />
+              <Stack.Screen name="Search" component={SearchScreen} />
+              <Stack.Screen name="Workspace" component={WorkspaceScreen} />
+              <Stack.Screen name="Chat" component={ChatScreen} />
+              <Stack.Screen name="Inspector" component={InspectorScreen} />
+            </Stack.Group>
+
+            <Stack.Group
+              screenOptions={{
+                presentation: 'formSheet',
+                headerShown: false,
+                sheetGrabberVisible: true,
+                sheetCornerRadius: OrchDimens.SheetTopRadius,
+                sheetExpandsWhenScrolledToEdge: true,
+                contentStyle: { backgroundColor: colors.surfaceContainerLow },
+              }}
+            >
+              <Stack.Screen
+                name="AttachmentSheet"
+                component={AttachmentSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
               />
-            )}
-          </Stack.Screen>
-          <Stack.Screen
-            name="Search"
-            options={{ animation: 'fade_from_bottom' }}
-          >
-            {({ navigation }) => (
-              <SearchScreen
-                onBack={() => navigation.goBack()}
-                onOpenThread={openThreadAndNavigate}
+              <Stack.Screen
+                name="ModelSheet"
+                component={ModelSheet}
+                options={{ sheetAllowedDetents: [0.65, 0.92] }}
               />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Workspace">
-            {({ route, navigation }) => (
-              <WorkspaceScreen
-                workspaceUri={route.params.workspaceUri}
-                onBack={() => navigation.goBack()}
-                onNewRun={startNewRunAndNavigate}
-                onOpenThread={openThreadAndNavigate}
-                onOpenFiles={(uri) =>
-                  openInspector({ type: 'files', workspaceUri: uri }, false)
-                }
-                onOpenTerminal={(uri) =>
-                  openInspector({ type: 'terminal', workspaceUri: uri }, false)
-                }
+              <Stack.Screen
+                name="WorkspacePickerSheet"
+                component={WorkspacePickerSheet}
+                options={{ sheetAllowedDetents: [0.6, 0.9] }}
               />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Chat">
-            {({ navigation }) => (
-              <ChatWithSupportingPane
-                dockedInspector={expanded ? dockedInspector : null}
-                onCloseDocked={closeDockedInspector}
-                onOpenInspector={(target) => openInspector(target, true)}
-                onMention={(filePath) => {
-                  const chat = useChatStore.getState();
-                  const prefix = chat.promptText.trimEnd();
-                  chat.setPromptText(
-                    prefix ? `${prefix} @${filePath} ` : `@${filePath} `,
-                  );
-                  setDockedInspector(null);
-                  setDockedHistory([]);
-                }}
-                onBack={() => navigation.goBack()}
-                onNewChat={(wsUri) => startNewRunAndNavigate(wsUri)}
-                onOpenModelSheet={() => setActiveSheet('model')}
-                onOpenAttachSheet={() => setActiveSheet('attach')}
-                onOpenWorkspacePicker={() => setActiveSheet('workspacePicker')}
-                onOpenUsageSheet={() => setActiveSheet('usage')}
-                onOpenToolRules={() => setActiveSheet('toolRules')}
+              <Stack.Screen
+                name="NewWorkspaceSheet"
+                component={NewWorkspaceSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
               />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Inspector">
-            {({ route, navigation }) => (
-              <InspectorScreen
-                target={route.params.target}
-                onBack={() => navigation.goBack()}
-                onPushInspector={(next) =>
-                  navigation.push('Inspector', { target: next })
-                }
-                onMention={(filePath) => {
-                  const chat = useChatStore.getState();
-                  const prefix = chat.promptText.trimEnd();
-                  chat.setPromptText(
-                    prefix ? `${prefix} @${filePath} ` : `@${filePath} `,
-                  );
-                  navigation.navigate('Chat');
-                }}
+              <Stack.Screen
+                name="AccountSheet"
+                component={AccountSheet}
+                options={{ sheetAllowedDetents: [0.75, 0.95] }}
               />
-            )}
-          </Stack.Screen>
-        </Stack.Navigator>
-      </NavigationContainer>
-
-      <AccountSheet
-        visible={activeSheet === 'account'}
-        onDismiss={() => setActiveSheet(null)}
-        onOpenUsage={() => setActiveSheet('usage')}
-        onOpenToolRules={() => setActiveSheet('toolRules')}
-      />
-      <AttachmentSheet
-        visible={activeSheet === 'attach'}
-        onDismiss={() => setActiveSheet(null)}
-        onBrowseWorkspaceFiles={
-          resolvedChatWsUri
-            ? () =>
-                openInspector(
-                  { type: 'files', workspaceUri: resolvedChatWsUri },
-                  true,
-                )
-            : undefined
-        }
-      />
-      <ModelSheet
-        visible={activeSheet === 'model'}
-        onDismiss={() => setActiveSheet(null)}
-      />
-      <WorkspacePickerSheet
-        visible={activeSheet === 'workspacePicker'}
-        onDismiss={() => setActiveSheet(null)}
-        onNewWorkspace={() => setActiveSheet('newWorkspace')}
-      />
-      <NewWorkspaceSheet
-        visible={activeSheet === 'newWorkspace'}
-        onDismiss={() => setActiveSheet(null)}
-        onCreated={(ws) => {
-          const activeThreadId = useChatStore.getState().activeThreadId;
-          const curRoute = navigationRef.isReady()
-            ? navigationRef.getCurrentRoute()?.name
-            : undefined;
-          if (curRoute === 'Chat' && !activeThreadId) {
-            startNewRunAndNavigate(ws.workspaceUri);
-          }
-        }}
-      />
-      <UsageSheet
-        visible={activeSheet === 'usage'}
-        onDismiss={() => setActiveSheet(null)}
-      />
-      <ToolRulesSheet
-        visible={activeSheet === 'toolRules'}
-        onDismiss={() => setActiveSheet(null)}
-      />
-    </View>
-  );
-}
-
-function useResolvedChatWorkspaceUri(): string | null {
-  const activeThreadId = useChatStore((s) => s.activeThreadId);
-  const draftWorkspaceUri = useChatStore((s) => s.draftWorkspaceUri);
-  const threads = useSessionStore((s) => s.threads);
-  const activeWorkspaceUri = useSessionStore((s) => s.activeWorkspaceUri);
-  const workspaces = useSessionStore((s) => s.workspaces);
-
-  const activeThread = activeThreadId
-    ? threads.find((t) => t.id === activeThreadId) ?? null
-    : null;
-  return (
-    activeThread?.workspaceUri ??
-    draftWorkspaceUri ??
-    activeWorkspaceUri ??
-    workspaces[0]?.workspaceUri ??
-    null
-  );
-}
-
-function HomeScreen({
-  onOpenAccount,
-  onNewWorkspace,
-  onOpenThread,
-  onStartNewRun,
-}: {
-  onOpenAccount: () => void;
-  onNewWorkspace: () => void;
-  onOpenThread: (threadId: string) => void;
-  onStartNewRun: () => void;
-}) {
-  const navigation =
-    useNavigation<NativeStackNavigationProp<RootStackParamList, 'Home'>>();
-  const [activeTab, setActiveTab] = useState<HomeTab>('runs');
-  const hasUpdate = useUpdateStore((s) => Boolean(s.manifest));
-
-  // Hardware back from non-default tabs switches back to Runs first
-  useFocusEffect(
-    useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (activeTab !== 'runs') {
-          setActiveTab('runs');
-          return true;
-        }
-        return false;
-      });
-      return () => sub.remove();
-    }, [activeTab]),
-  );
-
-  return (
-    <OrchScaffold
-      topBar={
-        <HomeTopBar
-          hasUpdate={hasUpdate}
-          onOpenUpdates={() => useUpdateStore.getState().openSheet()}
-          onOpenSearch={() => navigation.navigate('Search')}
-          onOpenAccount={onOpenAccount}
-        />
-      }
-      bottomBar={
-        <OrchTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
-      }
-    >
-      <View style={activeTab === 'runs' ? styles.tabVisible : styles.tabHidden}>
-        <RunsScreen
-          onOpenThread={onOpenThread}
-          onStartNewRun={onStartNewRun}
-        />
-      </View>
-      <View
-        style={activeTab === 'workspaces' ? styles.tabVisible : styles.tabHidden}
-      >
-        <WorkspacesScreen
-          onOpenWorkspace={(ws: WorkspaceRefDto) =>
-            navigation.navigate('Workspace', { workspaceUri: ws.workspaceUri })
-          }
-          onNewWorkspace={onNewWorkspace}
-          onStartNewRun={onStartNewRun}
-        />
-      </View>
-      <View
-        style={activeTab === 'connectors' ? styles.tabVisible : styles.tabHidden}
-      >
-        <ConnectorsScreen onStartNewRun={onStartNewRun} />
-      </View>
-    </OrchScaffold>
-  );
-}
-
-function ChatWithSupportingPane({
-  dockedInspector,
-  onCloseDocked,
-  onOpenInspector,
-  onMention,
-  onBack,
-  onNewChat,
-  onOpenModelSheet,
-  onOpenAttachSheet,
-  onOpenWorkspacePicker,
-  onOpenUsageSheet,
-  onOpenToolRules,
-}: {
-  dockedInspector: InspectorTarget | null;
-  onCloseDocked: () => void;
-  onOpenInspector: (target: InspectorTarget) => void;
-  onMention: (filePath: string) => void;
-  onBack: () => void;
-  onNewChat: (workspaceUri: string | null) => void;
-  onOpenModelSheet: () => void;
-  onOpenAttachSheet: () => void;
-  onOpenWorkspacePicker: () => void;
-  onOpenUsageSheet: () => void;
-  onOpenToolRules: () => void;
-}) {
-  const { colors } = useOrchTheme();
-  const resolvedChatWsUri = useResolvedChatWorkspaceUri();
-  const showSnackbar = useSessionStore((s) => s.showSnackbar);
-
-  return (
-    <View style={styles.splitRow}>
-      <View style={styles.primaryPane}>
-        <ChatScreen
-          onBack={onBack}
-          onNewChat={() => onNewChat(resolvedChatWsUri)}
-          onOpenFiles={(uri) =>
-            onOpenInspector({ type: 'files', workspaceUri: uri })
-          }
-          onOpenTerminal={(uri) =>
-            onOpenInspector({ type: 'terminal', workspaceUri: uri })
-          }
-          onOpenWorkPanel={(runId, blockId) =>
-            onOpenInspector({ type: 'work', runId, blockId })
-          }
-          onOpenArtifact={(req) =>
-            onOpenInspector({
-              type: 'artifact',
-              request: req,
-              allowMention: Boolean(
-                !req.localUri &&
-                  req.workspaceUri &&
-                  req.workspaceUri === resolvedChatWsUri,
-              ),
-            })
-          }
-          onOpenModelSheet={onOpenModelSheet}
-          onOpenAttachSheet={onOpenAttachSheet}
-          onOpenWorkspacePicker={onOpenWorkspacePicker}
-          onOpenUsageSheet={onOpenUsageSheet}
-          onOpenToolRules={onOpenToolRules}
-        />
-      </View>
-
-      {dockedInspector ? (
-        <View
-          style={[
-            styles.dockedPane,
-            {
-              width: OrchDimens.SupportingPaneWidth,
-              backgroundColor: colors.surface,
-              borderLeftColor: colors.outlineVariant,
-            },
-          ]}
-        >
-          <OrchTopBar
-            title={inspectorTitleFor(dockedInspector)}
-            backGlyph={Symbols.Close}
-            onBack={onCloseDocked}
-            backAccessibilityLabel="Close panel"
-          />
-          <InspectorBody
-            target={dockedInspector}
-            onOpenTarget={onOpenInspector}
-            onMention={onMention}
-            onSnackbar={showSnackbar}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function InspectorScreen({
-  target,
-  onBack,
-  onPushInspector,
-  onMention,
-}: {
-  target: InspectorTarget;
-  onBack: () => void;
-  onPushInspector: (next: InspectorTarget) => void;
-  onMention: (filePath: string) => void;
-}) {
-  const showSnackbar = useSessionStore((s) => s.showSnackbar);
-
-  return (
-    <OrchScaffold
-      topBar={
-        <OrchTopBar
-          title={inspectorTitleFor(target)}
-          onBack={onBack}
-          backAccessibilityLabel="Back"
-        />
-      }
-    >
-      <InspectorBody
-        target={target}
-        onOpenTarget={onPushInspector}
-        onMention={onMention}
-        onSnackbar={showSnackbar}
-      />
-    </OrchScaffold>
-  );
-}
-
-function InspectorBody({
-  target,
-  onOpenTarget,
-  onMention,
-  onSnackbar,
-}: {
-  target: InspectorTarget;
-  onOpenTarget: (next: InspectorTarget) => void;
-  onMention: (filePath: string) => void;
-  onSnackbar: (msg: string) => void;
-}) {
-  const resolvedChatWsUri = useResolvedChatWorkspaceUri();
-
-  if (target.type === 'files') {
-    return (
-      <FilesPanelContent
-        workspaceUri={target.workspaceUri}
-        onOpenArtifact={(req) =>
-          onOpenTarget({
-            type: 'artifact',
-            request: req,
-            allowMention: Boolean(
-              resolvedChatWsUri && req.workspaceUri === resolvedChatWsUri,
-            ),
-          })
-        }
-      />
-    );
-  }
-  if (target.type === 'terminal') {
-    return <TerminalPanelContent workspaceUri={target.workspaceUri} />;
-  }
-  if (target.type === 'work') {
-    return (
-      <WorkPanelContent
-        runId={target.runId}
-        blockId={target.blockId}
-        onOpenFile={(path, title) =>
-          onOpenTarget({
-            type: 'artifact',
-            request: {
-              path,
-              title,
-              workspaceUri: resolvedChatWsUri,
-            },
-            allowMention: Boolean(resolvedChatWsUri),
-          })
-        }
-      />
-    );
-  }
-  return (
-    <ArtifactPanelContent
-      request={target.request}
-      allowMention={target.allowMention}
-      onSnackbar={onSnackbar}
-      onMentionPath={onMention}
-    />
+              <Stack.Screen
+                name="UsageSheet"
+                component={UsageSheet}
+                options={{ sheetAllowedDetents: [0.65, 0.92] }}
+              />
+              <Stack.Screen
+                name="ToolRulesSheet"
+                component={ToolRulesSheet}
+                options={{ sheetAllowedDetents: [0.65, 0.92] }}
+              />
+              <Stack.Screen
+                name="RunActionsSheet"
+                component={RunActionsSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
+              />
+              <Stack.Screen
+                name="RenameRunSheet"
+                component={RenameRunSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
+              />
+            </Stack.Group>
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  flex: {
     flex: 1,
   },
-  splitRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  primaryPane: {
-    flex: 1,
-  },
-  dockedPane: {
-    borderLeftWidth: StyleSheet.hairlineWidth,
-  },
-  tabVisible: {
-    flex: 1,
-  },
-  tabHidden: {
-    display: 'none',
+  tabPill: {
+    width: 56,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

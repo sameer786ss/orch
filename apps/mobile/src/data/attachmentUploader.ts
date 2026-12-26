@@ -22,11 +22,6 @@ export interface StagedAttachment {
   base64: string;
 }
 
-const DEFAULT_MODALITIES: ModelModalitiesDto = {
-  image: true,
-  file: true,
-};
-
 export async function stagePickedFile(params: {
   uri: string;
   name?: string | null;
@@ -38,15 +33,13 @@ export async function stagePickedFile(params: {
 }): Promise<StagedAttachment> {
   const file = new File(params.uri);
   const resolvedName =
-    params.name?.trim() || file.name || `attachment_${Date.now()}`;
-  const resolvedMime = resolveFileMime(
-    resolvedName,
-    params.mime ?? file.type ?? undefined,
-  );
+    params.name?.trim() || file.name?.trim() || `attachment_${Date.now()}`;
+  const rawMime = params.mime?.trim() || file.type?.trim() || undefined;
+  const resolvedMime = resolveFileMime(resolvedName, rawMime);
   const resolvedSize = params.sizeBytes ?? file.size ?? 0;
   const constants = getClientConstants();
   const limits = params.limits ?? constants.attachmentLimits;
-  const modalities = params.modalities ?? DEFAULT_MODALITIES;
+  const modalities = params.modalities ?? { image: true, file: true };
 
   const modality = classifyAttachmentModality(resolvedName, resolvedMime);
   if (!modality) {

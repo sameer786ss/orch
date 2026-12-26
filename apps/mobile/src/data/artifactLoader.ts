@@ -1,15 +1,15 @@
+import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
-import { StorageAccessFramework } from 'expo-file-system/legacy';
 import type { ViewerKind } from '@orch/api-client';
 import {
   basenameOfPath,
   classifyViewerKind,
   resolveFileMime,
 } from '@orch/api-client/pure';
+import { decodeDataUrlToBytes } from '../utils/formatting';
 import {
-  OrchHttpError,
-  createAuthorizedFetch,
-  getApiBaseUrl,
+  getAccessToken,
+  getRawFileContentUrl,
   orchApi,
 } from './apiClient';
 
@@ -61,7 +61,7 @@ export type ArtifactContent =
       sizeBytes?: number;
     };
 
-const authorizedFetch = createAuthorizedFetch();
+const MAX_ARTIFACT_CACHE_FILES = 40;
 
 function ensureArtifactCacheDir(): Directory {
   const cacheDir = new Directory(Paths.cache, 'artifacts');
@@ -71,34 +71,46 @@ function ensureArtifactCacheDir(): Directory {
   return cacheDir;
 }
 
-function decodeDataUrlToBytes(dataUrl: string): Uint8Array {
-  const comma = dataUrl.indexOf(',');
-  if (comma < 0) {
-    throw new Error('Malformed data URI');
-  }
-  const meta = dataUrl.slice(0, comma).toLowerCase();
-  const body = dataUrl.slice(comma + 1);
-  if (meta.includes(';base64')) {
-    const binary = globalThis.atob(body.replace(/\s+/g, ''));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
+function pruneArtifactCache(cacheDir: Directory): void {
+  try {
+    const items = cacheDir.list().filter((e): e is File => e instanceof File);
+    if (items.length <= MAX_ARTIFACT_CACHE_FILES) return;
+    items.sort((a, b) => (a.modificationTime ?? 0) - (b.modificationTime ?? 0));
+    const excess = items.length - MAX_ARTIFACT_CACHE_FILES;
+    for (let i = 0; i < excess; i += 1) {
+      try {
+        items[i]?.delete();
+      } catch {
+        // Ignore individual file delete failure
+      }
     }
-    return bytes;
+  } catch {
+    // Non-fatal cache pruning failure
   }
-  return new TextEncoder().encode(decodeURIComponent(body));
 }
 
-function materializeDataUrlToCache(dataUrl: string, fileName: string): {
-  fileUri: string;
-  sizeBytes: number;
-} {
+async function cacheKeyFor(input: string, fileName: string): Promise<string> {
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    input,
+  );
+  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
+  return `${digest.slice(0, 16)}_${safeName}`;
+}
+
+async function materializeDataUrlToCache(
+  dataUrl: string,
+  fileName: string,
+): Promise<{ fileUri: string; sizeBytes: number }> {
   const bytes = decodeDataUrlToBytes(dataUrl);
   const cacheDir = ensureArtifactCacheDir();
-  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
-  const destFile = new File(cacheDir, `att_${Date.now()}_${safeName}`);
-  destFile.create({ intermediates: true, overwrite: true });
-  destFile.write(bytes);
+  const key = await cacheKeyFor(`${fileName}:${bytes.byteLength}:${dataUrl.slice(0, 64)}`, fileName);
+  const destFile = new File(cacheDir, `att_${key}`);
+  if (!destFile.exists || destFile.size !== bytes.byteLength) {
+    destFile.create({ intermediates: true, overwrite: true });
+    destFile.write(bytes);
+    pruneArtifactCache(cacheDir);
+  }
   return { fileUri: destFile.uri, sizeBytes: bytes.byteLength };
 }
 
@@ -107,19 +119,38 @@ async function fetchRemoteBinaryToCache(
   path: string,
   fileName: string,
 ): Promise<{ fileUri: string; sizeBytes?: number }> {
-  const url = `${getApiBaseUrl()}/v1/files/content?workspaceUri=${encodeURIComponent(workspaceUri)}&path=${encodeURIComponent(path)}&raw=true`;
-  const res = await authorizedFetch(url);
-  if (!res.ok) {
-    throw new OrchHttpError(res.status, `HTTP_${res.status}`, `Failed to load file (${res.status})`);
-  }
-  const buf = await res.arrayBuffer();
-  const bytes = new Uint8Array(buf);
+  const url = getRawFileContentUrl(workspaceUri, path);
   const cacheDir = ensureArtifactCacheDir();
-  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
-  const destFile = new File(cacheDir, `${Date.now()}_${safeName}`);
-  destFile.create({ intermediates: true, overwrite: true });
-  destFile.write(bytes);
-  return { fileUri: destFile.uri, sizeBytes: bytes.byteLength };
+  const cacheFileName = await cacheKeyFor(`${workspaceUri}::${path}`, fileName);
+  const destFile = new File(cacheDir, cacheFileName);
+
+  const attemptDownload = async (forceRefresh: boolean) => {
+    const token = await getAccessToken(forceRefresh);
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return File.downloadFileAsync(url, destFile, {
+      headers,
+      idempotent: true,
+    });
+  };
+
+  let downloaded: File;
+  try {
+    downloaded = await attemptDownload(false);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('401')) {
+      downloaded = await attemptDownload(true);
+    } else {
+      throw err;
+    }
+  }
+
+  pruneArtifactCache(cacheDir);
+  return {
+    fileUri: downloaded.uri,
+    sizeBytes: downloaded.size ?? undefined,
+  };
 }
 
 export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactContent> {
@@ -144,7 +175,7 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
 
     if (viewerKind === 'pdf') {
       const fileUri = isDataUri
-        ? materializeDataUrlToCache(req.localUri, title).fileUri
+        ? (await materializeDataUrlToCache(req.localUri, title)).fileUri
         : req.localUri;
       return {
         kind: 'Pdf',
@@ -157,8 +188,8 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
 
     if (isBinaryLike) {
       const resolved = isDataUri
-        ? materializeDataUrlToCache(req.localUri, title)
-        : { fileUri: req.localUri, sizeBytes: undefined };
+        ? await materializeDataUrlToCache(req.localUri, title)
+        : { fileUri: req.localUri, sizeBytes: new File(req.localUri).size ?? undefined };
       return {
         kind: 'DownloadOnly',
         title,
@@ -229,18 +260,29 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
   };
 }
 
+export async function previewArtifactLocally(fileUri: string): Promise<boolean> {
+  if (fileUri.startsWith('data:')) return false;
+  const file = new File(fileUri);
+  const supported = await File.canPreview(file);
+  if (!supported) return false;
+  await File.preview(file);
+  return true;
+}
+
 export async function saveArtifactToDevice(content: ArtifactContent): Promise<boolean> {
-  const perm = await StorageAccessFramework.requestDirectoryPermissionsAsync();
-  if (!perm.granted || !perm.directoryUri) return false;
+  let pickedDir: Directory;
+  try {
+    pickedDir = await Directory.pickDirectoryAsync();
+  } catch {
+    return false;
+  }
 
   const fileName = content.title || basenameOfPath(content.filePath) || 'file';
-  const targetUri = await StorageAccessFramework.createFileAsync(
-    perm.directoryUri,
+  const dest = pickedDir.createFile(
     fileName,
     content.mime || 'application/octet-stream',
   );
 
-  const dest = new File(targetUri);
   if (content.kind === 'Text' || content.kind === 'Markdown') {
     dest.write(content.text);
     return true;

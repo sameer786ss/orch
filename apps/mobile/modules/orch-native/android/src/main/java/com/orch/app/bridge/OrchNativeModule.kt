@@ -44,6 +44,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 import kotlin.math.sqrt
@@ -51,14 +52,21 @@ import kotlin.math.sqrt
 class OrchNativeModule : Module() {
   private val ioScope = CoroutineScope(Dispatchers.IO)
   private val audioLock = Any()
+  private val recordingActive = AtomicBoolean(false)
   private var audioJob: Job? = null
   private var audioRecord: AudioRecord? = null
   private var authCounter = AtomicInteger(0)
+
+  private val pdfLock = Any()
+  private var activePdfKey: String? = null
+  private var activePdfPfd: ParcelFileDescriptor? = null
+  private var activePdfRenderer: PdfRenderer? = null
 
   companion object {
     private const val MAX_APK_BYTES = 250L * 1024L * 1024L
     private const val MAX_REDIRECTS = 5
     private const val PART_SUFFIX = ".part.apk"
+    private const val MAX_CACHED_PDF_PAGES = 60
     private const val ALLOWED_GITHUB_PREFIX = "/sameer786ss/orch/"
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
       "github.com",
@@ -80,30 +88,32 @@ class OrchNativeModule : Module() {
     )
 
     OnCreate {
-      OrchNativeEventBus.onOpenThread = { threadId ->
-        sendEvent("onOpenThread", mapOf("threadId" to threadId))
-      }
-      OrchNativeEventBus.onFcmToken = { token ->
-        sendEvent("onFcmToken", mapOf("token" to token))
-      }
-      OrchNativeEventBus.onInstallStatus = { success, error ->
-        sendEvent(
-          "onInstallStatus",
-          mapOf("success" to success, "error" to error),
-        )
-      }
+      OrchNativeEventBus.bind(
+        onOpenThread = { threadId ->
+          sendEvent("onOpenThread", mapOf("threadId" to threadId))
+        },
+        onFcmToken = { token ->
+          sendEvent("onFcmToken", mapOf("token" to token))
+        },
+        onInstallStatus = { success, error ->
+          sendEvent(
+            "onInstallStatus",
+            mapOf("success" to success, "error" to error),
+          )
+        },
+      )
     }
 
     OnDestroy {
       stopRecordingInternal()
-      OrchNativeEventBus.onOpenThread = null
-      OrchNativeEventBus.onFcmToken = null
-      OrchNativeEventBus.onInstallStatus = null
+      closeCachedPdfRenderer()
+      OrchNativeEventBus.unbind()
     }
 
     OnNewIntent { intent ->
       val threadId = intent.getStringExtra(OrchNativeBootstrap.EXTRA_THREAD_ID)?.trim().orEmpty()
       if (threadId.isNotEmpty()) {
+        intent.removeExtra(OrchNativeBootstrap.EXTRA_THREAD_ID)
         sendEvent("onOpenThread", mapOf("threadId" to threadId))
       }
     }
@@ -111,7 +121,12 @@ class OrchNativeModule : Module() {
     Function("getInitialThreadId") {
       val activity = appContext.currentActivity ?: return@Function null
       val threadId = activity.intent?.getStringExtra(OrchNativeBootstrap.EXTRA_THREAD_ID)?.trim()
-      if (!threadId.isNullOrEmpty()) threadId else null
+      if (!threadId.isNullOrEmpty()) {
+        activity.intent?.removeExtra(OrchNativeBootstrap.EXTRA_THREAD_ID)
+        threadId
+      } else {
+        null
+      }
     }
 
     Function("getInstalledVersionCode") {
@@ -186,6 +201,7 @@ class OrchNativeModule : Module() {
         return@AsyncFunction
       }
 
+      val settled = AtomicBoolean(false)
       activity.runOnUiThread {
         try {
           val key = "orch_auth_${authCounter.incrementAndGet()}_${UUID.randomUUID()}"
@@ -196,6 +212,7 @@ class OrchNativeModule : Module() {
               launcherRef?.unregister()
             } catch (_: Throwable) {
             }
+            if (!settled.compareAndSet(false, true)) return@register
             when (result.resultCode) {
               AuthTabIntent.RESULT_OK -> {
                 promise.resolve(
@@ -231,7 +248,9 @@ class OrchNativeModule : Module() {
           val authIntent = builder.build()
           authIntent.launch(launcher, Uri.parse(url), redirectHost, redirectPath)
         } catch (t: Throwable) {
-          promise.reject("ERR_AUTH_TAB", t.message ?: "Failed to open Auth Tab", t)
+          if (settled.compareAndSet(false, true)) {
+            promise.reject("ERR_AUTH_TAB", t.message ?: "Failed to open Auth Tab", t)
+          }
         }
       }
     }
@@ -270,32 +289,30 @@ class OrchNativeModule : Module() {
         try {
           val context = appContext.reactContext
             ?: throw IllegalStateException("React context unavailable")
-          openPdfDescriptor(context, filePath).use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
-              val count = renderer.pageCount
-              val pages = ArrayList<Map<String, Any>>(count)
-              for (i in 0 until count) {
-                renderer.openPage(i).use { page ->
-                  val w = page.width
-                  val h = page.height
-                  val aspect = if (h > 0) w.toDouble() / h.toDouble() else 0.77
-                  pages.add(
-                    mapOf(
-                      "width" to w,
-                      "height" to h,
-                      "aspectRatio" to aspect,
-                    ),
-                  )
-                }
+          val info = synchronized(pdfLock) {
+            val renderer = obtainPdfRenderer(context, filePath)
+            val count = renderer.pageCount
+            val pages = ArrayList<Map<String, Any>>(count)
+            for (i in 0 until count) {
+              renderer.openPage(i).use { page ->
+                val w = page.width
+                val h = page.height
+                val aspect = if (h > 0) w.toDouble() / h.toDouble() else 0.77
+                pages.add(
+                  mapOf(
+                    "width" to w,
+                    "height" to h,
+                    "aspectRatio" to aspect,
+                  ),
+                )
               }
-              promise.resolve(
-                mapOf(
-                  "pageCount" to count,
-                  "pages" to pages,
-                ),
-              )
             }
+            mapOf(
+              "pageCount" to count,
+              "pages" to pages,
+            )
           }
+          promise.resolve(info)
         } catch (t: Throwable) {
           promise.reject("ERR_PDF_INFO", t.message ?: "Failed to open PDF", t)
         }
@@ -312,8 +329,9 @@ class OrchNativeModule : Module() {
           val key = sha256Hex("$filePath:$stamp:$pageIndex:$targetWidthPx").take(24)
           val outFile = File(outDir, "p_${key}.png")
           if (!outFile.exists() || outFile.length() == 0L) {
-            openPdfDescriptor(context, filePath).use { pfd ->
-              PdfRenderer(pfd).use { renderer ->
+            synchronized(pdfLock) {
+              if (!outFile.exists() || outFile.length() == 0L) {
+                val renderer = obtainPdfRenderer(context, filePath)
                 val clampedIdx = pageIndex.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
                 renderer.openPage(clampedIdx).use { page ->
                   val width = targetWidthPx.coerceIn(320, 2048)
@@ -331,8 +349,11 @@ class OrchNativeModule : Module() {
                     bitmap.recycle()
                   }
                 }
+                prunePdfCache(outDir)
               }
             }
+          } else {
+            outFile.setLastModified(System.currentTimeMillis())
           }
           promise.resolve(Uri.fromFile(outFile).toString())
         } catch (t: Throwable) {
@@ -647,41 +668,57 @@ class OrchNativeModule : Module() {
         throw IllegalStateException("AudioRecord failed to initialize")
       }
       audioRecord = record
+      recordingActive.set(true)
       record.startRecording()
 
       audioJob = ioScope.launch {
         val byteBuffer = ByteArray(1280) // 40ms @ 16kHz 16-bit mono
-        while (isActive && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-          val read = try {
-            record.read(byteBuffer, 0, byteBuffer.size)
-          } catch (_: Throwable) {
-            break
-          }
-          if (read > 0) {
-            val slice = if (read == byteBuffer.size) byteBuffer else byteBuffer.copyOf(read)
-            var sumSquares = 0.0
-            val sampleCount = read / 2
-            var i = 0
-            while (i + 1 < read) {
-              val lo = slice[i].toInt() and 0xFF
-              val hi = slice[i + 1].toInt()
-              val sample = (hi shl 8) or lo
-              val norm = sample.toDouble() / 32768.0
-              sumSquares += norm * norm
-              i += 2
+        try {
+          while (isActive && recordingActive.get() && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+            val read = try {
+              record.read(byteBuffer, 0, byteBuffer.size)
+            } catch (_: Throwable) {
+              break
             }
-            val rms = if (sampleCount > 0) sqrt(sumSquares / sampleCount) else 0.0
-            val level = (rms * 4.5).coerceIn(0.0, 1.0)
-            val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
-            sendEvent(
-              "onAudioChunk",
-              mapOf(
-                "pcmBase64" to b64,
-                "level" to level,
-              ),
-            )
-          } else if (read < 0) {
-            break
+            if (!recordingActive.get()) break
+            if (read > 0) {
+              val slice = if (read == byteBuffer.size) byteBuffer else byteBuffer.copyOf(read)
+              var sumSquares = 0.0
+              val sampleCount = read / 2
+              var i = 0
+              while (i + 1 < read) {
+                val lo = slice[i].toInt() and 0xFF
+                val hi = slice[i + 1].toInt()
+                val sample = (hi shl 8) or lo
+                val norm = sample.toDouble() / 32768.0
+                sumSquares += norm * norm
+                i += 2
+              }
+              val rms = if (sampleCount > 0) sqrt(sumSquares / sampleCount) else 0.0
+              val level = (rms * 4.5).coerceIn(0.0, 1.0)
+              val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+              sendEvent(
+                "onAudioChunk",
+                mapOf(
+                  "pcmBase64" to b64,
+                  "level" to level,
+                ),
+              )
+            } else if (read < 0) {
+              break
+            }
+          }
+        } finally {
+          synchronized(audioLock) {
+            if (audioRecord === record) {
+              audioRecord = null
+            }
+            runCatching {
+              if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                record.stop()
+              }
+            }
+            runCatching { record.release() }
           }
         }
       }
@@ -690,22 +727,67 @@ class OrchNativeModule : Module() {
 
   private fun stopRecordingInternal() {
     synchronized(audioLock) {
-      audioJob?.cancel()
+      recordingActive.set(false)
+      val job = audioJob
       audioJob = null
       val record = audioRecord
-      audioRecord = null
       if (record != null) {
-        try {
+        runCatching {
           if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
             record.stop()
           }
-        } catch (_: Throwable) {
         }
-        try {
-          record.release()
-        } catch (_: Throwable) {
+        if (job == null) {
+          audioRecord = null
+          runCatching { record.release() }
         }
       }
+      job?.cancel()
+    }
+  }
+
+  private fun obtainPdfRenderer(context: Context, filePath: String): PdfRenderer {
+    val stamp = if (filePath.startsWith("content://")) 0L else resolveLocalFile(filePath).lastModified()
+    val key = "$filePath:$stamp"
+    val existing = activePdfRenderer
+    if (existing != null && activePdfKey == key) {
+      return existing
+    }
+    closeCachedPdfRendererLocked()
+    val pfd = openPdfDescriptor(context, filePath)
+    val renderer = try {
+      PdfRenderer(pfd)
+    } catch (t: Throwable) {
+      runCatching { pfd.close() }
+      throw t
+    }
+    activePdfKey = key
+    activePdfPfd = pfd
+    activePdfRenderer = renderer
+    return renderer
+  }
+
+  private fun closeCachedPdfRenderer() {
+    synchronized(pdfLock) {
+      closeCachedPdfRendererLocked()
+    }
+  }
+
+  private fun closeCachedPdfRendererLocked() {
+    activePdfKey = null
+    runCatching { activePdfRenderer?.close() }
+    activePdfRenderer = null
+    runCatching { activePdfPfd?.close() }
+    activePdfPfd = null
+  }
+
+  private fun prunePdfCache(outDir: File) {
+    val files = outDir.listFiles() ?: return
+    if (files.size <= MAX_CACHED_PDF_PAGES) return
+    val sorted = files.sortedBy { it.lastModified() }
+    val excess = sorted.size - MAX_CACHED_PDF_PAGES
+    for (i in 0 until excess) {
+      runCatching { sorted[i].delete() }
     }
   }
 

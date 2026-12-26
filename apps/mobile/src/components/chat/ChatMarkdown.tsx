@@ -1,548 +1,276 @@
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ImageStyle,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
-import { Text } from 'react-native-paper';
-import { marked, type Token, type Tokens } from 'marked';
-import { OrchCopyButton } from '../CopyButton';
+import { Renderer, useMarkdown, type MarkedStyles } from 'react-native-marked';
+import { basenameOfPath } from '@orch/api-client/pure';
 import { OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
-import { highlightCodeBlock } from '../../utils/codeHighlighter';
 import { openExternalUri } from '../../utils/formatting';
+import { CodeBlockView } from '../CodeBlockView';
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  ndash: '–',
-  mdash: '—',
-  hellip: '…',
-};
+class OrchMarkdownRenderer extends Renderer {
+  private onLinkPressHandler: (href: string) => void;
+  private onImagePressHandler: (uri: string, title?: string) => void;
+  private surfaceLowColor: string;
+  private borderColor: string;
 
-function decodeHtmlEntities(input: string): string {
-  if (!input.includes('&')) return input;
-  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
-    if (entity.startsWith('#x') || entity.startsWith('#X')) {
-      const code = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+  constructor(opts: {
+    selectable?: boolean;
+    surfaceLowColor: string;
+    borderColor: string;
+    onLinkPress: (href: string) => void;
+    onImagePress: (uri: string, title?: string) => void;
+  }) {
+    super({ selectable: opts.selectable ?? true });
+    this.surfaceLowColor = opts.surfaceLowColor;
+    this.borderColor = opts.borderColor;
+    this.onLinkPressHandler = opts.onLinkPress;
+    this.onImagePressHandler = opts.onImagePress;
+  }
+
+  override code(
+    text: string,
+    language?: string,
+    _containerStyle?: ViewStyle,
+    _textStyle?: TextStyle,
+  ): React.ReactNode {
+    return (
+      <View key={this.getKey()} style={styles.blockGap}>
+        <CodeBlockView code={text} language={language} />
+      </View>
+    );
+  }
+
+  override link(
+    children: string | React.ReactNode[],
+    href: string,
+    textStyle?: TextStyle,
+    title?: string,
+  ): React.ReactNode {
+    return (
+      <Text
+        key={this.getKey()}
+        selectable
+        accessibilityRole="link"
+        accessibilityLabel={title || href}
+        onPress={() => this.onLinkPressHandler(href)}
+        style={textStyle}
+      >
+        {children}
+      </Text>
+    );
+  }
+
+  override image(
+    uri: string,
+    alt?: string,
+    _style?: ImageStyle,
+    title?: string,
+  ): React.ReactNode {
+    const cleanUri = uri.trim();
+    if (!/^https?:\/\//i.test(cleanUri)) {
+      return (
+        <Text
+          key={this.getKey()}
+          onPress={() => this.onLinkPressHandler(cleanUri)}
+          style={styles.fallbackImgLink}
+        >
+          {alt || title || cleanUri}
+        </Text>
+      );
     }
-    if (entity.startsWith('#')) {
-      const code = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
-    }
-    return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
-  });
-}
-
-export function CodeBlockView({
-  code,
-  language,
-  lineNumbers = false,
-}: {
-  code: string;
-  language?: string;
-  lineNumbers?: boolean;
-}) {
-  const { colors, extra } = useOrchTheme();
-  const lines = useMemo(
-    () => highlightCodeBlock(code, language, extra.syntax),
-    [code, language, extra.syntax],
-  );
-
-  return (
-    <View
-      style={[
-        styles.codeBlock,
-        {
-          backgroundColor: colors.surfaceContainerLow,
-          borderColor: colors.outlineVariant,
-        },
-      ]}
-    >
-      <View
+    return (
+      <Pressable
+        key={this.getKey()}
+        onPress={() => this.onImagePressHandler(cleanUri, alt || title)}
         style={[
-          styles.codeHeader,
-          { borderBottomColor: colors.outlineVariant },
+          styles.inlineImageWrap,
+          {
+            backgroundColor: this.surfaceLowColor,
+            borderColor: this.borderColor,
+          },
         ]}
       >
-        <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
-          {language?.trim() || 'code'}
-        </Text>
-        <OrchCopyButton text={code} size={15} accessibilityLabel="Copy code" />
-      </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.codeScrollContent}
-      >
-        {lineNumbers ? (
-          <View style={styles.codeWithNumbers}>
-            <View style={styles.lineNumbersCol}>
-              {lines.map((_, idx) => (
-                <Text
-                  key={idx}
-                  style={[
-                    CodeTextStyle,
-                    styles.lineNum,
-                    { color: colors.onSurfaceVariant },
-                  ]}
-                >
-                  {String(idx + 1).padStart(3, ' ')}
-                </Text>
-              ))}
-            </View>
-            <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
-              {lines.map((spans, idx) => (
-                <React.Fragment key={idx}>
-                  {idx > 0 ? '\n' : null}
-                  {spans.length === 0
-                    ? ' '
-                    : spans.map((sp, sIdx) => (
-                        <Text
-                          key={sIdx}
-                          style={sp.color ? { color: sp.color } : undefined}
-                        >
-                          {sp.text}
-                        </Text>
-                      ))}
-                </React.Fragment>
-              ))}
-            </Text>
-          </View>
-        ) : (
-          <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
-            {lines.map((spans, idx) => (
-              <React.Fragment key={idx}>
-                {idx > 0 ? '\n' : null}
-                {spans.length === 0
-                  ? ' '
-                  : spans.map((sp, sIdx) => (
-                      <Text
-                        key={sIdx}
-                        style={sp.color ? { color: sp.color } : undefined}
-                      >
-                        {sp.text}
-                      </Text>
-                    ))}
-              </React.Fragment>
-            ))}
-          </Text>
-        )}
-      </ScrollView>
-    </View>
-  );
-}
-
-function renderInlineTokens(
-  tokens: Token[] | undefined,
-  colors: ReturnType<typeof useOrchTheme>['colors'],
-  extra: ReturnType<typeof useOrchTheme>['extra'],
-  keyPrefix: string,
-): React.ReactNode {
-  if (!tokens || tokens.length === 0) return null;
-  return tokens.map((token, idx) => {
-    const key = `${keyPrefix}:${idx}`;
-    switch (token.type) {
-      case 'text': {
-        const t = token as Tokens.Text;
-        if (t.tokens && t.tokens.length > 0) {
-          return (
-            <React.Fragment key={key}>
-              {renderInlineTokens(t.tokens, colors, extra, key)}
-            </React.Fragment>
-          );
-        }
-        return decodeHtmlEntities(t.text);
-      }
-      case 'escape':
-        return decodeHtmlEntities((token as Tokens.Escape).text);
-      case 'br':
-        return '\n';
-      case 'strong':
-        return (
-          <Text key={key} style={OrchTextStyles.BoldInline}>
-            {renderInlineTokens((token as Tokens.Strong).tokens, colors, extra, key)}
-          </Text>
-        );
-      case 'em':
-        return (
-          <Text key={key} style={{ fontStyle: 'italic' }}>
-            {renderInlineTokens((token as Tokens.Em).tokens, colors, extra, key)}
-          </Text>
-        );
-      case 'del':
-        return (
-          <Text key={key} style={{ textDecorationLine: 'line-through' }}>
-            {renderInlineTokens((token as Tokens.Del).tokens, colors, extra, key)}
-          </Text>
-        );
-      case 'codespan':
-        return (
-          <Text
-            key={key}
-            style={[
-              CodeTextStyle,
-              {
-                fontSize: 12.5,
-                lineHeight: 19,
-                color: extra.inlineCode,
-                backgroundColor: colors.surfaceContainerHigh,
-              },
-            ]}
-          >
-            {` ${decodeHtmlEntities((token as Tokens.Codespan).text)} `}
-          </Text>
-        );
-      case 'link': {
-        const linkTok = token as Tokens.Link;
-        return (
-          <Text
-            key={key}
-            onPress={() => void openExternalUri(linkTok.href)}
-            style={{
-              color: colors.primary,
-              textDecorationLine: 'underline',
-            }}
-          >
-            {linkTok.tokens
-              ? renderInlineTokens(linkTok.tokens, colors, extra, key)
-              : decodeHtmlEntities(linkTok.text)}
-          </Text>
-        );
-      }
-      case 'image': {
-        const imgTok = token as Tokens.Image;
-        return (
-          <Text
-            key={key}
-            onPress={() => void openExternalUri(imgTok.href)}
-            style={{
-              color: colors.primary,
-              textDecorationLine: 'underline',
-            }}
-          >
-            {imgTok.text?.trim() || imgTok.href}
-          </Text>
-        );
-      }
-      case 'html': {
-        const raw = (token as Tokens.HTML).raw ?? '';
-        if (/^<br\s*\/?>$/i.test(raw.trim())) return '\n';
-        if (/^<!--[\s\S]*-->$/.test(raw.trim())) return null;
-        return '';
-      }
-      default:
-        return decodeHtmlEntities((token as { raw?: string }).raw ?? '');
-    }
-  });
-}
-
-function renderBlockToken(
-  token: Token,
-  colors: ReturnType<typeof useOrchTheme>['colors'],
-  extra: ReturnType<typeof useOrchTheme>['extra'],
-  key: string,
-): React.ReactNode {
-  switch (token.type) {
-    case 'space':
-      return null;
-    case 'html': {
-      const raw = (token as Tokens.HTML).raw?.trim() ?? '';
-      if (!raw || raw.startsWith('<!--')) return null;
-      if (/^<hr\s*\/?>$/i.test(raw)) {
-        return (
-          <View
-            key={key}
-            style={[styles.hr, { backgroundColor: colors.outlineVariant }]}
-          />
-        );
-      }
-      return null;
-    }
-    case 'heading': {
-      const h = token as Tokens.Heading;
-      const typStyle =
-        h.depth === 1
-          ? OrchTextStyles.headlineSmall
-          : h.depth === 2
-            ? OrchTextStyles.titleLarge
-            : OrchTextStyles.titleSmall;
-      return (
-        <Text
-          key={key}
-          selectable
-          style={[typStyle, styles.heading, { color: colors.onSurface }]}
-        >
-          {renderInlineTokens(h.tokens, colors, extra, key)}
-        </Text>
-      );
-    }
-    case 'paragraph': {
-      const p = token as Tokens.Paragraph;
-      const onlyImg =
-        p.tokens?.length === 1 && p.tokens[0]?.type === 'image'
-          ? (p.tokens[0] as Tokens.Image)
-          : null;
-      if (onlyImg && /^https?:\/\//i.test(onlyImg.href)) {
-        return (
-          <Pressable
-            key={key}
-            onPress={() => void openExternalUri(onlyImg.href)}
-            style={[
-              styles.inlineImageWrap,
-              {
-                backgroundColor: colors.surfaceContainerLow,
-                borderColor: colors.outlineVariant,
-              },
-            ]}
-          >
-            <Image
-              source={{ uri: onlyImg.href }}
-              contentFit="contain"
-              style={styles.inlineImage}
-            />
-          </Pressable>
-        );
-      }
-      return (
-        <Text
-          key={key}
-          selectable
-          style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
-        >
-          {renderInlineTokens(p.tokens, colors, extra, key)}
-        </Text>
-      );
-    }
-    case 'text': {
-      const t = token as Tokens.Text;
-      return (
-        <Text
-          key={key}
-          selectable
-          style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
-        >
-          {t.tokens
-            ? renderInlineTokens(t.tokens, colors, extra, key)
-            : decodeHtmlEntities(t.text)}
-        </Text>
-      );
-    }
-    case 'code': {
-      const c = token as Tokens.Code;
-      return <CodeBlockView key={key} code={c.text} language={c.lang} />;
-    }
-    case 'blockquote': {
-      const bq = token as Tokens.Blockquote;
-      return (
-        <View
-          key={key}
-          style={[
-            styles.blockquote,
-            {
-              borderLeftColor: colors.primary,
-              backgroundColor: colors.surfaceContainerLow,
-            },
-          ]}
-        >
-          {bq.tokens.map((inner, idx) =>
-            renderBlockToken(inner, colors, extra, `${key}:bq:${idx}`),
-          )}
-        </View>
-      );
-    }
-    case 'list': {
-      const list = token as Tokens.List;
-      return (
-        <View key={key} style={styles.list}>
-          {list.items.map((item, idx) => {
-            const prefix = item.task
-              ? item.checked
-                ? '☑'
-                : '☐'
-              : list.ordered
-                ? `${Number(list.start || 1) + idx}.`
-                : '•';
-            return (
-              <View key={`${key}:li:${idx}`} style={styles.listItem}>
-                <Text
-                  style={[
-                    OrchTextStyles.bodyLarge,
-                    styles.bullet,
-                    { color: colors.onSurfaceVariant },
-                  ]}
-                >
-                  {prefix}
-                </Text>
-                <View style={styles.listBody}>
-                  {item.tokens.map((inner, iIdx) =>
-                    renderBlockToken(
-                      inner,
-                      colors,
-                      extra,
-                      `${key}:li:${idx}:${iIdx}`,
-                    ),
-                  )}
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      );
-    }
-    case 'table': {
-      const table = token as Tokens.Table;
-      return (
-        <ScrollView
-          key={key}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={[
-            styles.tableWrap,
-            { borderColor: colors.outlineVariant },
-          ]}
-        >
-          <View>
-            <View
-              style={[
-                styles.tableRow,
-                {
-                  backgroundColor: colors.surfaceContainerHigh,
-                  borderBottomColor: colors.outlineVariant,
-                },
-              ]}
-            >
-              {table.header.map((cell, cIdx) => (
-                <Text
-                  key={`${key}:th:${cIdx}`}
-                  style={[
-                    OrchTextStyles.labelLarge,
-                    styles.tableCell,
-                    { color: colors.onSurface },
-                  ]}
-                >
-                  {renderInlineTokens(cell.tokens, colors, extra, `${key}:th:${cIdx}`)}
-                </Text>
-              ))}
-            </View>
-            {table.rows.map((row, rIdx) => (
-              <View
-                key={`${key}:tr:${rIdx}`}
-                style={[
-                  styles.tableRow,
-                  {
-                    backgroundColor:
-                      rIdx % 2 === 1
-                        ? colors.surfaceContainerLow
-                        : colors.surfaceContainerLowest,
-                    borderBottomColor: colors.outlineVariant,
-                  },
-                ]}
-              >
-                {row.map((cell, cIdx) => (
-                  <Text
-                    key={`${key}:td:${rIdx}:${cIdx}`}
-                    style={[
-                      OrchTextStyles.bodyMedium,
-                      styles.tableCell,
-                      { color: colors.onSurface },
-                    ]}
-                  >
-                    {renderInlineTokens(
-                      cell.tokens,
-                      colors,
-                      extra,
-                      `${key}:td:${rIdx}:${cIdx}`,
-                    )}
-                  </Text>
-                ))}
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      );
-    }
-    case 'hr':
-      return (
-        <View
-          key={key}
-          style={[styles.hr, { backgroundColor: colors.outlineVariant }]}
+        <Image
+          source={{ uri: cleanUri }}
+          contentFit="contain"
+          accessibilityLabel={alt || title || 'Image'}
+          style={styles.inlineImage}
         />
-      );
-    default: {
-      const raw = (token as { raw?: string }).raw;
-      if (!raw?.trim()) return null;
-      return (
-        <Text
-          key={key}
-          selectable
-          style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
-        >
-          {decodeHtmlEntities(raw.trim())}
-        </Text>
-      );
-    }
+      </Pressable>
+    );
   }
 }
 
 export const ChatMarkdown = React.memo(function ChatMarkdown({
   markdown,
+  workspaceUri,
+  onOpenWorkspaceFile,
+  onOpenImage,
 }: {
   markdown: string;
+  workspaceUri?: string | null;
+  onOpenWorkspaceFile?: (path: string, title: string) => void;
+  onOpenImage?: (uri: string, title?: string) => void;
 }) {
-  const { colors, extra } = useOrchTheme();
-  const tokens = useMemo(() => {
-    try {
-      return marked.lexer(markdown);
-    } catch {
-      return [] as Token[];
-    }
-  }, [markdown]);
+  const { colors, extra, dark } = useOrchTheme();
+
+  const mdTheme = useMemo<NonNullable<Parameters<typeof useMarkdown>[1]>['theme']>(
+    () => ({
+      colors: {
+        code: colors.surfaceContainerLow,
+        link: colors.primary,
+        text: colors.onSurface,
+        border: colors.outlineVariant,
+      },
+      spacing: { xs: 4, s: 8, m: 12, l: 16 },
+    }),
+    [colors],
+  );
+
+  const mdStyles = useMemo<MarkedStyles>(
+    () => ({
+      text: {
+        ...OrchTextStyles.bodyLarge,
+        color: colors.onSurface,
+      },
+      paragraph: {
+        marginTop: 0,
+        marginBottom: 8,
+      },
+      strong: {
+        ...OrchTextStyles.BoldInline,
+        color: colors.onSurface,
+      },
+      h1: {
+        ...OrchTextStyles.headlineSmall,
+        color: colors.onSurface,
+        marginTop: 6,
+        marginBottom: 4,
+      },
+      h2: {
+        ...OrchTextStyles.titleLarge,
+        color: colors.onSurface,
+        marginTop: 6,
+        marginBottom: 4,
+      },
+      h3: {
+        ...OrchTextStyles.titleSmall,
+        color: colors.onSurface,
+        marginTop: 4,
+        marginBottom: 2,
+      },
+      codespan: {
+        ...CodeTextStyle,
+        fontSize: 12.5,
+        lineHeight: 19,
+        color: extra.inlineCode,
+        backgroundColor: colors.surfaceContainerHigh,
+      },
+      link: {
+        color: colors.primary,
+        textDecorationLine: 'underline',
+      },
+      blockquote: {
+        borderLeftColor: colors.primary,
+        borderLeftWidth: 3,
+        backgroundColor: colors.surfaceContainerLow,
+        paddingLeft: 12,
+        paddingRight: 10,
+        paddingVertical: 6,
+        borderRadius: 6,
+      },
+      list: {
+        marginVertical: 4,
+      },
+      li: {
+        ...OrchTextStyles.bodyLarge,
+        color: colors.onSurface,
+      },
+      hr: {
+        backgroundColor: colors.outlineVariant,
+        height: StyleSheet.hairlineWidth,
+        marginVertical: 6,
+      },
+      table: {
+        borderColor: colors.outlineVariant,
+        borderWidth: 1,
+        borderRadius: OrchShapes.small,
+        marginVertical: 6,
+      },
+      tableRow: {
+        borderBottomColor: colors.outlineVariant,
+      },
+      tableCell: {
+        borderColor: colors.outlineVariant,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+      },
+    }),
+    [colors, extra],
+  );
+
+  const renderer = useMemo(
+    () =>
+      new OrchMarkdownRenderer({
+        selectable: true,
+        surfaceLowColor: colors.surfaceContainerLow,
+        borderColor: colors.outlineVariant,
+        onLinkPress: (href) => {
+          const trimmed = href.trim();
+          if (!trimmed) return;
+          const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+          if (!hasScheme && workspaceUri && onOpenWorkspaceFile) {
+            const cleanPath = trimmed.replace(/^\.\//, '').split('#')[0] ?? trimmed;
+            onOpenWorkspaceFile(cleanPath, basenameOfPath(cleanPath) || cleanPath);
+            return;
+          }
+          void openExternalUri(trimmed);
+        },
+        onImagePress: (uri, title) => {
+          if (onOpenImage) {
+            onOpenImage(uri, title);
+          } else {
+            void openExternalUri(uri);
+          }
+        },
+      }),
+    [
+      colors.surfaceContainerLow,
+      colors.outlineVariant,
+      workspaceUri,
+      onOpenWorkspaceFile,
+      onOpenImage,
+    ],
+  );
+
+  const elements = useMarkdown(markdown || '', {
+    colorScheme: dark ? 'dark' : 'light',
+    theme: mdTheme,
+    styles: mdStyles,
+    renderer,
+    selectable: true,
+  });
 
   if (!markdown.trim()) return null;
 
-  return (
-    <View style={styles.root}>
-      {tokens.map((tok, idx) => renderBlockToken(tok, colors, extra, `md:${idx}`))}
-    </View>
-  );
+  return <View style={styles.root}>{elements}</View>;
 });
 
 const styles = StyleSheet.create({
   root: {
-    gap: 10,
+    gap: 2,
   },
-  heading: {
-    marginTop: 4,
-  },
-  codeBlock: {
-    borderRadius: OrchShapes.medium,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  codeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  codeScrollContent: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  codeWithNumbers: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  lineNumbersCol: {
-    marginRight: 12,
-  },
-  lineNum: {
-    opacity: 0.65,
+  blockGap: {
+    marginVertical: 6,
   },
   inlineImageWrap: {
     borderRadius: OrchShapes.medium,
@@ -550,50 +278,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     height: 220,
     width: '100%',
+    marginVertical: 6,
   },
   inlineImage: {
     width: '100%',
     height: '100%',
   },
-  blockquote: {
-    borderLeftWidth: 3,
-    paddingLeft: 12,
-    paddingRight: 10,
-    paddingVertical: 8,
-    borderRadius: 6,
-    gap: 6,
-  },
-  list: {
-    gap: 6,
-  },
-  listItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  bullet: {
-    minWidth: 18,
-  },
-  listBody: {
-    flex: 1,
-    gap: 4,
-  },
-  tableWrap: {
-    borderRadius: OrchShapes.small,
-    borderWidth: 1,
-  },
-  tableRow: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tableCell: {
-    minWidth: 110,
-    maxWidth: 260,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  hr: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 4,
+  fallbackImgLink: {
+    textDecorationLine: 'underline',
   },
 });

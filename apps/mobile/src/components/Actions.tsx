@@ -1,38 +1,20 @@
 import React from 'react';
 import {
+  ActivityIndicator,
+  Pressable,
   StyleSheet,
+  Text,
   View,
   type GestureResponderEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import {
-  Button,
-  Chip,
-  IconButton,
-  SegmentedButtons,
-  TouchableRipple,
-} from 'react-native-paper';
 import { Symbol } from '../icons/Symbols';
 import { OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 
 export type OrchButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text' | 'danger';
-export type OrchButtonSize = 'extra-small' | 'small' | 'medium' | 'large';
-
-export interface OrchButtonProps {
-  label: string;
-  onPress?: (e: GestureResponderEvent) => void;
-  variant?: OrchButtonVariant;
-  size?: OrchButtonSize;
-  glyph?: string;
-  glyphFilled?: boolean;
-  loading?: boolean;
-  disabled?: boolean;
-  fullWidth?: boolean;
-  style?: StyleProp<ViewStyle>;
-  accessibilityLabel?: string;
-}
+type OrchButtonSize = 'extra-small' | 'small' | 'medium' | 'large';
 
 export function OrchButton({
   label,
@@ -46,83 +28,94 @@ export function OrchButton({
   fullWidth = false,
   style,
   accessibilityLabel,
-}: OrchButtonProps) {
+}: {
+  label: string;
+  onPress?: (e: GestureResponderEvent) => void;
+  variant?: OrchButtonVariant;
+  size?: OrchButtonSize;
+  glyph?: string;
+  glyphFilled?: boolean;
+  loading?: boolean;
+  disabled?: boolean;
+  fullWidth?: boolean;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}) {
   const { colors } = useOrchTheme();
-  const mode =
-    variant === 'danger'
-      ? 'filled'
-      : variant === 'tonal'
-        ? 'tonal'
-        : variant === 'outlined'
-          ? 'outlined'
-          : variant === 'text'
-            ? 'text'
-            : 'filled';
+  const isDisabled = disabled || loading;
 
-  const buttonColor =
+  const bg =
     variant === 'danger'
       ? colors.error
       : variant === 'filled'
         ? colors.primary
         : variant === 'tonal'
           ? colors.surfaceContainerHigh
-          : undefined;
-  const textColor =
+          : 'transparent';
+
+  const fg =
     variant === 'danger'
       ? colors.onError
       : variant === 'filled'
         ? colors.onPrimary
-        : variant === 'tonal'
+        : variant === 'tonal' || variant === 'outlined'
           ? colors.onSurface
-          : variant === 'outlined'
-            ? colors.onSurface
-            : colors.primary;
+          : colors.primary;
+
+  const borderColor = variant === 'outlined' ? colors.outline : 'transparent';
+
+  const height =
+    size === 'extra-small'
+      ? 34
+      : size === 'small'
+        ? 40
+        : size === 'medium'
+          ? 48
+          : 54;
+  const px = size === 'extra-small' ? 12 : size === 'small' ? 16 : 20;
+  const iconSize = size === 'extra-small' ? 16 : 18;
+  const textStyle =
+    size === 'extra-small' ? OrchTextStyles.labelMedium : OrchTextStyles.labelLarge;
 
   return (
-    <Button
-      mode={mode}
-      size={size}
-      shape="round"
-      loading={loading}
-      disabled={disabled || loading}
-      buttonColor={buttonColor}
-      textColor={textColor}
-      onPress={onPress}
-      accessibilityLabel={accessibilityLabel ?? label}
-      icon={
-        glyph
-          ? ({ color: iconColor, size: iconSize }) => (
-              <Symbol
-                glyph={glyph}
-                size={iconSize}
-                color={typeof iconColor === 'string' ? iconColor : textColor}
-                filled={glyphFilled}
-              />
-            )
-          : undefined
-      }
-      style={[fullWidth && styles.fullWidth, style]}
-      contentStyle={size === 'medium' ? styles.mediumButtonContent : undefined}
+    <View
+      style={[
+        styles.buttonOuter,
+        {
+          minHeight: height,
+          backgroundColor: bg,
+          borderColor,
+          borderWidth: variant === 'outlined' ? 1 : 0,
+        },
+        fullWidth && styles.fullWidth,
+        isDisabled && styles.disabled,
+        style,
+      ]}
     >
-      {label}
-    </Button>
+      <Pressable
+        onPress={onPress}
+        disabled={isDisabled}
+        android_ripple={{ color: `${fg}24`, foreground: true }}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityState={{ disabled: isDisabled, busy: loading }}
+        style={({ pressed }) => [
+          styles.buttonInner,
+          { minHeight: height, paddingHorizontal: px },
+          pressed && styles.pressed,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator size={iconSize} color={fg} />
+        ) : glyph ? (
+          <Symbol glyph={glyph} size={iconSize} color={fg} filled={glyphFilled} />
+        ) : null}
+        <Text numberOfLines={1} style={[textStyle, { color: fg }]}>
+          {label}
+        </Text>
+      </Pressable>
+    </View>
   );
-}
-
-export interface OrchIconButtonProps {
-  glyph: string;
-  onPress?: () => void;
-  accessibilityLabel: string;
-  variant?: 'standard' | 'filled' | 'tonal' | 'outlined';
-  size?: 'extra-small' | 'small' | 'medium';
-  selected?: boolean;
-  filled?: boolean;
-  disabled?: boolean;
-  loading?: boolean;
-  color?: string;
-  containerColor?: string;
-  iconSize?: number;
-  style?: StyleProp<ViewStyle>;
 }
 
 export function OrchIconButton({
@@ -139,52 +132,71 @@ export function OrchIconButton({
   containerColor,
   iconSize = 20,
   style,
-}: OrchIconButtonProps) {
+}: {
+  glyph: string;
+  onPress?: () => void;
+  accessibilityLabel: string;
+  variant?: 'standard' | 'filled' | 'tonal' | 'outlined';
+  size?: 'extra-small' | 'small' | 'medium';
+  selected?: boolean;
+  filled?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  color?: string;
+  containerColor?: string;
+  iconSize?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useOrchTheme();
+  const isDisabled = disabled || loading;
+
+  const boxSize = size === 'extra-small' ? 36 : size === 'small' ? 42 : 48;
   const resolvedContainer =
     containerColor ??
     (variant === 'filled'
       ? colors.primary
       : variant === 'tonal'
         ? colors.surfaceContainerHigh
-        : undefined);
+        : 'transparent');
   const resolvedIconColor =
-    color ??
-    (variant === 'filled'
-      ? colors.onPrimary
-      : colors.onSurface);
+    color ?? (variant === 'filled' ? colors.onPrimary : colors.onSurface);
 
   return (
-    <IconButton
-      mode={variant}
-      size={size}
-      selected={selected}
-      disabled={disabled}
-      loading={loading}
-      containerColor={resolvedContainer}
-      iconColor={resolvedIconColor}
-      aria-label={accessibilityLabel}
+    <Pressable
       onPress={onPress}
-      style={[styles.iconButtonReset, style]}
-      icon={({ color: iconColor }) => (
+      disabled={isDisabled}
+      hitSlop={6}
+      android_ripple={{ color: `${resolvedIconColor}28`, borderless: true }}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: isDisabled, busy: loading, selected }}
+      style={({ pressed }) => [
+        styles.iconButton,
+        {
+          width: boxSize,
+          height: boxSize,
+          borderRadius: boxSize / 2,
+          backgroundColor: resolvedContainer,
+          borderColor: variant === 'outlined' ? colors.outline : 'transparent',
+          borderWidth: variant === 'outlined' ? 1 : 0,
+        },
+        isDisabled && styles.disabled,
+        pressed && styles.pressed,
+        style,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator size={iconSize - 2} color={resolvedIconColor} />
+      ) : (
         <Symbol
           glyph={glyph}
           size={iconSize}
-          color={typeof iconColor === 'string' ? iconColor : resolvedIconColor}
+          color={resolvedIconColor}
           filled={filled || Boolean(selected)}
         />
       )}
-    />
+    </Pressable>
   );
-}
-
-export interface OrchIconGroupItemProps {
-  glyph: string;
-  accessibilityLabel: string;
-  onPress?: () => void;
-  active?: boolean;
-  disabled?: boolean;
-  color?: string;
 }
 
 export function OrchIconGroupItem({
@@ -194,25 +206,34 @@ export function OrchIconGroupItem({
   active = false,
   disabled = false,
   color,
-}: OrchIconGroupItemProps) {
+}: {
+  glyph: string;
+  accessibilityLabel: string;
+  onPress?: () => void;
+  active?: boolean;
+  disabled?: boolean;
+  color?: string;
+}) {
   const { colors } = useOrchTheme();
   const iconColor = color ?? (active ? colors.primary : colors.onSurfaceVariant);
 
   return (
-    <TouchableRipple
+    <Pressable
       onPress={onPress}
       disabled={disabled}
-      borderless
+      hitSlop={4}
+      android_ripple={{ color: `${colors.onSurface}24`, borderless: true }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={[
+      style={({ pressed }) => [
         styles.iconGroupItem,
         active && { backgroundColor: colors.surfaceContainerHighest },
-        disabled && styles.disabledOpacity,
+        disabled && styles.disabled,
+        pressed && styles.pressed,
       ]}
     >
       <Symbol glyph={glyph} size={20} color={iconColor} filled={active} />
-    </TouchableRipple>
+    </Pressable>
   );
 }
 
@@ -237,18 +258,6 @@ export function OrchIconGroup({
   );
 }
 
-export interface OrchActionChipProps {
-  label: string;
-  onPress?: () => void;
-  glyph?: string;
-  glyphColor?: string;
-  selected?: boolean;
-  disabled?: boolean;
-  compact?: boolean;
-  onClose?: () => void;
-  style?: StyleProp<ViewStyle>;
-}
-
 export function OrchActionChip({
   label,
   onPress,
@@ -256,56 +265,69 @@ export function OrchActionChip({
   glyphColor,
   selected = false,
   disabled = false,
+  loading = false,
   compact = false,
   onClose,
   style,
-}: OrchActionChipProps) {
+}: {
+  label: string;
+  onPress?: () => void;
+  glyph?: string;
+  glyphColor?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  compact?: boolean;
+  onClose?: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useOrchTheme();
+  const isDisabled = disabled || loading;
+  const fg = selected ? colors.primary : colors.onSurfaceVariant;
+
   return (
-    <Chip
-      mode={selected ? 'flat' : 'outlined'}
-      selected={selected}
-      disabled={disabled}
-      onPress={onPress}
-      onClose={onClose}
-      showSelectedCheck={false}
-      backgroundColor={selected ? colors.surfaceContainerHighest : colors.surfaceContainer}
-      selectedColor={selected ? colors.primary : colors.onSurface}
-      borderRadius={OrchShapes.extraExtraLarge}
+    <View
       style={[
-        compact && styles.compactChip,
+        styles.chipOuter,
         {
+          backgroundColor: selected
+            ? colors.surfaceContainerHighest
+            : colors.surfaceContainer,
           borderColor: selected ? 'transparent' : colors.outline,
         },
+        isDisabled && styles.disabled,
         style,
       ]}
-      textStyle={[
-        OrchTextStyles.labelMedium,
-        { color: colors.onSurface },
-      ]}
-      icon={
-        glyph
-          ? () => (
-              <Symbol
-                glyph={glyph}
-                size={16}
-                color={glyphColor ?? (selected ? colors.primary : colors.onSurfaceVariant)}
-              />
-            )
-          : undefined
-      }
     >
-      {label}
-    </Chip>
+      <Pressable
+        onPress={onPress}
+        disabled={isDisabled}
+        android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected, disabled: isDisabled, busy: loading }}
+        style={({ pressed }) => [
+          styles.chipInner,
+          compact && styles.compactChip,
+          pressed && styles.pressed,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator size={14} color={fg} />
+        ) : glyph ? (
+          <Symbol glyph={glyph} size={16} color={glyphColor ?? fg} />
+        ) : null}
+        <Text numberOfLines={1} style={[OrchTextStyles.labelMedium, { color: colors.onSurface }]}>
+          {label}
+        </Text>
+        {onClose ? (
+          <Pressable onPress={onClose} hitSlop={6} accessibilityLabel={`Remove ${label}`}>
+            <Symbol glyph={'\uE5CD'} size={15} color={colors.onSurfaceVariant} />
+          </Pressable>
+        ) : null}
+      </Pressable>
+    </View>
   );
-}
-
-export interface OrchFilterChipProps {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  glyph?: string;
-  style?: StyleProp<ViewStyle>;
 }
 
 export function OrchFilterChip({
@@ -314,51 +336,54 @@ export function OrchFilterChip({
   onPress,
   glyph,
   style,
-}: OrchFilterChipProps) {
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  glyph?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useOrchTheme();
   return (
-    <Chip
-      mode={selected ? 'flat' : 'outlined'}
-      selected={selected}
-      onPress={onPress}
-      showSelectedCheck={false}
-      backgroundColor={selected ? colors.surfaceContainerHighest : 'transparent'}
-      selectedColor={colors.primary}
-      borderRadius={OrchShapes.extraExtraLarge}
-      accessibilityRole="tab"
-      accessibilityState={{ selected }}
+    <View
       style={[
+        styles.chipOuter,
         {
+          backgroundColor: selected
+            ? colors.surfaceContainerHighest
+            : 'transparent',
           borderColor: selected ? 'transparent' : colors.outline,
         },
         style,
       ]}
-      textStyle={[
-        OrchTextStyles.labelMedium,
-        { color: selected ? colors.onSurface : colors.onSurfaceVariant },
-      ]}
-      icon={
-        glyph
-          ? () => (
-              <Symbol
-                glyph={glyph}
-                size={16}
-                color={selected ? colors.primary : colors.onSurfaceVariant}
-                filled={selected}
-              />
-            )
-          : undefined
-      }
     >
-      {label}
-    </Chip>
+      <Pressable
+        onPress={onPress}
+        android_ripple={{ color: `${colors.onSurface}1F`, foreground: true }}
+        accessibilityRole="tab"
+        accessibilityState={{ selected }}
+        style={({ pressed }) => [styles.chipInner, pressed && styles.pressed]}
+      >
+        {glyph ? (
+          <Symbol
+            glyph={glyph}
+            size={16}
+            color={selected ? colors.primary : colors.onSurfaceVariant}
+            filled={selected}
+          />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          style={[
+            OrchTextStyles.labelMedium,
+            { color: selected ? colors.onSurface : colors.onSurfaceVariant },
+          ]}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    </View>
   );
-}
-
-export interface SegmentedOption<T extends string> {
-  value: T;
-  label: string;
-  glyph?: string;
 }
 
 export function OrchSegmentedControl<T extends string>({
@@ -368,42 +393,73 @@ export function OrchSegmentedControl<T extends string>({
   style,
 }: {
   value: T;
-  options: readonly SegmentedOption<T>[];
+  options: readonly { value: T; label: string; glyph?: string }[];
   onChange: (next: T) => void;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { colors } = useOrchTheme();
   return (
-    <SegmentedButtons
-      value={value}
-      onValueChange={(next) => onChange(next as T)}
-      density="small"
-      style={style}
-      buttons={options.map((opt) => ({
-        value: opt.value,
-        label: opt.label,
-        icon: opt.glyph
-          ? ({ color }) => (
-              <Symbol
-                glyph={opt.glyph!}
-                size={16}
-                color={typeof color === 'string' ? color : undefined}
-              />
-            )
-          : undefined,
-      }))}
-    />
+    <View
+      style={[
+        styles.segmentedWrap,
+        {
+          backgroundColor: colors.surfaceContainerHigh,
+          borderColor: colors.outlineVariant,
+        },
+        style,
+      ]}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        const fg = active ? colors.onPrimaryContainer : colors.onSurfaceVariant;
+        return (
+          <Pressable
+            key={opt.value}
+            onPress={() => onChange(opt.value)}
+            android_ripple={{ color: `${colors.primary}22`, foreground: true }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            style={[
+              styles.segmentedBtn,
+              active && { backgroundColor: colors.primaryContainer },
+            ]}
+          >
+            {opt.glyph ? <Symbol glyph={opt.glyph} size={16} color={fg} /> : null}
+            <Text
+              numberOfLines={1}
+              style={[
+                OrchTextStyles.labelMedium,
+                { color: active ? colors.onSurface : colors.onSurfaceVariant },
+              ]}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  buttonOuter: {
+    borderRadius: OrchShapes.extraExtraLarge,
+    overflow: 'hidden',
+    alignSelf: 'flex-start',
+  },
   fullWidth: {
     width: '100%',
+    alignSelf: 'stretch',
   },
-  mediumButtonContent: {
-    height: 48,
+  buttonInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
-  iconButtonReset: {
-    margin: 0,
+  iconButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   iconGroup: {
     flexDirection: 'row',
@@ -413,16 +469,52 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   iconGroupItem: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  disabledOpacity: {
-    opacity: 0.45,
+  chipOuter: {
+    borderRadius: OrchShapes.extraExtraLarge,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  chipInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
   },
   compactChip: {
-    paddingVertical: 0,
+    minHeight: 30,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  segmentedWrap: {
+    flexDirection: 'row',
+    borderRadius: OrchShapes.extraExtraLarge,
+    borderWidth: 1,
+    padding: 3,
+    gap: 3,
+  },
+  segmentedBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 10,
+    borderRadius: OrchShapes.extraExtraLarge,
+    overflow: 'hidden',
+  },
+  disabled: {
+    opacity: 0.45,
+  },
+  pressed: {
+    opacity: 0.85,
   },
 });

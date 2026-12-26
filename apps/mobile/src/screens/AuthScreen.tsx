@@ -1,13 +1,17 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { Image } from 'expo-image';
-import { Button, Text } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OrchNotice } from '../components/Feedback';
-import { OrchCenteredLoader } from '../components/Progress';
 import { useAuthStore } from '../data/authStore';
 import { GoogleLogoIcon } from '../icons/BrandSvgs';
-import { OrchDimens, useOrchTheme } from '../theme/theme';
+import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 import { openExternalUri } from '../utils/formatting';
 
@@ -16,15 +20,7 @@ const ORCH_LOGO = require('../../assets/images/ic_orch_logo.png');
 export function AuthScreen() {
   const { colors } = useOrchTheme();
   const insets = useSafeAreaInsets();
-  const { loading, signingIn, error, signIn, clearError } = useAuthStore();
-
-  if (loading) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <OrchCenteredLoader />
-      </View>
-    );
-  }
+  const { signingIn, error, signIn, clearError } = useAuthStore();
 
   return (
     <View
@@ -71,20 +67,40 @@ export function AuthScreen() {
             />
           ) : null}
 
-          <Button
-            mode="filled"
-            size="medium"
-            shape="round"
-            loading={signingIn}
-            disabled={signingIn}
-            buttonColor={colors.inverseSurface}
-            textColor={colors.inverseOnSurface}
-            onPress={() => void signIn()}
-            icon={() => <GoogleLogoIcon size={18} />}
-            style={styles.signInBtn}
+          <View
+            style={[
+              styles.signInBtnWrap,
+              { backgroundColor: colors.inverseSurface },
+              signingIn && styles.disabled,
+            ]}
           >
-            {signingIn ? 'Signing in…' : 'Continue with Google'}
-          </Button>
+            <Pressable
+              onPress={() => void signIn()}
+              disabled={signingIn}
+              android_ripple={{ color: `${colors.inverseOnSurface}24`, foreground: true }}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              accessibilityState={{ disabled: signingIn, busy: signingIn }}
+              style={({ pressed }) => [
+                styles.signInBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              {signingIn ? (
+                <ActivityIndicator size={18} color={colors.inverseOnSurface} />
+              ) : (
+                <GoogleLogoIcon size={18} />
+              )}
+              <Text
+                style={[
+                  OrchTextStyles.labelLarge,
+                  { color: colors.inverseOnSurface },
+                ]}
+              >
+                {signingIn ? 'Signing in…' : 'Continue with Google'}
+              </Text>
+            </Pressable>
+          </View>
 
           <View style={styles.legalRow}>
             <Text style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}>
@@ -159,8 +175,24 @@ const styles = StyleSheet.create({
   footerBlock: {
     gap: 14,
   },
-  signInBtn: {
+  signInBtnWrap: {
     width: '100%',
+    borderRadius: OrchShapes.extraExtraLarge,
+    overflow: 'hidden',
+  },
+  signInBtn: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+  },
+  disabled: {
+    opacity: 0.65,
+  },
+  pressed: {
+    opacity: 0.85,
   },
   legalRow: {
     flexDirection: 'row',

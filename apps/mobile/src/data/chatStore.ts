@@ -15,15 +15,18 @@ import {
   toAttachmentInputs,
   type StagedAttachment,
 } from './attachmentUploader';
+import type { PendingSendMessage } from './chatRows';
 import { useDictationStore } from './dictationStore';
 import { useSessionStore } from './sessionStore';
 import { useWorkspaceFilesStore } from './workspaceFilesStore';
 
-const timelineEngine = new PureTimelineEngine();
+const MAX_CACHED_ENGINES = 20;
+const NEW_DRAFT_KEY = '__new__';
 
-let loadSeq = 0;
-let loadingThreadId: string | null = null;
-let pendingLoadEvents: UserEventDto[] = [];
+const engineCache = new Map<string, PureTimelineEngine>();
+const loadingThreads = new Set<string>();
+const pendingLoadEventsByThread = new Map<string, UserEventDto[]>();
+const threadLoadSeq = new Map<string, number>();
 
 export interface TimelineSnapshotState {
   threadId: string;
@@ -40,20 +43,58 @@ export interface TimelineSnapshotState {
   contextWindow: number;
 }
 
-function readEngineState(): TimelineSnapshotState {
+interface DraftContent {
+  text: string;
+  attachments: StagedAttachment[];
+}
+
+const EMPTY_TIMELINE: TimelineSnapshotState = {
+  threadId: '',
+  blocks: [],
+  activeRun: null,
+  pendingInteractions: [],
+  taskStatus: null,
+  promptTokens: 0,
+  cachedTokens: 0,
+  totalInputTokens: 0,
+  totalOutputTokens: 0,
+  totalReasoningTokens: 0,
+  totalCachedTokens: 0,
+  contextWindow: 0,
+};
+
+function getOrCreateEngine(threadId: string): PureTimelineEngine {
+  let engine = engineCache.get(threadId);
+  if (engine) {
+    engineCache.delete(threadId);
+    engineCache.set(threadId, engine);
+    return engine;
+  }
+  engine = new PureTimelineEngine();
+  engine.threadId = threadId;
+  engineCache.set(threadId, engine);
+  if (engineCache.size > MAX_CACHED_ENGINES) {
+    const oldestKey = engineCache.keys().next().value;
+    if (oldestKey) engineCache.delete(oldestKey);
+  }
+  return engine;
+}
+
+function readEngineState(engine: PureTimelineEngine | undefined): TimelineSnapshotState {
+  if (!engine) return EMPTY_TIMELINE;
   return {
-    threadId: timelineEngine.threadId,
-    blocks: [...timelineEngine.blocks],
-    activeRun: timelineEngine.activeRun,
-    pendingInteractions: [...timelineEngine.pendingInteractions],
-    taskStatus: timelineEngine.taskStatus,
-    promptTokens: timelineEngine.promptTokens,
-    cachedTokens: timelineEngine.cachedTokens,
-    totalInputTokens: timelineEngine.totalInputTokens,
-    totalOutputTokens: timelineEngine.totalOutputTokens,
-    totalReasoningTokens: timelineEngine.totalReasoningTokens,
-    totalCachedTokens: timelineEngine.totalCachedTokens,
-    contextWindow: timelineEngine.contextWindow,
+    threadId: engine.threadId,
+    blocks: [...engine.blocks],
+    activeRun: engine.activeRun,
+    pendingInteractions: [...engine.pendingInteractions],
+    taskStatus: engine.taskStatus,
+    promptTokens: engine.promptTokens,
+    cachedTokens: engine.cachedTokens,
+    totalInputTokens: engine.totalInputTokens,
+    totalOutputTokens: engine.totalOutputTokens,
+    totalReasoningTokens: engine.totalReasoningTokens,
+    totalCachedTokens: engine.totalCachedTokens,
+    contextWindow: engine.contextWindow,
   };
 }
 
@@ -65,6 +106,10 @@ function resolveContextWindow(modelId: string | null | undefined): number {
 
 function nextConversationKey(): string {
   return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function draftKeyFor(threadId: string | null): string {
+  return threadId || NEW_DRAFT_KEY;
 }
 
 export interface ChatState {
@@ -79,8 +124,11 @@ export interface ChatState {
   timeline: TimelineSnapshotState;
   promptText: string;
   attachments: StagedAttachment[];
+  draftsByThread: Record<string, DraftContent>;
   sendingPrompt: boolean;
+  pendingSend: PendingSendMessage | null;
   respondingInteractionId: string | null;
+  respondingDecision: ApprovalDecision | null;
 
   openThread(threadId: string, force?: boolean): Promise<void>;
   startNewChat(workspaceUri?: string | null): void;
@@ -117,74 +165,96 @@ export const useChatStore = create<ChatState>((set, get) => ({
   draftWorkspaceUri: null,
   draftModelId: null,
   draftThinkingLevel: null,
-  timeline: readEngineState(),
+  timeline: EMPTY_TIMELINE,
   promptText: '',
   attachments: [],
+  draftsByThread: {},
   sendingPrompt: false,
+  pendingSend: null,
   respondingInteractionId: null,
+  respondingDecision: null,
 
   async openThread(threadId, force = false) {
     const cleanId = threadId.trim();
     if (!cleanId) return;
+
     const prev = get();
     const sameThread = prev.activeThreadId === cleanId;
-    if (!force && sameThread && !prev.activeThreadLoading && !prev.activeThreadError) {
+    const cachedEngine = engineCache.get(cleanId);
+
+    if (!force && sameThread && !prev.activeThreadLoading && !prev.activeThreadError && cachedEngine) {
       return;
     }
 
     if (!sameThread) {
       void useDictationStore.getState().stop();
-      timelineEngine.clear();
     }
 
-    const requestSeq = ++loadSeq;
+    const prevDraftKey = draftKeyFor(prev.activeThreadId);
+    const nextDrafts = sameThread
+      ? prev.draftsByThread
+      : {
+          ...prev.draftsByThread,
+          [prevDraftKey]: {
+            text: prev.promptText,
+            attachments: prev.attachments,
+          },
+        };
+    const restoredDraft = sameThread
+      ? { text: prev.promptText, attachments: prev.attachments }
+      : (nextDrafts[cleanId] ?? { text: '', attachments: [] });
+
+    const reqSeq = (threadLoadSeq.get(cleanId) ?? 0) + 1;
+    threadLoadSeq.set(cleanId, reqSeq);
+    loadingThreads.add(cleanId);
+    pendingLoadEventsByThread.set(cleanId, []);
+
     const convKey = sameThread ? prev.conversationKey : nextConversationKey();
-    loadingThreadId = cleanId;
-    pendingLoadEvents = [];
 
     set({
       conversationKey: convKey,
       activeThreadId: cleanId,
       activeThreadLoading: true,
       activeThreadError: null,
-      runError: null,
-      ...(sameThread
-        ? {}
-        : {
-            timeline: readEngineState(),
-            attachments: [],
-            promptText: '',
-          }),
+      runError: sameThread ? prev.runError : null,
+      pendingSend: sameThread ? prev.pendingSend : null,
+      draftsByThread: nextDrafts,
+      promptText: restoredDraft.text,
+      attachments: restoredDraft.attachments,
+      timeline: readEngineState(cachedEngine),
     });
 
     try {
       const snapshot = await orchApi.getThread(cleanId);
-      if (loadSeq !== requestSeq || get().activeThreadId !== cleanId) {
+      if (threadLoadSeq.get(cleanId) !== reqSeq) {
         return;
       }
 
-      timelineEngine.loadSnapshot(snapshot);
-      timelineEngine.contextWindow = resolveContextWindow(snapshot.thread.modelId);
+      const engine = getOrCreateEngine(cleanId);
+      engine.loadSnapshot(snapshot);
+      engine.contextWindow = resolveContextWindow(snapshot.thread.modelId);
 
-      const buffered = pendingLoadEvents;
-      loadingThreadId = null;
-      pendingLoadEvents = [];
-
-      const initialRunError =
-        snapshot.activeRun?.status === 'failed'
-          ? snapshot.activeRun.errorMessage || 'Run failed'
-          : null;
-
-      useSessionStore.getState().upsertThread(snapshot.thread);
-      set({
-        activeThreadLoading: false,
-        activeThreadError: null,
-        runError: initialRunError,
-        timeline: readEngineState(),
-      });
+      const buffered = pendingLoadEventsByThread.get(cleanId) ?? [];
+      loadingThreads.delete(cleanId);
+      pendingLoadEventsByThread.delete(cleanId);
 
       for (const ev of buffered) {
-        get().applyStreamEvent(ev);
+        engine.applyEvent(ev);
+      }
+
+      useSessionStore.getState().upsertThread(snapshot.thread);
+
+      if (get().activeThreadId === cleanId) {
+        const latestRunError =
+          engine.activeRun?.status === 'failed'
+            ? engine.activeRun.errorMessage || 'Run failed'
+            : null;
+        set({
+          activeThreadLoading: false,
+          activeThreadError: null,
+          runError: latestRunError,
+          timeline: readEngineState(engine),
+        });
       }
 
       if (snapshot.thread.workspaceUri) {
@@ -193,27 +263,48 @@ export const useChatStore = create<ChatState>((set, get) => ({
           .loadWorkspaceIndex(snapshot.thread.workspaceUri);
       }
     } catch (err) {
-      if (loadSeq !== requestSeq || get().activeThreadId !== cleanId) {
+      if (threadLoadSeq.get(cleanId) !== reqSeq) {
         return;
       }
-      loadingThreadId = null;
-      pendingLoadEvents = [];
-      set({
-        activeThreadLoading: false,
-        activeThreadError:
-          err instanceof Error ? err.message : 'Failed to open thread',
-      });
+      const buffered = pendingLoadEventsByThread.get(cleanId) ?? [];
+      loadingThreads.delete(cleanId);
+      pendingLoadEventsByThread.delete(cleanId);
+
+      const existingEngine = engineCache.get(cleanId);
+      if (existingEngine) {
+        for (const ev of buffered) {
+          existingEngine.applyEvent(ev);
+        }
+      }
+
+      if (get().activeThreadId === cleanId) {
+        set({
+          activeThreadLoading: false,
+          timeline: readEngineState(existingEngine),
+          activeThreadError:
+            err instanceof Error ? err.message : 'Failed to open thread',
+        });
+      }
     }
   },
 
   startNewChat(workspaceUri) {
-    loadSeq += 1;
-    loadingThreadId = null;
-    pendingLoadEvents = [];
     void useDictationStore.getState().stop();
-    timelineEngine.clear();
 
+    const prev = get();
     const session = useSessionStore.getState();
+    const prevDraftKey = draftKeyFor(prev.activeThreadId);
+    const nextDrafts =
+      prev.activeThreadId != null
+        ? {
+            ...prev.draftsByThread,
+            [prevDraftKey]: {
+              text: prev.promptText,
+              attachments: prev.attachments,
+            },
+          }
+        : prev.draftsByThread;
+
     const resolvedWs =
       workspaceUri ??
       session.activeWorkspaceUri ??
@@ -226,10 +317,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeThreadLoading: false,
       activeThreadError: null,
       runError: null,
+      pendingSend: null,
       draftWorkspaceUri: resolvedWs,
       draftModelId: session.defaultModelId,
       draftThinkingLevel: session.thinkingEffort,
-      timeline: readEngineState(),
+      timeline: EMPTY_TIMELINE,
+      draftsByThread: nextDrafts,
+      promptText: '',
       attachments: [],
     });
 
@@ -247,10 +341,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async setThreadModelAndThinking(modelId, thinking) {
     const threadId = get().activeThreadId;
     const session = useSessionStore.getState();
-    await session.setDefaultPreferences(modelId, thinking);
 
     if (!threadId) {
       set({ draftModelId: modelId, draftThinkingLevel: thinking });
+      await session.setDefaultPreferences(modelId, thinking);
       return;
     }
 
@@ -259,9 +353,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         modelId,
         thinkingLevel: thinking,
       });
+      await session.setDefaultPreferences(modelId, thinking);
+      const engine = engineCache.get(threadId);
+      if (engine) {
+        engine.contextWindow = resolveContextWindow(updated.modelId);
+      }
       if (get().activeThreadId === threadId) {
-        timelineEngine.contextWindow = resolveContextWindow(updated.modelId);
-        set({ timeline: readEngineState() });
+        set({ timeline: readEngineState(engine) });
       }
       session.upsertThread(updated);
     } catch (err) {
@@ -318,6 +416,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const startConvKey = state.conversationKey;
     const expectedThreadId = state.activeThreadId;
     const attachmentInputs = toAttachmentInputs(pendingAttachments);
+    const optimisticSend: PendingSendMessage = {
+      key: `opt_${Date.now()}`,
+      text: text || 'See attached files.',
+      attachments: pendingAttachments,
+    };
 
     if (useDictationStore.getState().dictating) {
       void useDictationStore.getState().stop();
@@ -325,6 +428,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     set({
       sendingPrompt: true,
+      pendingSend: optimisticSend,
       promptText: '',
       attachments: [],
       activeThreadError: null,
@@ -350,17 +454,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
         });
         session.upsertThread(created);
 
+        threadId = created.id;
+        const engine = getOrCreateEngine(threadId);
+        engine.contextWindow = resolveContextWindow(created.modelId);
+
         if (get().conversationKey !== startConvKey) {
-          set({ sendingPrompt: false });
+          set({ sendingPrompt: false, pendingSend: null });
           return;
         }
-        threadId = created.id;
-        timelineEngine.threadId = threadId;
-        timelineEngine.contextWindow = resolveContextWindow(created.modelId);
-        set({ activeThreadId: threadId });
+        set({
+          activeThreadId: threadId,
+          timeline: readEngineState(engine),
+        });
       }
 
-      const activeRun = timelineEngine.activeRun;
+      const engine = getOrCreateEngine(threadId);
+      const activeRun = engine.activeRun;
       const running =
         activeRun != null &&
         (activeRun.status === 'running' ||
@@ -372,6 +481,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
           attachments: attachmentInputs.length > 0 ? attachmentInputs : undefined,
         });
         session.showSnackbar('Steering message queued');
+        if (get().conversationKey === startConvKey) {
+          set({ sendingPrompt: false, pendingSend: null });
+        }
       } else {
         const activeThread = useSessionStore
           .getState()
@@ -383,19 +495,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
           attachments: attachmentInputs.length > 0 ? attachmentInputs : undefined,
         });
 
+        engine.appendOptimisticRun(started.run, started.userBlock);
         if (get().conversationKey === startConvKey) {
-          timelineEngine.appendOptimisticRun(started.run, started.userBlock);
-          set({ timeline: readEngineState() });
+          set({
+            sendingPrompt: false,
+            pendingSend: null,
+            timeline: readEngineState(engine),
+          });
         }
-      }
-
-      if (get().conversationKey === startConvKey) {
-        set({ sendingPrompt: false });
       }
     } catch (err) {
       if (get().conversationKey === startConvKey) {
         set((s) => ({
           sendingPrompt: false,
+          pendingSend: null,
           promptText: s.promptText || text,
           attachments:
             s.attachments.length > 0 ? s.attachments : pendingAttachments,
@@ -407,7 +520,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async cancelActiveRun() {
-    const run = timelineEngine.activeRun;
+    const threadId = get().activeThreadId;
+    if (!threadId) return;
+    const run = engineCache.get(threadId)?.activeRun;
     if (!run) return;
     try {
       await orchApi.cancelRun(run.id);
@@ -421,12 +536,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async respondInteraction(interactionId, payload) {
-    set({ respondingInteractionId: interactionId });
+    set({
+      respondingInteractionId: interactionId,
+      respondingDecision: payload.decision ?? null,
+    });
     try {
       await orchApi.respondInteraction(interactionId, payload);
-      set({ respondingInteractionId: null });
+      set({ respondingInteractionId: null, respondingDecision: null });
     } catch (err) {
-      set({ respondingInteractionId: null });
+      set({ respondingInteractionId: null, respondingDecision: null });
       useSessionStore
         .getState()
         .showSnackbar(
@@ -439,6 +557,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async deleteThread(threadId) {
     try {
       await orchApi.deleteThread(threadId);
+      engineCache.delete(threadId);
       useSessionStore.getState().removeThread(threadId);
       get().clearIfActiveThread(threadId);
     } catch (err) {
@@ -469,27 +588,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const targetThreadId = userEventThreadId(ev);
     if (!targetThreadId) return;
 
-    if (loadingThreadId && targetThreadId === loadingThreadId) {
-      pendingLoadEvents.push(ev);
+    if (loadingThreads.has(targetThreadId)) {
+      const queue = pendingLoadEventsByThread.get(targetThreadId) ?? [];
+      queue.push(ev);
+      pendingLoadEventsByThread.set(targetThreadId, queue);
       return;
     }
 
-    if (targetThreadId !== timelineEngine.threadId) {
+    const engine = engineCache.get(targetThreadId);
+    if (!engine) {
       return;
     }
 
-    const applied = timelineEngine.applyEvent(ev);
+    const applied = engine.applyEvent(ev);
     if (!applied) return;
 
-    const snapshot = readEngineState();
-    let nextRunError = get().runError;
-    if (ev.type === 'run_started') {
-      nextRunError = null;
-    } else if (ev.type === 'run_finished' && ev.run.status === 'failed') {
-      nextRunError = ev.run.errorMessage || 'Run failed';
+    const snapshot = readEngineState(engine);
+    if (get().activeThreadId === targetThreadId) {
+      let nextRunError = get().runError;
+      if (ev.type === 'run_started') {
+        nextRunError = null;
+      } else if (ev.type === 'run_finished' && ev.run.status === 'failed') {
+        nextRunError = ev.run.errorMessage || 'Run failed';
+      }
+      set({ timeline: snapshot, runError: nextRunError });
     }
-
-    set({ timeline: snapshot, runError: nextRunError });
 
     useSessionStore.getState().patchThread(targetThreadId, (t) => ({
       ...t,
@@ -506,40 +629,48 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   clearIfActiveThread(threadId) {
+    engineCache.delete(threadId);
+    loadingThreads.delete(threadId);
+    pendingLoadEventsByThread.delete(threadId);
+    threadLoadSeq.delete(threadId);
     if (get().activeThreadId !== threadId) return;
-    loadSeq += 1;
-    loadingThreadId = null;
-    pendingLoadEvents = [];
-    timelineEngine.clear();
-    set({
-      conversationKey: nextConversationKey(),
-      activeThreadId: null,
-      activeThreadLoading: false,
-      activeThreadError: null,
-      runError: null,
-      timeline: readEngineState(),
+    set((s) => {
+      const { [threadId]: _, ...restDrafts } = s.draftsByThread;
+      return {
+        conversationKey: nextConversationKey(),
+        activeThreadId: null,
+        activeThreadLoading: false,
+        activeThreadError: null,
+        runError: null,
+        pendingSend: null,
+        draftsByThread: restDrafts,
+        timeline: EMPTY_TIMELINE,
+      };
     });
   },
 
   reset() {
-    loadSeq += 1;
-    loadingThreadId = null;
-    pendingLoadEvents = [];
-    timelineEngine.clear();
+    engineCache.clear();
+    loadingThreads.clear();
+    pendingLoadEventsByThread.clear();
+    threadLoadSeq.clear();
     set({
       conversationKey: nextConversationKey(),
       activeThreadId: null,
       activeThreadLoading: false,
       activeThreadError: null,
       runError: null,
+      pendingSend: null,
       draftWorkspaceUri: null,
       draftModelId: null,
       draftThinkingLevel: null,
-      timeline: readEngineState(),
+      timeline: EMPTY_TIMELINE,
+      draftsByThread: {},
       promptText: '',
       attachments: [],
       sendingPrompt: false,
       respondingInteractionId: null,
+      respondingDecision: null,
     });
   },
 }));

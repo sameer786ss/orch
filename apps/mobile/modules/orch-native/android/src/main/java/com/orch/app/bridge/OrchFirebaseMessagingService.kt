@@ -245,7 +245,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
     }
     return PendingIntent.getBroadcast(
       this,
-      notifId * 31 + salt,
+      ("$interactionId:$decision:$salt").hashCode(),
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -266,33 +266,84 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
     }
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-    return PendingIntent.getBroadcast(this, notifId * 31 + 3, intent, flags)
+    return PendingIntent.getBroadcast(this, ("reply:$interactionId").hashCode(), intent, flags)
   }
 }
 
 object OrchNativeEventBus {
-  @Volatile
-  var onOpenThread: ((String) -> Unit)? = null
+  private var pendingThreadId: String? = null
+  private var pendingFcmToken: String? = null
+  private var pendingInstallStatus: Pair<Boolean, String?>? = null
 
   @Volatile
-  var onFcmToken: ((String) -> Unit)? = null
+  private var openThreadHandler: ((String) -> Unit)? = null
 
   @Volatile
-  var onInstallStatus: ((Boolean, String?) -> Unit)? = null
+  private var fcmTokenHandler: ((String) -> Unit)? = null
 
+  @Volatile
+  private var installStatusHandler: ((Boolean, String?) -> Unit)? = null
+
+  @Synchronized
+  fun bind(
+    onOpenThread: (String) -> Unit,
+    onFcmToken: (String) -> Unit,
+    onInstallStatus: (Boolean, String?) -> Unit,
+  ) {
+    openThreadHandler = onOpenThread
+    fcmTokenHandler = onFcmToken
+    installStatusHandler = onInstallStatus
+
+    pendingThreadId?.let {
+      pendingThreadId = null
+      onOpenThread(it)
+    }
+    pendingFcmToken?.let {
+      pendingFcmToken = null
+      onFcmToken(it)
+    }
+    pendingInstallStatus?.let { (success, error) ->
+      pendingInstallStatus = null
+      onInstallStatus(success, error)
+    }
+  }
+
+  @Synchronized
+  fun unbind() {
+    openThreadHandler = null
+    fcmTokenHandler = null
+    installStatusHandler = null
+  }
+
+  @Synchronized
   fun emitOpenThread(threadId: String) {
-    if (threadId.isNotEmpty()) {
-      onOpenThread?.invoke(threadId)
+    if (threadId.isEmpty()) return
+    val handler = openThreadHandler
+    if (handler != null) {
+      handler(threadId)
+    } else {
+      pendingThreadId = threadId
     }
   }
 
+  @Synchronized
   fun emitFcmToken(token: String) {
-    if (token.isNotEmpty()) {
-      onFcmToken?.invoke(token)
+    if (token.isEmpty()) return
+    val handler = fcmTokenHandler
+    if (handler != null) {
+      handler(token)
+    } else {
+      pendingFcmToken = token
     }
   }
 
+  @Synchronized
   fun emitInstallStatus(success: Boolean, error: String?) {
-    onInstallStatus?.invoke(success, error)
+    val handler = installStatusHandler
+    if (handler != null) {
+      handler(success, error)
+    } else {
+      pendingInstallStatus = success to error
+    }
   }
 }

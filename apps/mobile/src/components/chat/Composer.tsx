@@ -1,36 +1,96 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   TextInput,
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Surface, Text } from 'react-native-paper';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import {
   basenameOfPath,
   searchFileNames,
 } from '@orch/api-client/pure';
-import { OrchIconButton } from '../Actions';
-import { OrchNotice } from '../Feedback';
 import type { StagedAttachment } from '../../data/attachmentUploader';
-import { useDictationStore } from '../../data/dictationStore';
+import {
+  DICTATION_BAR_COUNT,
+  subscribeDictationLevels,
+  useDictationStore,
+} from '../../data/dictationStore';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
+import { OrchIconButton } from '../Actions';
+import { OrchNotice } from '../Feedback';
 
-function extractMentionQuery(text: string): string | null {
-  const m = text.match(/(?:^|\s)@([^\s@]*)$/);
-  return m ? (m[1] ?? '') : null;
+export interface MentionMatch {
+  query: string;
+  start: number;
+  end: number;
 }
+
+function extractMentionAtCursor(text: string, cursor: number): MentionMatch | null {
+  const safeCursor = Math.max(0, Math.min(text.length, cursor));
+  const before = text.slice(0, safeCursor);
+  const m = before.match(/(?:^|\s)(@([^\s@]*))$/);
+  if (!m || m[1] == null) return null;
+  const fullToken = m[1];
+  const start = safeCursor - fullToken.length;
+  return {
+    query: m[2] ?? '',
+    start,
+    end: safeCursor,
+  };
+}
+
+const WaveformBar = React.memo(function WaveformBar({
+  index,
+  levelsSv,
+  color,
+}: {
+  index: number;
+  levelsSv: SharedValue<number[]>;
+  color: string;
+}) {
+  const animStyle = useAnimatedStyle(() => {
+    const lvl = levelsSv.value[index] ?? 0.08;
+    const h = Math.max(4, Math.min(22, Math.round(lvl * 22)));
+    return { height: h };
+  });
+
+  return (
+    <Animated.View
+      style={[
+        styles.waveBar,
+        { backgroundColor: color },
+        animStyle,
+      ]}
+    />
+  );
+});
 
 function DictationWaveformBar({ onStop }: { onStop: () => void }) {
   const { colors } = useOrchTheme();
   const dictating = useDictationStore((s) => s.dictating);
-  const levels = useDictationStore((s) => s.levels);
+  const levelsSv = useSharedValue<number[]>(
+    new Array<number>(DICTATION_BAR_COUNT).fill(0.08),
+  );
+
+  useEffect(() => {
+    if (!dictating) return;
+    return subscribeDictationLevels((next) => {
+      levelsSv.value = next;
+    });
+  }, [dictating, levelsSv]);
 
   if (!dictating) return null;
 
@@ -43,16 +103,12 @@ function DictationWaveformBar({ onStop }: { onStop: () => void }) {
     >
       <Symbol glyph={Symbols.Mic} size={17} color={colors.primary} />
       <View style={styles.waveform}>
-        {levels.map((lvl, idx) => (
-          <View
+        {Array.from({ length: DICTATION_BAR_COUNT }, (_, idx) => (
+          <WaveformBar
             key={idx}
-            style={[
-              styles.waveBar,
-              {
-                height: Math.max(4, Math.min(22, Math.round(lvl * 22))),
-                backgroundColor: colors.primary,
-              },
-            ]}
+            index={idx}
+            levelsSv={levelsSv}
+            color={colors.primary}
           />
         ))}
       </View>
@@ -80,6 +136,7 @@ export function Composer({
   onStopRun,
   onOpenModelSheet,
   modelLabel,
+  thinkingLabel,
   running,
   sending,
   onToggleDictation,
@@ -95,23 +152,29 @@ export function Composer({
   onStopRun: () => void;
   onOpenModelSheet: () => void;
   modelLabel: string;
+  thinkingLabel?: string;
   running: boolean;
   sending: boolean;
   onToggleDictation: () => void;
   indexedFilePaths: string[];
-  onInsertMention: (filePath: string) => void;
+  onInsertMention: (filePath: string, range: { start: number; end: number }) => void;
 }) {
   const { colors } = useOrchTheme();
   const dictating = useDictationStore((s) => s.dictating);
   const dictationConnecting = useDictationStore((s) => s.connecting);
   const dictationError = useDictationStore((s) => s.error);
+  const permissionBlocked = useDictationStore((s) => s.permissionBlocked);
   const clearDictationError = useDictationStore((s) => s.clearError);
+  const [cursorPos, setCursorPos] = useState(text.length);
 
-  const mentionQuery = useMemo(() => extractMentionQuery(text), [text]);
+  const mentionMatch = useMemo(
+    () => extractMentionAtCursor(text, cursorPos),
+    [text, cursorPos],
+  );
   const mentionSuggestions = useMemo(() => {
-    if (mentionQuery == null || indexedFilePaths.length === 0) return [];
-    return searchFileNames(indexedFilePaths, mentionQuery, 8);
-  }, [mentionQuery, indexedFilePaths]);
+    if (!mentionMatch || indexedFilePaths.length === 0) return [];
+    return searchFileNames(indexedFilePaths, mentionMatch.query, 8);
+  }, [mentionMatch, indexedFilePaths]);
 
   const canSend =
     (text.trim().length > 0 || attachments.length > 0) && !sending;
@@ -122,20 +185,25 @@ export function Composer({
         <OrchNotice
           message={dictationError}
           tone="error"
-          actionLabel="Dismiss"
-          onAction={clearDictationError}
+          actionLabel={permissionBlocked ? 'Settings' : 'Dismiss'}
+          onAction={() => {
+            if (permissionBlocked) {
+              void Linking.openSettings();
+            }
+            clearDictationError();
+          }}
           style={styles.errBanner}
         />
       ) : null}
 
-      {mentionSuggestions.length > 0 ? (
-        <Surface
-          elevation={2}
-          backgroundColor={colors.surfaceContainerHigh}
-          borderRadius={OrchShapes.large}
+      {mentionSuggestions.length > 0 && mentionMatch ? (
+        <View
           style={[
             styles.mentionPopup,
-            { borderColor: colors.outlineVariant },
+            {
+              backgroundColor: colors.surfaceContainerHigh,
+              borderColor: colors.outlineVariant,
+            },
           ]}
         >
           <ScrollView
@@ -147,8 +215,12 @@ export function Composer({
                 key={filePath}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  onInsertMention(filePath);
+                  onInsertMention(filePath, {
+                    start: mentionMatch.start,
+                    end: mentionMatch.end,
+                  });
                 }}
+                android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
                 style={styles.mentionRow}
               >
                 <FileIcon name={basenameOfPath(filePath)} size={17} />
@@ -164,7 +236,7 @@ export function Composer({
               </Pressable>
             ))}
           </ScrollView>
-        </Surface>
+        </View>
       ) : null}
 
       <View
@@ -212,6 +284,7 @@ export function Composer({
                 <Pressable
                   onPress={() => onRemoveAttachment(att.id)}
                   hitSlop={6}
+                  accessibilityRole="button"
                   accessibilityLabel={`Remove ${att.name}`}
                 >
                   <Symbol
@@ -227,7 +300,13 @@ export function Composer({
 
         <TextInput
           value={text}
-          onChangeText={onChangeText}
+          onChangeText={(next) => {
+            onChangeText(next);
+            if (cursorPos > next.length) {
+              setCursorPos(next.length);
+            }
+          }}
+          onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
           placeholder={
             dictating
               ? 'Listening…'
@@ -263,6 +342,9 @@ export function Composer({
                 void Haptics.selectionAsync();
                 onOpenModelSheet();
               }}
+              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
+              accessibilityRole="button"
+              accessibilityLabel={`Model ${modelLabel}`}
               style={[
                 styles.modelPill,
                 { backgroundColor: colors.surfaceContainerHighest },
@@ -272,11 +354,21 @@ export function Composer({
                 numberOfLines={1}
                 style={[
                   OrchTextStyles.labelSmall,
-                  { color: colors.onSurfaceVariant, maxWidth: 160 },
+                  { color: colors.onSurfaceVariant, maxWidth: 150 },
                 ]}
               >
                 {modelLabel}
               </Text>
+              {thinkingLabel ? (
+                <Text
+                  style={[
+                    OrchTextStyles.labelSmall,
+                    { color: colors.primary },
+                  ]}
+                >
+                  · {thinkingLabel}
+                </Text>
+              ) : null}
               <Symbol
                 glyph={Symbols.ExpandMore}
                 size={15}
@@ -291,7 +383,9 @@ export function Composer({
                 glyph={Symbols.Mic}
                 size="extra-small"
                 loading={dictationConnecting}
-                accessibilityLabel="Voice dictation"
+                accessibilityLabel={
+                  dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
+                }
                 onPress={() => {
                   void Haptics.selectionAsync();
                   onToggleDictation();
@@ -349,6 +443,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     maxHeight: 190,
     overflow: 'hidden',
+    elevation: 4,
   },
   mentionScroll: {
     paddingVertical: 4,
@@ -358,7 +453,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
   pill: {
     borderRadius: OrchShapes.extraLarge,
@@ -437,7 +532,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: OrchShapes.extraExtraLarge,
+    overflow: 'hidden',
   },
 });

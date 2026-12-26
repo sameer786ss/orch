@@ -1,27 +1,25 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { Surface, Text } from 'react-native-paper';
 import {
   formatDurationSeconds,
   formatTokens,
 } from '@orch/api-client/pure';
-import { OrchCopyButton } from '../CopyButton';
-import { useNowMillis } from '../HomeChrome';
-import { OrchRunStatusIndicator } from '../Progress';
-import { OrchExpandable } from '../ScreenLayout';
 import {
   MAX_WORKED_FILE_CHIPS,
   USER_MESSAGE_COLLAPSED_LINES,
   type ChangedFileChip,
   type ChatRow,
   type CompactionBlockDto,
-  type UserBlockDto,
 } from '../../data/chatRows';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
+import { OrchCopyButton } from '../CopyButton';
+import { useNowMillis } from '../HomeChrome';
+import { OrchRunStatusIndicator } from '../Progress';
+import { OrchExpandable } from '../ScreenLayout';
 import { ChatMarkdown } from './ChatMarkdown';
 
 function formatMessageClock(ms: number): string {
@@ -42,31 +40,30 @@ function LiveElapsed({ startedAt }: { startedAt: number }) {
   );
 }
 
-export const UserMessageRow = React.memo(function UserMessageRow({
-  block,
+const UserBubble = React.memo(function UserBubble({
+  text,
+  attachments,
+  pending = false,
   onOpenAttachment,
 }: {
-  block: UserBlockDto;
-  onOpenAttachment: (params: {
-    name: string;
-    mime: string;
-    dataUrl: string;
-  }) => void;
+  text: string;
+  attachments: Array<{ name: string; mime: string; uri: string }>;
+  pending?: boolean;
+  onOpenAttachment?: (params: { name: string; mime: string; uri: string }) => void;
 }) {
   const { colors } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
-  const lines = (block.text || '').split('\n');
+  const lines = (text || '').split('\n');
   const needsCollapse =
-    lines.length > USER_MESSAGE_COLLAPSED_LINES || (block.text?.length ?? 0) > 420;
-  const attachments = block.attachments ?? [];
+    lines.length > USER_MESSAGE_COLLAPSED_LINES || (text?.length ?? 0) > 420;
 
   return (
-    <View style={styles.userOuter}>
-      <Surface
-        elevation={0}
-        backgroundColor={colors.surfaceContainerHigh}
-        borderRadius={OrchShapes.extraLarge}
-        style={styles.userBubble}
+    <View style={[styles.userOuter, pending && styles.optimisticFade]}>
+      <View
+        style={[
+          styles.userBubble,
+          { backgroundColor: colors.surfaceContainerHigh },
+        ]}
       >
         {attachments.length > 0 ? (
           <View style={styles.userAttachments}>
@@ -75,7 +72,9 @@ export const UserMessageRow = React.memo(function UserMessageRow({
               return (
                 <Pressable
                   key={`${att.name}:${idx}`}
-                  onPress={() => onOpenAttachment(att)}
+                  disabled={!onOpenAttachment}
+                  onPress={() => onOpenAttachment?.(att)}
+                  android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
                   style={[
                     styles.attChip,
                     { backgroundColor: colors.surfaceContainerHighest },
@@ -83,7 +82,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
                 >
                   {isImg ? (
                     <Image
-                      source={{ uri: att.dataUrl }}
+                      source={{ uri: att.uri }}
                       contentFit="cover"
                       style={styles.attThumb}
                     />
@@ -102,7 +101,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
           </View>
         ) : null}
 
-        {block.text?.trim() ? (
+        {text.trim() ? (
           <>
             <Text
               selectable
@@ -111,7 +110,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
               }
               style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
             >
-              {block.text}
+              {text}
             </Text>
             {needsCollapse ? (
               <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={6}>
@@ -122,12 +121,12 @@ export const UserMessageRow = React.memo(function UserMessageRow({
             ) : null}
           </>
         ) : null}
-      </Surface>
+      </View>
     </View>
   );
 });
 
-export const WorkSummaryRow = React.memo(function WorkSummaryRow({
+const WorkSummaryRow = React.memo(function WorkSummaryRow({
   runId,
   blockId,
   startedAt,
@@ -162,6 +161,7 @@ export const WorkSummaryRow = React.memo(function WorkSummaryRow({
     <View style={styles.workWrap}>
       <Pressable
         onPress={() => onOpenWorkPanel(runId, blockId)}
+        android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
         style={({ pressed }) => [
           styles.workTrigger,
           pressed && { opacity: 0.78 },
@@ -197,6 +197,7 @@ export const WorkSummaryRow = React.memo(function WorkSummaryRow({
             <Pressable
               key={f.fullPath}
               onPress={() => onOpenFile(f.fullPath, f.label)}
+              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
               style={[
                 styles.changedFileChip,
                 {
@@ -217,6 +218,7 @@ export const WorkSummaryRow = React.memo(function WorkSummaryRow({
           {overflowCount > 0 ? (
             <Pressable
               onPress={() => onOpenWorkPanel(runId, blockId)}
+              android_ripple={{ color: `${colors.onSurface}18`, foreground: true }}
               style={[
                 styles.changedFileChip,
                 {
@@ -238,7 +240,7 @@ export const WorkSummaryRow = React.memo(function WorkSummaryRow({
   );
 });
 
-export const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
+const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
   block,
 }: {
   block: CompactionBlockDto;
@@ -251,16 +253,22 @@ export const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
     block.tokensAfter != null ? formatTokens(block.tokensAfter) : '…';
 
   return (
-    <Surface
-      elevation={0}
-      backgroundColor={colors.surfaceContainer}
-      borderRadius={OrchShapes.medium}
-      style={[styles.compactionCard, { borderColor: colors.outlineVariant }]}
+    <View
+      style={[
+        styles.compactionCard,
+        {
+          backgroundColor: colors.surfaceContainer,
+          borderColor: colors.outlineVariant,
+        },
+      ]}
     >
       <Pressable
         onPress={() => {
           if (block.summary) setExpanded((e) => !e);
         }}
+        android_ripple={
+          block.summary ? { color: `${colors.onSurface}18`, foreground: true } : undefined
+        }
         style={styles.compactionHeader}
       >
         <OrchRunStatusIndicator
@@ -295,17 +303,19 @@ export const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
           <ChatMarkdown markdown={block.summary ?? ''} />
         </View>
       </OrchExpandable>
-    </Surface>
+    </View>
   );
 });
 
 export const ChatRowRenderer = React.memo(function ChatRowRenderer({
   row,
+  workspaceUri,
   onOpenWorkPanel,
   onOpenWorkspaceFile,
   onOpenUserAttachment,
 }: {
   row: ChatRow;
+  workspaceUri: string | null;
   onOpenWorkPanel: (runId: string, blockId: string) => void;
   onOpenWorkspaceFile: (fullPath: string, title: string) => void;
   onOpenUserAttachment: (att: {
@@ -319,9 +329,32 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
   switch (row.type) {
     case 'user':
       return (
-        <UserMessageRow
-          block={row.block}
-          onOpenAttachment={onOpenUserAttachment}
+        <UserBubble
+          text={row.block.text || ''}
+          attachments={(row.block.attachments ?? []).map((a) => ({
+            name: a.name,
+            mime: a.mime,
+            uri: a.dataUrl,
+          }))}
+          onOpenAttachment={(att) =>
+            onOpenUserAttachment({
+              name: att.name,
+              mime: att.mime,
+              dataUrl: att.uri,
+            })
+          }
+        />
+      );
+    case 'optimistic_user':
+      return (
+        <UserBubble
+          text={row.text}
+          attachments={row.attachments.map((a) => ({
+            name: a.name,
+            mime: a.mime,
+            uri: a.uri,
+          }))}
+          pending
         />
       );
     case 'work':
@@ -343,7 +376,11 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
     case 'bot':
       return (
         <View style={styles.botWrap}>
-          <ChatMarkdown markdown={row.block.text} />
+          <ChatMarkdown
+            markdown={row.text}
+            workspaceUri={workspaceUri}
+            onOpenWorkspaceFile={onOpenWorkspaceFile}
+          />
         </View>
       );
     case 'pending':
@@ -365,20 +402,24 @@ export const ChatRowRenderer = React.memo(function ChatRowRenderer({
           </Text>
         </View>
       );
-    case 'copy':
+    case 'copy': {
+      const clock = formatMessageClock(row.timestampMs);
       return (
         <View style={styles.copyRow}>
           <OrchCopyButton
             text={row.turnText}
             accessibilityLabel="Copy response"
           />
-          <Text
-            style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}
-          >
-            {formatMessageClock(row.timestampMs)}
-          </Text>
+          {clock ? (
+            <Text
+              style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}
+            >
+              {clock}
+            </Text>
+          ) : null}
         </View>
       );
+    }
   }
 });
 
@@ -387,6 +428,9 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingHorizontal: OrchDimens.PageGutter,
     marginVertical: 6,
+  },
+  optimisticFade: {
+    opacity: 0.78,
   },
   userBubble: {
     maxWidth: '88%',
@@ -408,6 +452,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: OrchShapes.small,
     maxWidth: 200,
+    overflow: 'hidden',
   },
   attThumb: {
     width: 24,
@@ -424,6 +469,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingVertical: 4,
+    borderRadius: OrchShapes.small,
+    overflow: 'hidden',
   },
   workLabel: {
     flex: 1,
@@ -443,6 +490,7 @@ const styles = StyleSheet.create({
     borderRadius: OrchShapes.small,
     borderWidth: 1,
     maxWidth: 190,
+    overflow: 'hidden',
   },
   compactionCard: {
     marginHorizontal: OrchDimens.PageGutter,
@@ -451,6 +499,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 8,
+    overflow: 'hidden',
   },
   compactionHeader: {
     flexDirection: 'row',

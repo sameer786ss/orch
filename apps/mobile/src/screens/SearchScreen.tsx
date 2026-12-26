@@ -1,34 +1,28 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FlashList } from '@shopify/flash-list';
+import type { ThreadSummaryDto } from '@orch/api-client';
 import { OrchSearchField } from '../components/Fields';
 import { OrchEmptyState } from '../components/Feedback';
 import { useNowMillis } from '../components/HomeChrome';
-import {
-  RunActionSheets,
-  RunRowItem,
-  useRunRowActions,
-} from '../components/RunList';
+import { confirmDeleteThread, RunRowItem } from '../components/RunList';
 import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { useChatStore } from '../data/chatStore';
 import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
+import type { RootStackParamList } from '../navigation/types';
 import { OrchDimens } from '../theme/theme';
 
-export function SearchScreen({
-  onBack,
-  onOpenThread,
-}: {
-  onBack: () => void;
-  onOpenThread: (threadId: string) => void;
-}) {
+export function SearchScreen() {
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const threads = useSessionStore((s) => s.threads);
   const deleteThread = useChatStore((s) => s.deleteThread);
-  const renameThread = useChatStore((s) => s.renameThread);
 
   const [query, setQuery] = useState('');
   const nowMs = useNowMillis(true, 30_000);
-  const { actionState, setActionState, openActions, requestDelete } =
-    useRunRowActions();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -40,8 +34,29 @@ export function SearchScreen({
     });
   }, [threads, query]);
 
+  const handleLongPress = useCallback(
+    (thread: ThreadSummaryDto) => {
+      navigation.navigate('RunActionsSheet', { thread });
+    },
+    [navigation],
+  );
+
+  const handleRequestDelete = useCallback(
+    (thread: ThreadSummaryDto) => {
+      confirmDeleteThread(thread, (target) => {
+        void deleteThread(target.id);
+      });
+    },
+    [deleteThread],
+  );
+
   return (
-    <OrchScaffold topBar={<OrchTopBar title="Search" onBack={onBack} />}>
+    <OrchScaffold
+      applyBottomInset
+      topBar={
+        <OrchTopBar title="Search" onBack={() => navigation.goBack()} />
+      }
+    >
       <View style={styles.searchWrap}>
         <OrchSearchField
           value={query}
@@ -51,7 +66,7 @@ export function SearchScreen({
         />
       </View>
 
-      <FlatList
+      <FlashList
         data={filtered}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
@@ -60,9 +75,9 @@ export function SearchScreen({
             thread={item}
             nowMs={nowMs}
             searchQuery={query}
-            onPress={() => onOpenThread(item.id)}
-            onLongPress={openActions}
-            onRequestDelete={requestDelete}
+            onPress={() => navigation.navigate('Chat', { threadId: item.id })}
+            onLongPress={handleLongPress}
+            onRequestDelete={handleRequestDelete}
           />
         )}
         ListEmptyComponent={
@@ -76,16 +91,7 @@ export function SearchScreen({
             }
           />
         }
-        contentContainerStyle={
-          filtered.length === 0 ? styles.emptyContainer : styles.listContent
-        }
-      />
-
-      <RunActionSheets
-        state={actionState}
-        onChangeState={setActionState}
-        onRename={(thread, title) => void renameThread(thread.id, title)}
-        onDelete={(thread) => void deleteThread(thread.id)}
+        contentContainerStyle={styles.listContent}
       />
     </OrchScaffold>
   );
@@ -98,8 +104,5 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: OrchDimens.ListBottom,
-  },
-  emptyContainer: {
-    flexGrow: 1,
   },
 });

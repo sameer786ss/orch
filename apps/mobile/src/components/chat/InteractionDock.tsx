@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { StyleSheet, Text, View } from 'react-native';
 import type { ApprovalDecision, InteractionDto } from '@orch/api-client';
 import { approvalOptionsForCommand } from '@orch/api-client/pure';
-import { OrchActionChip, OrchButton } from '../Actions';
-import { OrchField } from '../Fields';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
+import { OrchActionChip, OrchButton } from '../Actions';
+import { OrchField } from '../Fields';
 
 export function InteractionDock({
   interactions,
   workspaceLabel,
   respondingId,
+  respondingDecision,
   onRespond,
 }: {
   interactions: InteractionDto[];
   workspaceLabel: string;
   respondingId: string | null;
+  respondingDecision: ApprovalDecision | null;
   onRespond: (
     interactionId: string,
     payload: { decision?: ApprovalDecision; answer?: string },
@@ -25,23 +26,28 @@ export function InteractionDock({
 }) {
   const { colors } = useOrchTheme();
   const [answerText, setAnswerText] = useState('');
+  const [pendingOption, setPendingOption] = useState<string | null>(null);
   const current = interactions[0];
 
   useEffect(() => {
     setAnswerText('');
+    setPendingOption(null);
   }, [current?.id]);
 
   if (!current) return null;
   const busy = respondingId === current.id;
 
-  const submitAnswer = async (text: string) => {
+  const submitAnswer = async (text: string, optionKey?: string) => {
     const clean = text.trim();
     if (!clean || busy) return;
+    if (optionKey) setPendingOption(optionKey);
     try {
       await onRespond(current.id, { answer: clean });
       setAnswerText('');
     } catch {
       // Keep draft answer intact so user can retry on network error
+    } finally {
+      setPendingOption(null);
     }
   };
 
@@ -49,11 +55,14 @@ export function InteractionDock({
     const options = approvalOptionsForCommand(workspaceLabel);
     return (
       <View style={styles.outer}>
-        <Surface
-          elevation={0}
-          backgroundColor={colors.surfaceContainerHigh}
-          borderRadius={OrchShapes.extraLarge}
-          style={[styles.card, { borderColor: colors.outline }]}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.surfaceContainerHigh,
+              borderColor: colors.outline,
+            },
+          ]}
         >
           <View style={styles.headerRow}>
             <Symbol glyph={Symbols.Terminal} size={18} color={colors.secondary} />
@@ -99,30 +108,40 @@ export function InteractionDock({
                       ? 'outlined'
                       : 'tonal'
                 }
-                loading={busy}
+                loading={busy && respondingDecision === opt.decision}
                 disabled={busy}
-                onPress={() => void onRespond(current.id, { decision: opt.decision }).catch(() => {})}
+                onPress={() =>
+                  void onRespond(current.id, { decision: opt.decision }).catch(() => {})
+                }
               />
             ))}
           </View>
-        </Surface>
+        </View>
       </View>
     );
   }
 
   return (
     <View style={styles.outer}>
-      <Surface
-        elevation={0}
-        backgroundColor={colors.surfaceContainerHigh}
-        borderRadius={OrchShapes.extraLarge}
-        style={[styles.card, { borderColor: colors.outline }]}
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.surfaceContainerHigh,
+            borderColor: colors.outline,
+          },
+        ]}
       >
         <View style={styles.headerRow}>
           <Symbol glyph={Symbols.Help} size={18} color={colors.primary} />
           <Text style={[OrchTextStyles.titleSmall, { color: colors.onSurface, flex: 1 }]}>
             {current.question}
           </Text>
+          {interactions.length > 1 ? (
+            <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
+              1 of {interactions.length}
+            </Text>
+          ) : null}
         </View>
 
         {current.options.length > 0 ? (
@@ -131,8 +150,9 @@ export function InteractionDock({
               <OrchActionChip
                 key={opt}
                 label={opt}
+                loading={busy && pendingOption === opt}
                 disabled={busy}
-                onPress={() => void submitAnswer(opt)}
+                onPress={() => void submitAnswer(opt, opt)}
               />
             ))}
           </View>
@@ -154,14 +174,14 @@ export function InteractionDock({
             </View>
             <OrchButton
               label="Reply"
-              size="small"
-              loading={busy}
+              size="medium"
+              loading={busy && !pendingOption}
               disabled={busy || !answerText.trim()}
               onPress={() => void submitAnswer(answerText)}
             />
           </View>
         ) : null}
-      </Surface>
+      </View>
     </View>
   );
 }

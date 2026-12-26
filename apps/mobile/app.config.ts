@@ -19,7 +19,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       versionCode,
       predictiveBackGestureEnabled: true,
       adaptiveIcon: {
-        foregroundImage: './assets/res-notif/mipmap-xxxhdpi/ic_launcher_foreground.png',
+        foregroundImage: './assets/images/ic_orch_logo.png',
         backgroundColor: '#0E0D0C',
       },
     },
@@ -45,24 +45,29 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             './assets/fonts/hubot_sans.ttf',
             './assets/fonts/mona_sans.ttf',
             './assets/fonts/monaspace_neon_regular.otf',
-            './assets/fonts/monaspace_neon_semibold.otf',
             './assets/fonts/material_symbols_rounded.ttf',
           ],
         },
       ],
       [
-        'expo-system-ui',
+        'expo-splash-screen',
+        {
+          backgroundColor: '#FBF9F7',
+          image: './assets/images/ic_orch_logo.png',
+          imageWidth: 108,
+          dark: {
+            backgroundColor: '#0E0D0C',
+            image: './assets/images/ic_orch_logo.png',
+          },
+        },
       ],
+      'expo-system-ui',
       './plugins/withOrchAndroid',
     ],
     extra: {
       versionName,
       versionCode,
       sentryDsn: process.env.SENTRY_DSN?.trim() || '',
-      firebaseApiKey: process.env.FIREBASE_API_KEY?.trim() || '',
-      firebaseProjectId: process.env.FIREBASE_PROJECT_ID?.trim() || '',
-      firebaseAppId: process.env.FIREBASE_APP_ID?.trim() || '',
-      firebaseMessagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
     },
   };
 };

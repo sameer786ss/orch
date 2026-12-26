@@ -28,38 +28,57 @@ export { OrchHttpError };
 export type TokenProvider = (forceRefresh?: boolean) => Promise<string | null>;
 
 let activeTokenProvider: TokenProvider | null = null;
+let inflightRefresh: Promise<string | null> | null = null;
 
 export function setApiTokenProvider(provider: TokenProvider | null): void {
   activeTokenProvider = provider;
+  inflightRefresh = null;
 }
 
 export function getApiBaseUrl(): string {
-  return getClientConstants().defaultCloudApiUrl;
+  return getClientConstants().defaultCloudApiUrl.replace(/\/+$/, '');
 }
 
-export function createAuthorizedFetch(
-  baseFetch: typeof fetch = globalThis.fetch,
+export async function getAccessToken(forceRefresh = false): Promise<string | null> {
+  const provider = activeTokenProvider;
+  if (!provider) return null;
+  if (!forceRefresh) {
+    return provider(false);
+  }
+  if (!inflightRefresh) {
+    inflightRefresh = provider(true).finally(() => {
+      inflightRefresh = null;
+    });
+  }
+  return inflightRefresh;
+}
+
+export function getRawFileContentUrl(workspaceUri: string, path: string): string {
+  return `${getApiBaseUrl()}/v1/files/content?workspaceUri=${encodeURIComponent(workspaceUri)}&path=${encodeURIComponent(path)}&raw=true`;
+}
+
+function createAuthorizedFetch(
+  baseFetch: typeof fetch = expoFetch as unknown as typeof fetch,
 ): typeof fetch {
   return async (input, init) => {
-    const provider = activeTokenProvider;
     const headers = new Headers(
       input instanceof Request ? input.headers : init?.headers,
     );
-    if (provider && !headers.has('Authorization')) {
-      const token = await provider(false);
+    if (!headers.has('Authorization')) {
+      const token = await getAccessToken(false);
       if (token) {
         headers.set('Authorization', `Bearer ${token}`);
       }
     }
 
-    const retryClone = input instanceof Request && provider ? input.clone() : null;
+    const retryClone = input instanceof Request ? input.clone() : null;
     const firstReq =
       input instanceof Request ? new Request(input, { headers }) : input;
     const firstInit = input instanceof Request ? init : { ...init, headers };
     const res = await baseFetch(firstReq, firstInit);
 
-    if (res.status === 401 && provider && !init?.signal?.aborted) {
-      const refreshed = await provider(true);
+    if (res.status === 401 && activeTokenProvider && !init?.signal?.aborted) {
+      const refreshed = await getAccessToken(true);
       if (refreshed) {
         const retryHeaders = new Headers(
           retryClone ? retryClone.headers : headers,
@@ -78,7 +97,7 @@ export function createAuthorizedFetch(
 
 let cachedClient: OrchFetchClient | null = null;
 
-export function getOrchClient(): OrchFetchClient {
+function getOrchClient(): OrchFetchClient {
   if (!cachedClient) {
     cachedClient = createOrchClient({
       baseUrl: getApiBaseUrl(),
@@ -112,6 +131,7 @@ async function parseErrorBody(res: Response): Promise<unknown> {
 function dispatchSseBlock(
   rawBlock: string,
   onEvent: (event: UserEventDto) => void,
+  onSseId?: (id: string) => void,
 ): void {
   if (!rawBlock.trim()) return;
   let eventName = '';
@@ -128,6 +148,11 @@ function dispatchSseBlock(
       eventName = value.trim();
     } else if (field === 'data') {
       dataLines.push(value);
+    } else if (field === 'id') {
+      const cleanId = value.trim();
+      if (cleanId && !cleanId.includes('\0')) {
+        onSseId?.(cleanId);
+      }
     }
   }
 
@@ -142,9 +167,20 @@ function dispatchSseBlock(
     } catch {
       parsedErr = { error: data };
     }
-    throw toOrchHttpError(500, parsedErr);
+    const status =
+      typeof (parsedErr as { status?: unknown })?.status === 'number'
+        ? (parsedErr as { status: number }).status
+        : 500;
+    throw toOrchHttpError(status, parsedErr);
   }
-  onEvent(JSON.parse(data) as UserEventDto);
+  try {
+    const parsed = JSON.parse(data) as UserEventDto;
+    if (parsed && typeof parsed === 'object' && 'type' in parsed) {
+      onEvent(parsed);
+    }
+  } catch {
+    // Ignore non-JSON proxy comments/keepalive payloads
+  }
 }
 
 export const orchApi = {
@@ -152,12 +188,12 @@ export const orchApi = {
     code: string,
     codeVerifier: string,
   ): Promise<AuthExchangeResponseDto> {
-    const res = await fetch(`${getApiBaseUrl()}/v1/auth/exchange`, {
+    const res = await expoFetch(`${getApiBaseUrl()}/v1/auth/exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, codeVerifier }),
     });
-    const body = await parseErrorBody(res);
+    const body = await parseErrorBody(res as unknown as Response);
     if (!res.ok) {
       throw toOrchHttpError(res.status, body);
     }
@@ -367,10 +403,11 @@ export const orchApi = {
     onEvent: (event: UserEventDto) => void,
     signal: AbortSignal,
     lastEventId?: string | null,
+    onSseId?: (id: string) => void,
   ): Promise<void> {
     const url = `${getApiBaseUrl()}/v1/events`;
     const openStream = async (forceRefresh: boolean) => {
-      const token = activeTokenProvider ? await activeTokenProvider(forceRefresh) : null;
+      const token = await getAccessToken(forceRefresh);
       const headers: Record<string, string> = { Accept: 'text/event-stream' };
       if (token) headers.Authorization = `Bearer ${token}`;
       if (lastEventId) headers['Last-Event-ID'] = lastEventId;
@@ -413,19 +450,19 @@ export const orchApi = {
           while (sepIdx >= 0) {
             const block = buffer.slice(0, sepIdx);
             buffer = buffer.slice(sepIdx + 2);
-            dispatchSseBlock(block, onEvent);
+            dispatchSseBlock(block, onEvent, onSseId);
             sepIdx = buffer.indexOf('\n\n');
           }
         }
       }
       buffer += decoder.decode().replace(/\r\n/g, '\n');
       if (buffer.trim()) {
-        dispatchSseBlock(buffer, onEvent);
+        dispatchSseBlock(buffer, onEvent, onSseId);
       }
     } finally {
       signal.removeEventListener('abort', onAbort);
       if (!completed) {
-        await reader.cancel().catch(() => undefined);
+        void reader.cancel().catch(() => undefined);
       }
       reader.releaseLock();
     }

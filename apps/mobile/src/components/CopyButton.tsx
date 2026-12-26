@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Text } from 'react-native-paper';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
@@ -46,6 +45,7 @@ export function OrchCopyButton({
     <Pressable
       onPress={() => void handlePress()}
       hitSlop={8}
+      android_ripple={{ color: `${fg}24`, borderless: true }}
       accessibilityRole="button"
       accessibilityLabel={copied ? 'Copied' : accessibilityLabel}
       style={({ pressed }) => [
@@ -73,8 +73,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
     borderRadius: 8,
   },
   pressed: {

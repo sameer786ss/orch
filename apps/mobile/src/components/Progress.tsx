@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { ActivityIndicator } from 'react-native-paper';
+import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedProps,
@@ -230,9 +229,6 @@ export function OrchProgressRing({
   );
 }
 
-/**
- * M3 Expressive wavy determinate progress indicator.
- */
 export function OrchWavyProgress({
   progress,
   width,
@@ -283,7 +279,7 @@ export function OrchWavyProgress({
         width == null
           ? (e) => {
               const next = Math.round(e.nativeEvent.layout.width);
-              if (next > 0 && next !== measuredWidth) {
+              if (next > 0 && Math.abs(next - measuredWidth) > 1) {
                 setMeasuredWidth(next);
               }
             }

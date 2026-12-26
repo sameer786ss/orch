@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Surface, Text } from 'react-native-paper';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import type { ToolIcon, WorkedItemDto, WorkedToolCallItemDto } from '@orch/api-client';
 import { type WorkedBlockDto } from '../../data/chatRows';
 import { useChatStore } from '../../data/chatStore';
@@ -57,16 +57,22 @@ const ToolCallRow = React.memo(function ToolCallRow({
   );
 
   return (
-    <Surface
-      elevation={0}
-      backgroundColor={colors.surfaceContainer}
-      borderRadius={OrchShapes.medium}
-      style={[styles.itemCard, { borderColor: colors.outlineVariant }]}
+    <View
+      style={[
+        styles.itemCard,
+        {
+          backgroundColor: colors.surfaceContainer,
+          borderColor: colors.outlineVariant,
+        },
+      ]}
     >
       <Pressable
         onPress={() => {
           if (item.result?.trim()) setExpanded((e) => !e);
         }}
+        android_ripple={
+          item.result?.trim() ? { color: `${colors.onSurface}18`, foreground: true } : undefined
+        }
         style={styles.itemHeader}
       >
         <Symbol
@@ -104,6 +110,7 @@ const ToolCallRow = React.memo(function ToolCallRow({
               )
             }
             hitSlop={6}
+            accessibilityRole="button"
             accessibilityLabel="Open file"
           >
             <Symbol
@@ -143,23 +150,29 @@ const ToolCallRow = React.memo(function ToolCallRow({
           </ScrollView>
         </View>
       </OrchExpandable>
-    </Surface>
+    </View>
   );
 });
 
 export function WorkPanelContent({
   runId,
   blockId,
+  threadId,
   onOpenFile,
 }: {
   runId: string;
   blockId: string;
+  threadId?: string | null;
   onOpenFile: (path: string, title: string) => void;
 }) {
   const { colors } = useOrchTheme();
+  const activeThreadId = useChatStore((s) => s.activeThreadId);
   const blocks = useChatStore((s) => s.timeline.blocks);
 
   const items = useMemo<WorkedItemDto[]>(() => {
+    if (threadId && activeThreadId && threadId !== activeThreadId) {
+      return [];
+    }
     const sorted = [...blocks].sort((a, b) => a.seq - b.seq);
     const runWorkBlocks = sorted.filter(
       (b): b is WorkedBlockDto =>
@@ -170,7 +183,7 @@ export function WorkPanelContent({
       if (b.items?.length) collected.push(...b.items);
     }
     return collected;
-  }, [blocks, runId, blockId]);
+  }, [blocks, runId, blockId, threadId, activeThreadId]);
 
   if (items.length === 0) {
     return (
@@ -183,16 +196,18 @@ export function WorkPanelContent({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.scrollContent}>
-      {items.map((item) => {
+    <FlashList
+      data={items}
+      keyExtractor={(item) => item.id}
+      contentContainerStyle={styles.scrollContent}
+      renderItem={({ item }) => {
         if (item.type === 'thought') {
           return (
-            <Surface
-              key={item.id}
-              elevation={0}
-              backgroundColor={colors.surfaceContainerLow}
-              borderRadius={OrchShapes.medium}
-              style={styles.thoughtCard}
+            <View
+              style={[
+                styles.thoughtCard,
+                { backgroundColor: colors.surfaceContainerLow },
+              ]}
             >
               <View style={styles.thoughtHeader}>
                 <Symbol
@@ -218,18 +233,12 @@ export function WorkPanelContent({
               >
                 {item.text}
               </Text>
-            </Surface>
+            </View>
           );
         }
-        return (
-          <ToolCallRow
-            key={item.id}
-            item={item}
-            onOpenFile={onOpenFile}
-          />
-        );
-      })}
-    </ScrollView>
+        return <ToolCallRow item={item} onOpenFile={onOpenFile} />;
+      }}
+    />
   );
 }
 
@@ -237,12 +246,12 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingBottom: 24,
-    gap: 8,
   },
   thoughtCard: {
     borderRadius: OrchShapes.medium,
     padding: 12,
     gap: 6,
+    marginBottom: 8,
   },
   thoughtHeader: {
     flexDirection: 'row',
@@ -254,6 +263,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
     gap: 8,
+    marginBottom: 8,
+    overflow: 'hidden',
   },
   itemHeader: {
     flexDirection: 'row',
