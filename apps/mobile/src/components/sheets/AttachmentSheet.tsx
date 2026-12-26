@@ -2,12 +2,18 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { ChevronRight, FileText, Image as ImageIcon } from 'lucide-react-native';
+import {
+  ChevronRight,
+  Cpu,
+  FileText,
+  Image as ImageIcon,
+} from 'lucide-react-native';
 import React from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
+import { Separator } from '@/components/ui/separator';
 import { Text } from '@/components/ui/text';
 import { useChatStore } from '@/data/chatStore';
 import { useActiveChatModel } from '@/data/selectors';
@@ -27,13 +33,16 @@ export function AttachmentSheet() {
 
   const showSnackbar = useSessionStore((s) => s.showSnackbar);
   const attachFile = useChatStore((s) => s.attachFile);
-  const { model } = useActiveChatModel();
+  const { model, modelId, thinkingLevel } = useActiveChatModel();
 
   const supportsImages = model?.modalities?.image ?? true;
+  const modelLabel = model?.name ?? modelId;
+  const thinkingLabel =
+    thinkingLevel.charAt(0).toUpperCase() + thinkingLevel.slice(1);
 
   const handleCamera = async () => {
     if (!supportsImages) {
-      showSnackbar(`${model?.name ?? 'Current model'} does not support images`);
+      showSnackbar(`${modelLabel} does not support images`);
       return;
     }
     try {
@@ -62,7 +71,7 @@ export function AttachmentSheet() {
 
   const handlePhotos = async () => {
     if (!supportsImages) {
-      showSnackbar(`${model?.name ?? 'Current model'} does not support images`);
+      showSnackbar(`${modelLabel} does not support images`);
       return;
     }
     try {
@@ -132,10 +141,7 @@ export function AttachmentSheet() {
       className="bg-popover pt-1.5"
       style={{ paddingBottom: Math.max(20, insets.bottom + 12) }}
     >
-      <SheetHeader
-        title="Add to prompt"
-        subtitle={model?.name ? `Model: ${model.name}` : undefined}
-      />
+      <SheetHeader title="Add to prompt" />
 
       <View className="gap-3 px-5">
         <View className="flex-row gap-2.5">
@@ -171,7 +177,7 @@ export function AttachmentSheet() {
         {!supportsImages ? (
           <NoticeBanner
             tone="info"
-            message={`${model?.name ?? 'Current model'} does not support images. Switch to a vision model for camera or photo uploads.`}
+            message={`${modelLabel} does not support images. Switch to a vision model for camera or photo uploads.`}
           />
         ) : null}
 
@@ -188,6 +194,27 @@ export function AttachmentSheet() {
               </Text>
               <Text className="text-muted-foreground text-xs">
                 Documents, code, PDFs, or archives
+              </Text>
+            </View>
+            <Icon as={ChevronRight} className="text-muted-foreground size-5" />
+          </Pressable>
+
+          <Separator />
+
+          <Pressable
+            onPress={() => navigation.replace('ModelSheet')}
+            accessibilityRole="button"
+            accessibilityLabel={`Model ${modelLabel}`}
+            className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-85"
+          >
+            <Icon as={Cpu} className="text-primary size-5.5" />
+            <View className="flex-1 gap-0.5">
+              <Text numberOfLines={1} className="text-foreground text-[15px] font-semibold">
+                {modelLabel}
+              </Text>
+              <Text numberOfLines={1} className="text-muted-foreground text-xs">
+                {model?.provider ? `${model.provider} · ` : ''}
+                {thinkingLabel} reasoning
               </Text>
             </View>
             <Icon as={ChevronRight} className="text-muted-foreground size-5" />

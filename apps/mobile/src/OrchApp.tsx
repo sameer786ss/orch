@@ -16,6 +16,7 @@ import { OrchNative } from '../modules/orch-native';
 import { UserAvatar } from './components/UserAvatar';
 import { AccountSheet } from './components/sheets/AccountSheet';
 import { AttachmentSheet } from './components/sheets/AttachmentSheet';
+import { ContextSheet } from './components/sheets/ContextSheet';
 import { ModelSheet } from './components/sheets/ModelSheet';
 import { NewWorkspaceSheet } from './components/sheets/NewWorkspaceSheet';
 import { RenameRunSheet } from './components/sheets/RenameRunSheet';
@@ -322,7 +323,12 @@ export function OrchApp() {
               <Stack.Screen
                 name="UsageSheet"
                 component={UsageSheet}
-                options={{ sheetAllowedDetents: [0.52, 0.85] }}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
+              />
+              <Stack.Screen
+                name="ContextSheet"
+                component={ContextSheet}
+                options={{ sheetAllowedDetents: 'fitToContents' }}
               />
               <Stack.Screen
                 name="ToolRulesSheet"

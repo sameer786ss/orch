@@ -10,7 +10,8 @@ import {
   AlertCircle,
   ArrowDown,
   FolderOpen,
-  Plus,
+  MoreVertical,
+  SquarePen,
   Terminal,
 } from 'lucide-react-native';
 import React, {
@@ -45,6 +46,13 @@ import { InteractionDock } from '@/components/chat/InteractionDock';
 import { ChatRowRenderer } from '@/components/chat/MessageRows';
 import { StatusDock } from '@/components/chat/StatusDock';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import {
@@ -139,9 +147,6 @@ export function ChatScreen() {
     workspaces,
     resolvedWorkspaceUri,
     activeWorkspace,
-    modelId: resolvedModelId,
-    model: activeModel,
-    thinkingLevel,
   } = useChatScreenContext();
 
   const paramThreadId = route.params?.threadId;
@@ -257,8 +262,8 @@ export function ChatScreen() {
     navigation.navigate('AttachmentSheet');
   }, [navigation]);
 
-  const handleOpenModelSheet = useCallback(() => {
-    navigation.navigate('ModelSheet');
+  const handleOpenContextSheet = useCallback(() => {
+    navigation.navigate('ContextSheet');
   }, [navigation]);
 
   const handleInsertMentionFromArtifact = useCallback(
@@ -335,15 +340,12 @@ export function ChatScreen() {
   const subtitle = activeWorkspace
     ? workspaceDisplayName(activeWorkspace)
     : 'No workspace';
-  const thinkingLabel =
-    thinkingLevel !== 'medium'
-      ? thinkingLevel.charAt(0).toUpperCase() + thinkingLevel.slice(1)
-      : undefined;
 
   useLayoutEffect(() => {
+    const hasMenuActions = Boolean(resolvedWorkspaceUri || activeThreadId);
     navigation.setOptions({
       headerTitle: () => (
-        <View className="max-w-[200px]">
+        <View className="max-w-[220px]">
           <Text numberOfLines={1} className="text-foreground text-base font-semibold">
             {title}
           </Text>
@@ -352,67 +354,90 @@ export function ChatScreen() {
           </Text>
         </View>
       ),
-      headerRight: () => (
-        <View className="flex-row items-center gap-0.5">
-          {resolvedWorkspaceUri ? (
-            <>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                accessibilityLabel="Workspace files"
-                onPress={() =>
-                  openInspectorTarget({
-                    type: 'files',
-                    workspaceUri: resolvedWorkspaceUri,
-                  })
-                }
-              >
-                <Icon
-                  as={FolderOpen}
-                  className={cn(
-                    'size-5',
-                    dockedTarget?.type === 'files'
-                      ? 'text-primary'
-                      : 'text-foreground'
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                accessibilityLabel="Sandbox terminal"
-                onPress={() =>
-                  openInspectorTarget({
-                    type: 'terminal',
-                    workspaceUri: resolvedWorkspaceUri,
-                  })
-                }
-              >
-                <Icon
-                  as={Terminal}
-                  className={cn(
-                    'size-5',
-                    dockedTarget?.type === 'terminal'
-                      ? 'text-primary'
-                      : 'text-foreground'
-                  )}
-                />
-              </Button>
-            </>
-          ) : null}
+      headerRight: hasMenuActions
+        ? () => (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  accessibilityLabel="Chat options"
+                >
+                  <Icon as={MoreVertical} className="text-foreground size-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" sideOffset={6} className="w-48 rounded-xl">
+                {resolvedWorkspaceUri ? (
+                  <>
+                    <DropdownMenuItem
+                      onPress={() =>
+                        openInspectorTarget({
+                          type: 'files',
+                          workspaceUri: resolvedWorkspaceUri,
+                        })
+                      }
+                    >
+                      <Icon
+                        as={FolderOpen}
+                        className={cn(
+                          'size-4',
+                          dockedTarget?.type === 'files'
+                            ? 'text-primary'
+                            : 'text-foreground'
+                        )}
+                      />
+                      <Text
+                        className={cn(
+                          dockedTarget?.type === 'files' && 'text-primary font-medium'
+                        )}
+                      >
+                        Files
+                      </Text>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onPress={() =>
+                        openInspectorTarget({
+                          type: 'terminal',
+                          workspaceUri: resolvedWorkspaceUri,
+                        })
+                      }
+                    >
+                      <Icon
+                        as={Terminal}
+                        className={cn(
+                          'size-4',
+                          dockedTarget?.type === 'terminal'
+                            ? 'text-primary'
+                            : 'text-foreground'
+                        )}
+                      />
+                      <Text
+                        className={cn(
+                          dockedTarget?.type === 'terminal' && 'text-primary font-medium'
+                        )}
+                      >
+                        Terminal
+                      </Text>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
 
-          {activeThreadId ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              accessibilityLabel="New run"
-              onPress={() => startNewChat(resolvedWorkspaceUri)}
-            >
-              <Icon as={Plus} className="text-foreground size-5" />
-            </Button>
-          ) : null}
-        </View>
-      ),
+                {resolvedWorkspaceUri && activeThreadId ? (
+                  <DropdownMenuSeparator />
+                ) : null}
+
+                {activeThreadId ? (
+                  <DropdownMenuItem
+                    onPress={() => startNewChat(resolvedWorkspaceUri)}
+                  >
+                    <Icon as={SquarePen} className="text-foreground size-4" />
+                    <Text>New chat</Text>
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        : undefined,
     });
   }, [
     navigation,
@@ -543,9 +568,7 @@ export function ChatScreen() {
           <Composer
             workspaceUri={resolvedWorkspaceUri}
             onOpenAttachSheet={handleOpenAttachSheet}
-            onOpenModelSheet={handleOpenModelSheet}
-            modelLabel={activeModel?.name ?? resolvedModelId}
-            thinkingLabel={thinkingLabel}
+            onOpenContextSheet={handleOpenContextSheet}
             running={running}
           />
         </Animated.View>

@@ -1,7 +1,7 @@
 import { basenameOfPath, searchFileNames } from '@orch/api-client/pure';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { ArrowUp, ChevronDown, Mic, Plus, Square, X } from 'lucide-react-native';
+import { ArrowUp, Mic, Plus, Square, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -32,6 +32,7 @@ import { useWorkspaceFilesStore } from '@/data/workspaceFilesStore';
 import { FileIcon } from '@/icons/FileIcon';
 import { LAYOUT } from '@/lib/theme';
 import { NoticeBanner } from '../NoticeBanner';
+import { ContextRingButton } from './ContextRing';
 
 const EMPTY_INDEXED_PATHS: string[] = [];
 
@@ -116,16 +117,12 @@ function DictationWaveformBar({ onStop }: { onStop: () => void }) {
 export const Composer = React.memo(function Composer({
   workspaceUri,
   onOpenAttachSheet,
-  onOpenModelSheet,
-  modelLabel,
-  thinkingLabel,
+  onOpenContextSheet,
   running,
 }: {
   workspaceUri: string | null;
   onOpenAttachSheet: () => void;
-  onOpenModelSheet: () => void;
-  modelLabel: string;
-  thinkingLabel?: string;
+  onOpenContextSheet: () => void;
   running: boolean;
 }) {
   const text = useChatStore((s) => s.promptText);
@@ -248,12 +245,12 @@ export const Composer = React.memo(function Composer({
       ) : null}
 
       <GestureDetector gesture={swipeDownDismiss}>
-        <View className="border-border bg-surface-high gap-1 rounded-3xl border px-2.5 py-1.5">
+        <View className="border-border bg-surface-high gap-1.5 rounded-3xl border px-2 py-1.5">
           {attachments.length > 0 ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-1.5 px-1 py-1"
+              contentContainerClassName="gap-1.5 px-1 pt-0.5"
             >
               {attachments.map((att) => (
                 <View
@@ -288,134 +285,113 @@ export const Composer = React.memo(function Composer({
             </ScrollView>
           ) : null}
 
-          <TextInput
-            value={text}
-            onChangeText={(next) => {
-              setPromptText(next);
-              if (cursorPos > next.length) {
-                setCursorPos(next.length);
-              }
-            }}
-            onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
-            onContentSizeChange={(e) => {
-              const scrollable = e.nativeEvent.contentSize.height > 142;
-              setCanInputScroll((prev) => (prev === scrollable ? prev : scrollable));
-            }}
-            placeholder={
-              dictating
-                ? 'Listening…'
-                : running
-                  ? 'Steer running task…'
-                  : 'Ask Orch anything…'
-            }
-            placeholderTextColorClassName="text-muted-foreground"
-            cursorColorClassName="text-primary"
-            multiline
-            maxLength={32_000}
-            className="text-foreground max-h-[150px] min-h-10 px-2 py-1.5 text-[15.5px] leading-5.5"
-            style={{ textAlignVertical: 'top' }}
-          />
-
           <DictationWaveformBar onStop={handleToggleDictation} />
 
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 flex-row items-center gap-1.5">
+          <View className="flex-row items-end gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              accessibilityLabel="Add attachments or choose model"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                dismissKeyboard();
+                onOpenAttachSheet();
+              }}
+            >
+              <Icon as={Plus} className="text-foreground size-5" />
+            </Button>
+
+            <TextInput
+              value={text}
+              onChangeText={(next) => {
+                setPromptText(next);
+                if (cursorPos > next.length) {
+                  setCursorPos(next.length);
+                }
+              }}
+              onSelectionChange={(e) => setCursorPos(e.nativeEvent.selection.end)}
+              onContentSizeChange={(e) => {
+                const scrollable = e.nativeEvent.contentSize.height > 142;
+                setCanInputScroll((prev) => (prev === scrollable ? prev : scrollable));
+              }}
+              placeholder={
+                dictating
+                  ? 'Listening…'
+                  : running
+                    ? 'Steer running task…'
+                    : 'Ask Orch anything…'
+              }
+              placeholderTextColorClassName="text-muted-foreground"
+              cursorColorClassName="text-primary"
+              multiline
+              maxLength={32_000}
+              className="text-foreground max-h-[140px] min-h-9 flex-1 px-1.5 py-1.5 text-[15.5px] leading-5.5"
+              style={{ textAlignVertical: 'center' }}
+            />
+
+            <ContextRingButton
+              onPress={() => {
+                void Haptics.selectionAsync();
+                dismissKeyboard();
+                onOpenContextSheet();
+              }}
+            />
+
+            {running && !canSend ? (
+              <Button
+                size="icon-sm"
+                className="bg-destructive-container"
+                accessibilityLabel="Stop run"
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  void cancelActiveRun();
+                }}
+              >
+                <Icon
+                  as={Square}
+                  className="text-destructive-container-foreground size-4"
+                />
+              </Button>
+            ) : canSend || dictating ? (
+              <Button
+                size="icon-sm"
+                disabled={!canSend}
+                accessibilityLabel={running ? 'Steer run' : 'Send message'}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  dismissKeyboard();
+                  void sendPrompt();
+                }}
+              >
+                {sending ? (
+                  <ActivityIndicator
+                    size={16}
+                    colorClassName="text-primary-foreground"
+                  />
+                ) : (
+                  <Icon as={ArrowUp} className="text-primary-foreground size-4.5" />
+                )}
+              </Button>
+            ) : (
               <Button
                 variant="ghost"
                 size="icon-sm"
-                accessibilityLabel="Add attachments or files"
+                disabled={dictationConnecting}
+                accessibilityLabel={
+                  dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
+                }
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  dismissKeyboard();
-                  onOpenAttachSheet();
+                  handleToggleDictation();
                 }}
               >
-                <Icon as={Plus} className="text-foreground size-5" />
+                {dictationConnecting ? (
+                  <ActivityIndicator size={16} colorClassName="text-foreground" />
+                ) : (
+                  <Icon as={Mic} className="text-foreground size-4.5" />
+                )}
               </Button>
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  dismissKeyboard();
-                  onOpenModelSheet();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Model ${modelLabel}`}
-                className="bg-surface-highest flex-row items-center gap-1 overflow-hidden rounded-full px-2.5 py-1.5 active:opacity-80"
-              >
-                <Text
-                  numberOfLines={1}
-                  className="text-muted-foreground max-w-[150px] text-xs font-medium"
-                >
-                  {modelLabel}
-                </Text>
-                {thinkingLabel ? (
-                  <Text className="text-primary text-xs font-medium">
-                    · {thinkingLabel}
-                  </Text>
-                ) : null}
-                <Icon as={ChevronDown} className="text-muted-foreground size-3.5" />
-              </Pressable>
-            </View>
-
-            <View className="flex-row items-center gap-1.5">
-              {!dictating ? (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={dictationConnecting}
-                  accessibilityLabel={
-                    dictationConnecting ? 'Cancel dictation' : 'Voice dictation'
-                  }
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    handleToggleDictation();
-                  }}
-                >
-                  {dictationConnecting ? (
-                    <ActivityIndicator size={16} colorClassName="text-foreground" />
-                  ) : (
-                    <Icon as={Mic} className="text-foreground size-4.5" />
-                  )}
-                </Button>
-              ) : null}
-
-              {running && !canSend ? (
-                <Button
-                  size="icon-sm"
-                  className="bg-destructive-container"
-                  accessibilityLabel="Stop run"
-                  onPress={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    void cancelActiveRun();
-                  }}
-                >
-                  <Icon
-                    as={Square}
-                    className="text-destructive-container-foreground size-4"
-                  />
-                </Button>
-              ) : (
-                <Button
-                  size="icon-sm"
-                  disabled={!canSend}
-                  accessibilityLabel={running ? 'Steer run' : 'Send message'}
-                  onPress={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    dismissKeyboard();
-                    void sendPrompt();
-                  }}
-                >
-                  {sending ? (
-                    <ActivityIndicator
-                      size={16}
-                      colorClassName="text-primary-foreground"
-                    />
-                  ) : (
-                    <Icon as={ArrowUp} className="text-primary-foreground size-4.5" />
-                  )}
-                </Button>
-              )}
-            </View>
+            )}
           </View>
         </View>
       </GestureDetector>

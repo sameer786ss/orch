@@ -27,6 +27,7 @@ export type RootStackParamList = {
   WorkspacePickerSheet: undefined;
   NewWorkspaceSheet: undefined;
   UsageSheet: undefined;
+  ContextSheet: undefined;
   ToolRulesSheet: undefined;
   RenameRunSheet: { thread: ThreadSummaryDto };
   UpdateSheet: undefined;
