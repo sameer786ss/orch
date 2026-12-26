@@ -3,7 +3,7 @@ export const DOWNLOAD_LINKS = {
   macArm64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-arm64.dmg',
   macX64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-x64.dmg',
   windowsExe: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-Windows-Setup.exe',
-  androidApk: 'https://github.com/sameer786ss/orch/releases/download/android-latest/Orch.apk',
+  // androidApk: 'https://github.com/sameer786ss/orch/releases/download/android-latest/Orch.apk',
   githubReleases: 'https://github.com/sameer786ss/orch/releases',
 } as const
 
@@ -17,8 +17,9 @@ export interface PlatformDownload {
   arch: string
   artifact: string
   requirement: string
-  href: string
+  href?: string
   primary?: boolean
+  comingSoon?: boolean
 }
 
 export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
@@ -62,8 +63,8 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
     arch: 'arm64-v8a · Signed APK',
     artifact: 'Orch.apk',
     requirement: 'Android 12+ (64-bit ARM)',
-    href: DOWNLOAD_LINKS.androidApk,
-    primary: true,
+    // href: DOWNLOAD_LINKS.androidApk,
+    comingSoon: true,
   },
 ] as const
 

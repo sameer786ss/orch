@@ -119,9 +119,13 @@ export function DownloadButtons({ includeMobile = true }: { includeMobile?: bool
         <span>Windows (x64)</span>
       </Button>
       {includeMobile && (
-        <Button size="lg" variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+        /* <Button size="lg" variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
           <AndroidIcon />
           <span>Android (ARM64 APK)</span>
+        </Button> */
+        <Button size="lg" variant="secondary" disabled>
+          <AndroidIcon />
+          <span>Android (Coming Soon)</span>
         </Button>
       )}
     </div>
@@ -138,7 +142,11 @@ export function PlatformDownloadGrid() {
               <span className="flex size-10 items-center justify-center rounded-lg border bg-muted text-foreground">
                 <PlatformLogo platform={item.platform} className="size-5" />
               </span>
-              {item.primary && <Badge variant="secondary">Recommended</Badge>}
+              {item.comingSoon ? (
+                <Badge variant="secondary">Coming Soon</Badge>
+              ) : (
+                item.primary && <Badge variant="secondary">Recommended</Badge>
+              )}
             </div>
             <CardTitle className="pt-2">{item.name}</CardTitle>
             <CardDescription>{item.subtitle}</CardDescription>
@@ -161,15 +169,21 @@ export function PlatformDownloadGrid() {
             </dl>
           </CardContent>
           <CardFooter className="bg-transparent pt-2 pb-5">
-            <Button
-              className="w-full"
-              variant={item.primary ? 'default' : 'outline'}
-              nativeButton={false}
-              render={<a href={item.href} />}
-            >
-              <Download className="size-4" />
-              <span>Download</span>
-            </Button>
+            {item.comingSoon || !item.href ? (
+              <Button className="w-full" variant="outline" disabled>
+                <span>Coming Soon</span>
+              </Button>
+            ) : (
+              <Button
+                className="w-full"
+                variant={item.primary ? 'default' : 'outline'}
+                nativeButton={false}
+                render={<a href={item.href} />}
+              >
+                <Download className="size-4" />
+                <span>Download</span>
+              </Button>
+            )}
           </CardFooter>
         </Card>
       ))}
@@ -373,9 +387,13 @@ export function DispatchBanner({
             <WindowsIcon />
             <span>Windows</span>
           </Button>
-          <Button size="lg" variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+          {/* <Button size="lg" variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
             <AndroidIcon />
             <span>Android</span>
+          </Button> */}
+          <Button size="lg" variant="secondary" disabled>
+            <AndroidIcon />
+            <span>Android (Coming Soon)</span>
           </Button>
         </div>
       </CardContent>

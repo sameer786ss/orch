@@ -39,9 +39,12 @@ export function SiteFooter() {
             <a href={DOWNLOAD_LINKS.windowsExe} className="text-muted-foreground transition-colors hover:text-foreground">
               Windows (x64 Setup)
             </a>
-            <a href={DOWNLOAD_LINKS.androidApk} className="text-muted-foreground transition-colors hover:text-foreground">
+            {/* <a href={DOWNLOAD_LINKS.androidApk} className="text-muted-foreground transition-colors hover:text-foreground">
               Android (ARM64 APK)
-            </a>
+            </a> */}
+            <span className="text-muted-foreground/70">
+              Android (Coming Soon)
+            </span>
           </nav>
 
           <nav aria-label="Product and workspace pages" className="flex flex-col gap-2 text-sm">

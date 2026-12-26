@@ -153,9 +153,13 @@ export default function HomePage() {
             ))}
           </CardContent>
           <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
-            <Button variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+            {/* <Button variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Download Android APK</span>
+            </Button> */}
+            <Button variant="secondary" disabled>
+              <AndroidIcon />
+              <span>Android (Coming Soon)</span>
             </Button>
             <Button variant="ghost" nativeButton={false} render={<Link href="/mobile" />}>
               <span>Explore Mobile</span>

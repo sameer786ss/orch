@@ -64,9 +64,13 @@ export default function OrchMobilePage() {
         ]}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+            {/* <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Download Android APK (arm64-v8a)</span>
+            </Button> */}
+            <Button size="lg" disabled>
+              <AndroidIcon />
+              <span>Android (Coming Soon)</span>
             </Button>
             <Button size="lg" variant="outline" nativeButton={false} render={<Link href="/orch-code" />}>
               <AppleIcon />
@@ -150,9 +154,13 @@ export default function OrchMobilePage() {
             </div>
           </CardContent>
           <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
-            <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+            {/* <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Download Orch.apk</span>
+            </Button> */}
+            <Button disabled>
+              <AndroidIcon />
+              <span>Android (Coming Soon)</span>
             </Button>
             <Button
               variant="outline"

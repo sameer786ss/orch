@@ -163,7 +163,7 @@ export function buildSiteGraphJsonLd() {
           DOWNLOAD_LINKS.macArm64,
           DOWNLOAD_LINKS.macX64,
           DOWNLOAD_LINKS.windowsExe,
-          DOWNLOAD_LINKS.androidApk,
+          // DOWNLOAD_LINKS.androidApk,
         ],
         image: `${SITE_URL}/images/orch-code-workspace.jpg`,
         description:

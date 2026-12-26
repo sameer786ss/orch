@@ -57,9 +57,13 @@ export function SiteHeaderActions({
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuLabel>Mobile</DropdownMenuLabel>
-            <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+            {/* <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Android (ARM64 APK)</span>
+            </DropdownMenuItem> */}
+            <DropdownMenuItem disabled>
+              <AndroidIcon />
+              <span>Android (Coming Soon)</span>
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
@@ -123,9 +127,13 @@ export function SiteHeaderActions({
               <WindowsIcon />
               <span>Windows (x64)</span>
             </Button>
-            <Button variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
+            {/* <Button variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Android (ARM64 APK)</span>
+            </Button> */}
+            <Button variant="secondary" disabled>
+              <AndroidIcon />
+              <span>Android (Coming Soon)</span>
             </Button>
           </div>
         </SheetContent>
