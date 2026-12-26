@@ -46,6 +46,10 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
 
   config = withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
+    manifest.$ = manifest.$ ?? {};
+    if (!manifest.$['xmlns:tools']) {
+      manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    }
     const permissions = manifest['uses-permission'] ?? [];
     const requiredPerms = [
       'android.permission.INTERNET',
@@ -82,9 +86,11 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
       });
       upsertMeta('com.google.firebase.messaging.default_notification_color', {
         'android:resource': '@color/orch_accent',
+        'tools:replace': 'android:resource',
       });
       upsertMeta('com.google.firebase.messaging.default_notification_channel_id', {
         'android:value': 'orch_runs',
+        'tools:replace': 'android:value',
       });
       app['meta-data'] = metaData;
 
