@@ -6,8 +6,12 @@ import {
   classifyViewerKind,
   resolveFileMime,
 } from '@orch/api-client/pure';
-import { getApiBaseUrl, orchApi } from './apiClient';
-import { useAuthStore } from './authStore';
+import {
+  OrchHttpError,
+  createAuthorizedFetch,
+  getApiBaseUrl,
+  orchApi,
+} from './apiClient';
 
 export interface ArtifactRequest {
   path: string;
@@ -57,24 +61,65 @@ export type ArtifactContent =
       sizeBytes?: number;
     };
 
+const authorizedFetch = createAuthorizedFetch();
+
+function ensureArtifactCacheDir(): Directory {
+  const cacheDir = new Directory(Paths.cache, 'artifacts');
+  if (!cacheDir.exists) {
+    cacheDir.create({ intermediates: true, idempotent: true });
+  }
+  return cacheDir;
+}
+
+function decodeDataUrlToBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) {
+    throw new Error('Malformed data URI');
+  }
+  const meta = dataUrl.slice(0, comma).toLowerCase();
+  const body = dataUrl.slice(comma + 1);
+  if (meta.includes(';base64')) {
+    const binary = globalThis.atob(body.replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  return new TextEncoder().encode(decodeURIComponent(body));
+}
+
+function materializeDataUrlToCache(dataUrl: string, fileName: string): {
+  fileUri: string;
+  sizeBytes: number;
+} {
+  const bytes = decodeDataUrlToBytes(dataUrl);
+  const cacheDir = ensureArtifactCacheDir();
+  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
+  const destFile = new File(cacheDir, `att_${Date.now()}_${safeName}`);
+  destFile.create({ intermediates: true, overwrite: true });
+  destFile.write(bytes);
+  return { fileUri: destFile.uri, sizeBytes: bytes.byteLength };
+}
+
 async function fetchRemoteBinaryToCache(
   workspaceUri: string,
   path: string,
   fileName: string,
 ): Promise<{ fileUri: string; sizeBytes?: number }> {
-  const token = await useAuthStore.getState().getFreshToken(false);
-  const cacheDir = new Directory(Paths.cache, 'artifacts');
-  if (!cacheDir.exists) {
-    cacheDir.create({ intermediates: true, idempotent: true });
+  const url = `${getApiBaseUrl()}/v1/files/content?workspaceUri=${encodeURIComponent(workspaceUri)}&path=${encodeURIComponent(path)}&raw=true`;
+  const res = await authorizedFetch(url);
+  if (!res.ok) {
+    throw new OrchHttpError(res.status, `HTTP_${res.status}`, `Failed to load file (${res.status})`);
   }
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const cacheDir = ensureArtifactCacheDir();
   const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
   const destFile = new File(cacheDir, `${Date.now()}_${safeName}`);
-  const url = `${getApiBaseUrl()}/v1/files/content?workspaceUri=${encodeURIComponent(workspaceUri)}&path=${encodeURIComponent(path)}&raw=true`;
-  const downloaded = await File.downloadFileAsync(url, destFile, {
-    idempotent: true,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  return { fileUri: downloaded.uri, sizeBytes: downloaded.size };
+  destFile.create({ intermediates: true, overwrite: true });
+  destFile.write(bytes);
+  return { fileUri: destFile.uri, sizeBytes: bytes.byteLength };
 }
 
 export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactContent> {
@@ -85,6 +130,8 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
     viewerKind === 'binary' || viewerKind === 'video' || viewerKind === 'audio';
 
   if (req.localUri) {
+    const isDataUri = req.localUri.startsWith('data:');
+
     if (viewerKind === 'image') {
       return {
         kind: 'Image',
@@ -94,26 +141,38 @@ export async function loadArtifact(req: ArtifactRequest): Promise<ArtifactConten
         mime,
       };
     }
+
     if (viewerKind === 'pdf') {
+      const fileUri = isDataUri
+        ? materializeDataUrlToCache(req.localUri, title).fileUri
+        : req.localUri;
       return {
         kind: 'Pdf',
         title,
-        fileUri: req.localUri,
+        fileUri,
         filePath: req.path,
         mime,
       };
     }
+
     if (isBinaryLike) {
+      const resolved = isDataUri
+        ? materializeDataUrlToCache(req.localUri, title)
+        : { fileUri: req.localUri, sizeBytes: undefined };
       return {
         kind: 'DownloadOnly',
         title,
-        fileUri: req.localUri,
+        fileUri: resolved.fileUri,
         filePath: req.path,
         mime,
+        sizeBytes: resolved.sizeBytes,
       };
     }
-    const localFile = new File(req.localUri);
-    const text = await localFile.text();
+
+    const text = isDataUri
+      ? new TextDecoder().decode(decodeDataUrlToBytes(req.localUri))
+      : await new File(req.localUri).text();
+
     if (viewerKind === 'markdown') {
       return { kind: 'Markdown', title, text, filePath: req.path, mime };
     }
@@ -181,16 +240,16 @@ export async function saveArtifactToDevice(content: ArtifactContent): Promise<bo
     content.mime || 'application/octet-stream',
   );
 
+  const dest = new File(targetUri);
   if (content.kind === 'Text' || content.kind === 'Markdown') {
-    const dest = new File(targetUri);
     dest.write(content.text);
     return true;
   }
 
   const srcUri = content.kind === 'Image' ? content.uri : content.fileUri;
-  const srcFile = new File(srcUri);
-  const bytes = await srcFile.bytes();
-  const dest = new File(targetUri);
+  const bytes = srcUri.startsWith('data:')
+    ? decodeDataUrlToBytes(srcUri)
+    : await new File(srcUri).bytes();
   dest.write(bytes);
   return true;
 }

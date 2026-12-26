@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Surface, Text } from 'react-native-paper';
-import type { ToolIcon, WorkedToolCallItemDto } from '@orch/api-client';
-import type { WorkedBlockDto } from '../../data/chatRows';
+import type { ToolIcon, WorkedItemDto, WorkedToolCallItemDto } from '@orch/api-client';
+import { type WorkedBlockDto } from '../../data/chatRows';
+import { useChatStore } from '../../data/chatStore';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
-import { OrchExpandable } from '../ScreenLayout';
 import { OrchCopyButton } from '../CopyButton';
+import { OrchEmptyState } from '../Feedback';
+import { OrchExpandable } from '../ScreenLayout';
 
 function glyphForToolIcon(icon: ToolIcon): string {
   switch (icon) {
@@ -31,7 +33,7 @@ function glyphForToolIcon(icon: ToolIcon): string {
   }
 }
 
-function ToolCallRow({
+const ToolCallRow = React.memo(function ToolCallRow({
   item,
   onOpenFile,
 }: {
@@ -143,17 +145,42 @@ function ToolCallRow({
       </OrchExpandable>
     </Surface>
   );
-}
+});
 
 export function WorkPanelContent({
-  block,
+  runId,
+  blockId,
   onOpenFile,
 }: {
-  block: WorkedBlockDto;
+  runId: string;
+  blockId: string;
   onOpenFile: (path: string, title: string) => void;
 }) {
   const { colors } = useOrchTheme();
-  const items = block.items ?? [];
+  const blocks = useChatStore((s) => s.timeline.blocks);
+
+  const items = useMemo<WorkedItemDto[]>(() => {
+    const sorted = [...blocks].sort((a, b) => a.seq - b.seq);
+    const runWorkBlocks = sorted.filter(
+      (b): b is WorkedBlockDto =>
+        b.kind === 'worked' && (b.runId === runId || b.id === blockId),
+    );
+    const collected: WorkedItemDto[] = [];
+    for (const b of runWorkBlocks) {
+      if (b.items?.length) collected.push(...b.items);
+    }
+    return collected;
+  }, [blocks, runId, blockId]);
+
+  if (items.length === 0) {
+    return (
+      <OrchEmptyState
+        glyph={Symbols.Psychology}
+        title="No activity yet"
+        subtitle="Steps and tool output appear here as the run executes."
+      />
+    );
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.scrollContent}>

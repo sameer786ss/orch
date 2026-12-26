@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { Surface, Text } from 'react-native-paper';
-import type { WorkspaceRefDto } from '@orch/api-client';
 import { OrchActionChip, OrchButton, OrchIconButton } from '../components/Actions';
 import { OrchEmptyState } from '../components/Feedback';
 import { useNowMillis } from '../components/HomeChrome';
-import { RunRowItem } from '../components/RunList';
+import {
+  RunActionSheets,
+  RunRowItem,
+  useRunRowActions,
+} from '../components/RunList';
 import { OrchSectionLabel } from '../components/Rows';
 import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
 import { OrchConfirmSheet } from '../components/SheetLayout';
-import { useAppStore } from '../data/appStore';
+import { useChatStore } from '../data/chatStore';
+import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
 import { Symbols } from '../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
@@ -20,14 +24,14 @@ import {
 } from '../utils/workspaceDisplay';
 
 export function WorkspaceScreen({
-  workspace,
+  workspaceUri,
   onBack,
   onNewRun,
   onOpenThread,
   onOpenFiles,
   onOpenTerminal,
 }: {
-  workspace: WorkspaceRefDto;
+  workspaceUri: string;
   onBack: () => void;
   onNewRun: (workspaceUri: string) => void;
   onOpenThread: (threadId: string) => void;
@@ -35,21 +39,43 @@ export function WorkspaceScreen({
   onOpenTerminal: (workspaceUri: string) => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    threads,
-    warmingWorkspaceUri,
-    warmWorkspace,
-    deleteWorkspace,
-    deleteThread,
-    renameThread,
-  } = useAppStore();
+  const workspaces = useSessionStore((s) => s.workspaces);
+  const threads = useSessionStore((s) => s.threads);
+  const warmingWorkspaceUri = useSessionStore((s) => s.warmingWorkspaceUri);
+  const warmWorkspace = useSessionStore((s) => s.warmWorkspace);
+  const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
+
+  const deleteThread = useChatStore((s) => s.deleteThread);
+  const renameThread = useChatStore((s) => s.renameThread);
+
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { actionState, setActionState, openActions, requestDelete } =
+    useRunRowActions();
   const nowMs = useNowMillis(true, 30_000);
 
-  const wsThreads = useMemo(
-    () => threads.filter((t) => t.workspaceUri === workspace.workspaceUri),
-    [threads, workspace.workspaceUri],
+  const workspace = useMemo(
+    () => workspaces.find((w) => w.workspaceUri === workspaceUri) ?? null,
+    [workspaces, workspaceUri],
   );
+
+  const wsThreads = useMemo(
+    () => threads.filter((t) => t.workspaceUri === workspaceUri),
+    [threads, workspaceUri],
+  );
+
+  if (!workspace) {
+    return (
+      <OrchScaffold topBar={<OrchTopBar title="Workspace" onBack={onBack} />}>
+        <OrchEmptyState
+          glyph={Symbols.FolderOpen}
+          title="Workspace unavailable"
+          subtitle="This workspace was deleted or is no longer available."
+          actionLabel="Go back"
+          onAction={onBack}
+        />
+      </OrchScaffold>
+    );
+  }
 
   const warming = warmingWorkspaceUri === workspace.workspaceUri;
 
@@ -118,6 +144,7 @@ export function WorkspaceScreen({
                 <OrchActionChip
                   label={warming ? 'Waking…' : 'Wake'}
                   glyph={Symbols.Refresh}
+                  disabled={warming}
                   onPress={() => void warmWorkspace(workspace.workspaceUri)}
                 />
               </View>
@@ -131,8 +158,8 @@ export function WorkspaceScreen({
             thread={item}
             nowMs={nowMs}
             onPress={() => onOpenThread(item.id)}
-            onRename={(title) => void renameThread(item.id, title)}
-            onDelete={() => void deleteThread(item.id)}
+            onLongPress={openActions}
+            onRequestDelete={requestDelete}
           />
         )}
         ListEmptyComponent={
@@ -147,6 +174,13 @@ export function WorkspaceScreen({
         contentContainerStyle={
           wsThreads.length === 0 ? styles.emptyContainer : styles.listContent
         }
+      />
+
+      <RunActionSheets
+        state={actionState}
+        onChangeState={setActionState}
+        onRename={(thread, title) => void renameThread(thread.id, title)}
+        onDelete={(thread) => void deleteThread(thread.id)}
       />
 
       <OrchConfirmSheet

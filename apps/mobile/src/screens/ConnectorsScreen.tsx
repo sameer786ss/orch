@@ -9,7 +9,7 @@ import { LargeTitle, LauncherPill } from '../components/HomeChrome';
 import { OrchTile } from '../components/Identity';
 import { OrchCenteredLoader } from '../components/Progress';
 import { OrchConfirmSheet } from '../components/SheetLayout';
-import { useAppStore } from '../data/appStore';
+import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
@@ -23,24 +23,24 @@ export function ConnectorsScreen({
   onStartNewRun: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    toolkits,
-    toolkitsLoading,
-    toolkitsError,
-    connectingToolkit,
-    loadToolkits,
-    connectToolkit,
-    disconnectToolkit,
-  } = useAppStore();
+  const toolkits = useSessionStore((s) => s.toolkits);
+  const toolkitsLoaded = useSessionStore((s) => s.toolkitsLoaded);
+  const toolkitsLoading = useSessionStore((s) => s.toolkitsLoading);
+  const toolkitsError = useSessionStore((s) => s.toolkitsError);
+  const connectingToolkit = useSessionStore((s) => s.connectingToolkit);
+  const loadToolkits = useSessionStore((s) => s.loadToolkits);
+  const connectToolkit = useSessionStore((s) => s.connectToolkit);
+  const disconnectToolkit = useSessionStore((s) => s.disconnectToolkit);
+
   const [filter, setFilter] = useState<ConnectorFilter>('all');
   const [disconnectTarget, setDisconnectTarget] =
     useState<ComposioToolkitDto | null>(null);
 
   useEffect(() => {
-    if (toolkits.length === 0 && !toolkitsLoading) {
+    if (!toolkitsLoaded && !toolkitsLoading) {
       void loadToolkits();
     }
-  }, [toolkits.length, toolkitsLoading, loadToolkits]);
+  }, [toolkitsLoaded, toolkitsLoading, loadToolkits]);
 
   const filtered = useMemo(() => {
     const base =

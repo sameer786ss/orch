@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Snackbar, Surface, Text } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
@@ -136,6 +137,7 @@ export function OrchSnackbar({
   duration?: number;
 }) {
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   return (
     <Snackbar
       visible={visible && Boolean(message)}
@@ -143,6 +145,7 @@ export function OrchSnackbar({
       duration={duration}
       message={message ?? ''}
       messageStyle={[OrchTextStyles.bodyMedium, { color: colors.inverseOnSurface }]}
+      wrapperStyle={{ bottom: insets.bottom }}
       action={
         actionLabel && onAction
           ? { label: actionLabel, onPress: onAction }

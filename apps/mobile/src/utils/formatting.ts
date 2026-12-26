@@ -1,4 +1,4 @@
-import { Linking } from 'react-native';
+import * as Linking from 'expo-linking';
 
 export interface TextHighlightRange {
   start: number;
@@ -32,9 +32,21 @@ export function formatBytes(bytes: number): string {
   return `${gb.toFixed(1)} GB`;
 }
 
+const ALLOWED_EXTERNAL_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'tel:']);
+
 export async function openExternalUri(rawUri: string): Promise<boolean> {
   const uri = rawUri.trim();
   if (!uri) return false;
+  let protocol = '';
+  try {
+    protocol = new URL(uri).protocol.toLowerCase();
+  } catch {
+    const colon = uri.indexOf(':');
+    protocol = colon > 0 ? uri.slice(0, colon + 1).toLowerCase() : '';
+  }
+  if (!ALLOWED_EXTERNAL_SCHEMES.has(protocol)) {
+    return false;
+  }
   try {
     await Linking.openURL(uri);
     return true;

@@ -9,10 +9,6 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 
-function escapeJavaString(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
 function copyDirRecursive(src: string, dest: string): void {
   if (!fs.existsSync(src)) return;
   fs.mkdirSync(dest, { recursive: true });
@@ -116,6 +112,15 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
       app.receiver = receivers;
 
       const services = app.service ?? [];
+      const rnfbMessaging = 'io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService';
+      if (!services.some((s) => s.$?.['android:name'] === rnfbMessaging)) {
+        services.push({
+          $: {
+            'android:name': rnfbMessaging,
+            'tools:node': 'remove',
+          },
+        } as (typeof services)[number]);
+      }
       if (!services.some((s) => s.$?.['android:name'] === 'com.orch.app.bridge.OrchFirebaseMessagingService')) {
         services.push({
           $: {
@@ -124,6 +129,9 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
           },
           'intent-filter': [
             {
+              $: { 'android:priority': '100' } as NonNullable<
+                NonNullable<(typeof services)[number]['intent-filter']>[number]['$']
+              >,
               action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }],
             },
           ],
@@ -242,8 +250,6 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
         `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="orch_background">#0E0D0C</color>\n    <color name="orch_error">#FF5C78</color>\n</resources>\n`
       );
 
-      // Update app/build.gradle abiFilters explicitly if not already narrowed
-      void escapeJavaString;
       return cfg;
     },
   ]);

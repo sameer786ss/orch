@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
 import { Text } from 'react-native-paper';
 import { marked, type Token, type Tokens } from 'marked';
 import { OrchCopyButton } from '../CopyButton';
@@ -7,6 +8,33 @@ import { OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
 import { highlightCodeBlock } from '../../utils/codeHighlighter';
 import { openExternalUri } from '../../utils/formatting';
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+};
+
+function decodeHtmlEntities(input: string): string {
+  if (!input.includes('&')) return input;
+  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const code = Number.parseInt(entity.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+    }
+    if (entity.startsWith('#')) {
+      const code = Number.parseInt(entity.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+    }
+    return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
+  });
+}
 
 export function CodeBlockView({
   code,
@@ -49,11 +77,12 @@ export function CodeBlockView({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.codeScrollContent}
       >
-        <View>
-          {lines.map((spans, idx) => (
-            <View key={idx} style={styles.codeLineRow}>
-              {lineNumbers ? (
+        {lineNumbers ? (
+          <View style={styles.codeWithNumbers}>
+            <View style={styles.lineNumbersCol}>
+              {lines.map((_, idx) => (
                 <Text
+                  key={idx}
                   style={[
                     CodeTextStyle,
                     styles.lineNum,
@@ -62,8 +91,31 @@ export function CodeBlockView({
                 >
                   {String(idx + 1).padStart(3, ' ')}
                 </Text>
-              ) : null}
-              <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
+              ))}
+            </View>
+            <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
+              {lines.map((spans, idx) => (
+                <React.Fragment key={idx}>
+                  {idx > 0 ? '\n' : null}
+                  {spans.length === 0
+                    ? ' '
+                    : spans.map((sp, sIdx) => (
+                        <Text
+                          key={sIdx}
+                          style={sp.color ? { color: sp.color } : undefined}
+                        >
+                          {sp.text}
+                        </Text>
+                      ))}
+                </React.Fragment>
+              ))}
+            </Text>
+          </View>
+        ) : (
+          <Text selectable style={[CodeTextStyle, { color: colors.onSurface }]}>
+            {lines.map((spans, idx) => (
+              <React.Fragment key={idx}>
+                {idx > 0 ? '\n' : null}
                 {spans.length === 0
                   ? ' '
                   : spans.map((sp, sIdx) => (
@@ -74,10 +126,10 @@ export function CodeBlockView({
                         {sp.text}
                       </Text>
                     ))}
-              </Text>
-            </View>
-          ))}
-        </View>
+              </React.Fragment>
+            ))}
+          </Text>
+        )}
       </ScrollView>
     </View>
   );
@@ -102,10 +154,10 @@ function renderInlineTokens(
             </React.Fragment>
           );
         }
-        return t.text;
+        return decodeHtmlEntities(t.text);
       }
       case 'escape':
-        return (token as Tokens.Escape).text;
+        return decodeHtmlEntities((token as Tokens.Escape).text);
       case 'br':
         return '\n';
       case 'strong':
@@ -140,7 +192,7 @@ function renderInlineTokens(
               },
             ]}
           >
-            {` ${(token as Tokens.Codespan).text} `}
+            {` ${decodeHtmlEntities((token as Tokens.Codespan).text)} `}
           </Text>
         );
       case 'link': {
@@ -156,12 +208,33 @@ function renderInlineTokens(
           >
             {linkTok.tokens
               ? renderInlineTokens(linkTok.tokens, colors, extra, key)
-              : linkTok.text}
+              : decodeHtmlEntities(linkTok.text)}
           </Text>
         );
       }
+      case 'image': {
+        const imgTok = token as Tokens.Image;
+        return (
+          <Text
+            key={key}
+            onPress={() => void openExternalUri(imgTok.href)}
+            style={{
+              color: colors.primary,
+              textDecorationLine: 'underline',
+            }}
+          >
+            {imgTok.text?.trim() || imgTok.href}
+          </Text>
+        );
+      }
+      case 'html': {
+        const raw = (token as Tokens.HTML).raw ?? '';
+        if (/^<br\s*\/?>$/i.test(raw.trim())) return '\n';
+        if (/^<!--[\s\S]*-->$/.test(raw.trim())) return null;
+        return '';
+      }
       default:
-        return (token as { raw?: string }).raw ?? '';
+        return decodeHtmlEntities((token as { raw?: string }).raw ?? '');
     }
   });
 }
@@ -175,6 +248,19 @@ function renderBlockToken(
   switch (token.type) {
     case 'space':
       return null;
+    case 'html': {
+      const raw = (token as Tokens.HTML).raw?.trim() ?? '';
+      if (!raw || raw.startsWith('<!--')) return null;
+      if (/^<hr\s*\/?>$/i.test(raw)) {
+        return (
+          <View
+            key={key}
+            style={[styles.hr, { backgroundColor: colors.outlineVariant }]}
+          />
+        );
+      }
+      return null;
+    }
     case 'heading': {
       const h = token as Tokens.Heading;
       const typStyle =
@@ -195,6 +281,31 @@ function renderBlockToken(
     }
     case 'paragraph': {
       const p = token as Tokens.Paragraph;
+      const onlyImg =
+        p.tokens?.length === 1 && p.tokens[0]?.type === 'image'
+          ? (p.tokens[0] as Tokens.Image)
+          : null;
+      if (onlyImg && /^https?:\/\//i.test(onlyImg.href)) {
+        return (
+          <Pressable
+            key={key}
+            onPress={() => void openExternalUri(onlyImg.href)}
+            style={[
+              styles.inlineImageWrap,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                borderColor: colors.outlineVariant,
+              },
+            ]}
+          >
+            <Image
+              source={{ uri: onlyImg.href }}
+              contentFit="contain"
+              style={styles.inlineImage}
+            />
+          </Pressable>
+        );
+      }
       return (
         <Text
           key={key}
@@ -215,7 +326,7 @@ function renderBlockToken(
         >
           {t.tokens
             ? renderInlineTokens(t.tokens, colors, extra, key)
-            : t.text}
+            : decodeHtmlEntities(t.text)}
         </Text>
       );
     }
@@ -369,14 +480,18 @@ function renderBlockToken(
           selectable
           style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}
         >
-          {raw.trim()}
+          {decodeHtmlEntities(raw.trim())}
         </Text>
       );
     }
   }
 }
 
-export function ChatMarkdown({ markdown }: { markdown: string }) {
+export const ChatMarkdown = React.memo(function ChatMarkdown({
+  markdown,
+}: {
+  markdown: string;
+}) {
   const { colors, extra } = useOrchTheme();
   const tokens = useMemo(() => {
     try {
@@ -393,7 +508,7 @@ export function ChatMarkdown({ markdown }: { markdown: string }) {
       {tokens.map((tok, idx) => renderBlockToken(tok, colors, extra, `md:${idx}`))}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {
@@ -419,13 +534,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  codeLineRow: {
+  codeWithNumbers: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+  },
+  lineNumbersCol: {
+    marginRight: 12,
   },
   lineNum: {
-    marginRight: 12,
     opacity: 0.65,
+  },
+  inlineImageWrap: {
+    borderRadius: OrchShapes.medium,
+    borderWidth: 1,
+    overflow: 'hidden',
+    height: 220,
+    width: '100%',
+  },
+  inlineImage: {
+    width: '100%',
+    height: '100%',
   },
   blockquote: {
     borderLeftWidth: 3,

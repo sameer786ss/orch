@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 import { Text, TouchableRipple } from 'react-native-paper';
 import type { ThreadSummaryDto } from '@orch/api-client';
 import { formatRelativeIso } from '@orch/api-client/pure';
@@ -29,7 +29,7 @@ export function HighlightedText({
 }: {
   text: string;
   query: string;
-  style: any;
+  style?: StyleProp<TextStyle>;
   highlightColor: string;
   numberOfLines?: number;
 }) {
@@ -67,28 +67,173 @@ export function HighlightedText({
   );
 }
 
-export function RunRowItem({
+export interface RunActionState {
+  thread: ThreadSummaryDto;
+  mode: 'actions' | 'rename' | 'delete';
+}
+
+export function useRunRowActions() {
+  const [actionState, setActionState] = useState<RunActionState | null>(null);
+
+  const openActions = useCallback((thread: ThreadSummaryDto) => {
+    setActionState({ thread, mode: 'actions' });
+  }, []);
+
+  const requestDelete = useCallback((thread: ThreadSummaryDto) => {
+    setActionState({ thread, mode: 'delete' });
+  }, []);
+
+  const closeActions = useCallback(() => {
+    setActionState(null);
+  }, []);
+
+  return {
+    actionState,
+    setActionState,
+    openActions,
+    requestDelete,
+    closeActions,
+  };
+}
+
+export function RunActionSheets({
+  state,
+  onChangeState,
+  onRename,
+  onDelete,
+}: {
+  state: RunActionState | null;
+  onChangeState: (next: RunActionState | null) => void;
+  onRename: (thread: ThreadSummaryDto, nextTitle: string) => void;
+  onDelete: (thread: ThreadSummaryDto) => void;
+}) {
+  const { colors } = useOrchTheme();
+  const [draftTitle, setDraftTitle] = useState('');
+
+  useEffect(() => {
+    if (state?.mode === 'rename') {
+      setDraftTitle(state.thread.title);
+    }
+  }, [state]);
+
+  const activeThread = state?.thread ?? null;
+
+  return (
+    <>
+      <OrchSheet
+        visible={state?.mode === 'actions'}
+        onDismiss={() => onChangeState(null)}
+      >
+        <OrchSheetHeader
+          title={activeThread?.title || 'Run'}
+          subtitle={activeThread?.workspaceLabel || 'Workspace'}
+        />
+        <View style={styles.sheetActions}>
+          <Pressable
+            onPress={() => {
+              if (!activeThread) return;
+              onChangeState({ thread: activeThread, mode: 'rename' });
+            }}
+            style={styles.sheetActionRow}
+          >
+            <Symbol glyph={Symbols.Edit} size={20} color={colors.onSurface} />
+            <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
+              Rename run
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              if (!activeThread) return;
+              onChangeState({ thread: activeThread, mode: 'delete' });
+            }}
+            style={styles.sheetActionRow}
+          >
+            <Symbol glyph={Symbols.Delete} size={20} color={colors.error} />
+            <Text style={[OrchTextStyles.bodyLarge, { color: colors.error }]}>
+              Delete run
+            </Text>
+          </Pressable>
+        </View>
+      </OrchSheet>
+
+      <OrchSheet
+        visible={state?.mode === 'rename'}
+        onDismiss={() => onChangeState(null)}
+      >
+        <OrchSheetHeader title="Rename run" />
+        <View style={styles.renameBody}>
+          <OrchField
+            value={draftTitle}
+            onChangeText={setDraftTitle}
+            placeholder="Run title"
+            autoFocus
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              const trimmed = draftTitle.trim();
+              if (activeThread && trimmed) {
+                onRename(activeThread, trimmed);
+                onChangeState(null);
+              }
+            }}
+          />
+          <View style={styles.renameButtons}>
+            <OrchButton
+              label="Cancel"
+              variant="text"
+              onPress={() => onChangeState(null)}
+            />
+            <OrchButton
+              label="Save"
+              disabled={!draftTitle.trim()}
+              onPress={() => {
+                const trimmed = draftTitle.trim();
+                if (activeThread && trimmed) {
+                  onRename(activeThread, trimmed);
+                  onChangeState(null);
+                }
+              }}
+            />
+          </View>
+        </View>
+      </OrchSheet>
+
+      <OrchConfirmSheet
+        visible={state?.mode === 'delete'}
+        title="Delete run?"
+        body="This permanently removes this run and its conversation history."
+        confirmLabel="Delete"
+        confirmVariant="danger"
+        onConfirm={() => {
+          if (activeThread) {
+            onDelete(activeThread);
+          }
+          onChangeState(null);
+        }}
+        onDismiss={() => onChangeState(null)}
+      />
+    </>
+  );
+}
+
+export const RunRowItem = React.memo(function RunRowItem({
   thread,
   nowMs,
   searchQuery = '',
   selected = false,
   onPress,
-  onRename,
-  onDelete,
+  onLongPress,
+  onRequestDelete,
 }: {
   thread: ThreadSummaryDto;
   nowMs: number;
   searchQuery?: string;
   selected?: boolean;
   onPress: () => void;
-  onRename: (nextTitle: string) => void;
-  onDelete: () => void;
+  onLongPress: (thread: ThreadSummaryDto) => void;
+  onRequestDelete: (thread: ThreadSummaryDto) => void;
 }) {
   const { colors } = useOrchTheme();
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [draftTitle, setDraftTitle] = useState(thread.title);
 
   const running = isThreadRunning(thread);
   const waiting = thread.activeRunStatus === 'waiting_interaction';
@@ -104,136 +249,49 @@ export function RunRowItem({
   const relTime = formatRelativeIso(thread.updatedAt, nowMs);
 
   return (
-    <>
-      <OrchSwipeToDelete onDelete={() => setConfirmDelete(true)}>
-        <TouchableRipple
-          onPress={onPress}
-          onLongPress={() => {
-            setDraftTitle(thread.title);
-            setActionsOpen(true);
-          }}
-          style={[
-            styles.row,
-            selected && { backgroundColor: colors.surfaceContainerHigh },
-          ]}
-        >
-          <View style={styles.rowInner}>
-            <OrchRunStatusIndicator
-              running={running}
-              color={indicatorColor}
-              halo={running}
-              size={16}
-            />
-            <View style={styles.rowText}>
-              <HighlightedText
-                text={thread.title || 'Untitled run'}
-                query={searchQuery}
-                numberOfLines={1}
-                style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-                highlightColor={colors.primary}
-              />
-              <View style={styles.metaRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
-                >
-                  {thread.workspaceLabel || 'Workspace'} · {relTime}
-                </Text>
-              </View>
-            </View>
-            <Symbol
-              glyph={Symbols.ChevronRight}
-              size={18}
-              color={colors.onSurfaceVariant}
-            />
-          </View>
-        </TouchableRipple>
-      </OrchSwipeToDelete>
-
-      <OrchSheet visible={actionsOpen} onDismiss={() => setActionsOpen(false)}>
-        <OrchSheetHeader
-          title={thread.title || 'Run'}
-          subtitle={thread.workspaceLabel || 'Workspace'}
-        />
-        <View style={styles.sheetActions}>
-          <Pressable
-            onPress={() => {
-              setActionsOpen(false);
-              setDraftTitle(thread.title);
-              setRenaming(true);
-            }}
-            style={styles.sheetActionRow}
-          >
-            <Symbol glyph={Symbols.Edit} size={20} color={colors.onSurface} />
-            <Text style={[OrchTextStyles.bodyLarge, { color: colors.onSurface }]}>
-              Rename run
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              setActionsOpen(false);
-              setConfirmDelete(true);
-            }}
-            style={styles.sheetActionRow}
-          >
-            <Symbol glyph={Symbols.Delete} size={20} color={colors.error} />
-            <Text style={[OrchTextStyles.bodyLarge, { color: colors.error }]}>
-              Delete run
-            </Text>
-          </Pressable>
-        </View>
-      </OrchSheet>
-
-      <OrchSheet visible={renaming} onDismiss={() => setRenaming(false)}>
-        <OrchSheetHeader title="Rename run" />
-        <View style={styles.renameBody}>
-          <OrchField
-            value={draftTitle}
-            onChangeText={setDraftTitle}
-            placeholder="Run title"
-            autoFocus
-            autoCapitalize="sentences"
-            returnKeyType="done"
-            onSubmitEditing={() => {
-              if (draftTitle.trim()) {
-                onRename(draftTitle.trim());
-                setRenaming(false);
-              }
-            }}
+    <OrchSwipeToDelete onDelete={() => onRequestDelete(thread)}>
+      <TouchableRipple
+        onPress={onPress}
+        onLongPress={() => onLongPress(thread)}
+        style={[
+          styles.row,
+          selected && { backgroundColor: colors.surfaceContainerHigh },
+        ]}
+      >
+        <View style={styles.rowInner}>
+          <OrchRunStatusIndicator
+            running={running}
+            color={indicatorColor}
+            halo={running}
+            size={16}
           />
-          <View style={styles.renameButtons}>
-            <OrchButton
-              label="Cancel"
-              variant="text"
-              onPress={() => setRenaming(false)}
+          <View style={styles.rowText}>
+            <HighlightedText
+              text={thread.title || 'Untitled run'}
+              query={searchQuery}
+              numberOfLines={1}
+              style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
+              highlightColor={colors.primary}
             />
-            <OrchButton
-              label="Save"
-              disabled={!draftTitle.trim()}
-              onPress={() => {
-                onRename(draftTitle.trim());
-                setRenaming(false);
-              }}
-            />
+            <View style={styles.metaRow}>
+              <Text
+                numberOfLines={1}
+                style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}
+              >
+                {thread.workspaceLabel || 'Workspace'} · {relTime}
+              </Text>
+            </View>
           </View>
+          <Symbol
+            glyph={Symbols.ChevronRight}
+            size={18}
+            color={colors.onSurfaceVariant}
+          />
         </View>
-      </OrchSheet>
-
-      <OrchConfirmSheet
-        visible={confirmDelete}
-        title="Delete run?"
-        body="This permanently removes this run and its conversation history."
-        confirmLabel="Delete"
-        confirmVariant="danger"
-        onConfirm={() => {
-          setConfirmDelete(false);
-          onDelete();
-        }}
-        onDismiss={() => setConfirmDelete(false)}
-      />
-    </>
+      </TouchableRipple>
+    </OrchSwipeToDelete>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

@@ -141,9 +141,6 @@ export function OrchSearchField({
 }
 
 const styles = StyleSheet.create({
-  fieldOutline: {
-    borderRadius: OrchShapes.medium,
-  },
   searchbar: {
     borderRadius: OrchShapes.extraExtraLarge,
     height: 46,

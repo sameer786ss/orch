@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  WebView,
+  type WebViewMessageEvent,
+  type WebViewProps,
+} from 'react-native-webview';
 import { OrchIconButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import { OrchStatusDot } from '../Progress';
-import { useAppStore } from '../../data/appStore';
+import { useTerminalStore } from '../../data/terminalStore';
 import { Symbols } from '../../icons/Symbols';
 import {
   TerminalBackground,
@@ -41,20 +46,21 @@ export function TerminalPanelContent({
   workspaceUri: string;
 }) {
   const { colors } = useOrchTheme();
+  const insets = useSafeAreaInsets();
   const webViewRef = useRef<WebView>(null);
-  const {
-    terminalStatus,
-    terminalError,
-    terminalBuffer,
-    connectTerminal,
-    sendTerminalInput,
-    resizeTerminal,
-    addTerminalListener,
-  } = useAppStore();
+  const readyRef = useRef(false);
+  const dimsRef = useRef({ cols: 80, rows: 24 });
+
+  const status = useTerminalStore((s) => s.status);
+  const error = useTerminalStore((s) => s.error);
+  const connect = useTerminalStore((s) => s.connect);
+  const sendInput = useTerminalStore((s) => s.sendInput);
+  const resize = useTerminalStore((s) => s.resize);
+  const clearBuffer = useTerminalStore((s) => s.clearBuffer);
+  const addListener = useTerminalStore((s) => s.addListener);
 
   const [ctrlActive, setCtrlActive] = useState(false);
   const [altActive, setAltActive] = useState(false);
-  const readyRef = useRef(false);
 
   const writeChunkToWebView = useCallback((chunk: string) => {
     if (!readyRef.current || !webViewRef.current) return;
@@ -64,11 +70,11 @@ export function TerminalPanelContent({
   }, []);
 
   useEffect(() => {
-    const unsub = addTerminalListener(writeChunkToWebView);
+    const unsub = addListener(writeChunkToWebView);
     return () => {
       unsub();
     };
-  }, [addTerminalListener, writeChunkToWebView]);
+  }, [addListener, writeChunkToWebView]);
 
   const handleMessage = (ev: WebViewMessageEvent) => {
     try {
@@ -80,14 +86,17 @@ export function TerminalPanelContent({
       };
       if (msg.type === 'ready') {
         readyRef.current = true;
-        if (terminalBuffer) {
-          writeChunkToWebView(terminalBuffer);
+        const buffered = useTerminalStore.getState().buffer;
+        if (buffered) {
+          writeChunkToWebView(buffered);
         }
         const cols = Math.max(20, msg.cols || 80);
         const rows = Math.max(10, msg.rows || 24);
-        void connectTerminal(workspaceUri, cols, rows);
+        dimsRef.current = { cols, rows };
+        void connect(workspaceUri, cols, rows);
       } else if (msg.type === 'resize' && msg.cols && msg.rows) {
-        resizeTerminal(msg.cols, msg.rows);
+        dimsRef.current = { cols: msg.cols, rows: msg.rows };
+        resize(msg.cols, msg.rows);
       } else if (msg.type === 'input' && msg.data) {
         let out = msg.data;
         if (ctrlActive && out.length === 1) {
@@ -100,34 +109,41 @@ export function TerminalPanelContent({
           out = `\u001b${out}`;
           setAltActive(false);
         }
-        sendTerminalInput(out);
+        sendInput(out);
       }
     } catch {
       // Ignore malformed bridge messages
     }
   };
 
+  const handleReconnect = () => {
+    const { cols, rows } = dimsRef.current;
+    void connect(workspaceUri, cols, rows, true);
+  };
+
   const statusColor =
-    terminalStatus === 'connected'
+    status === 'connected'
       ? '#46D486'
-      : terminalStatus === 'error'
+      : status === 'error'
         ? colors.error
-        : terminalStatus === 'exited'
+        : status === 'exited'
           ? colors.onSurfaceVariant
           : colors.primary;
 
   const statusLabel =
-    terminalStatus === 'connected'
+    status === 'connected'
       ? 'Connected'
-      : terminalStatus === 'connecting'
+      : status === 'connecting'
         ? 'Connecting…'
-        : terminalStatus === 'exited'
+        : status === 'exited'
           ? 'Session ended'
-          : terminalStatus === 'error'
+          : status === 'error'
             ? 'Connection error'
             : 'Idle';
 
-  const WebViewComponent = WebView as unknown as React.ComponentType<any>;
+  const NativeWebView = WebView as unknown as React.ComponentType<
+    WebViewProps & { ref?: React.Ref<WebView> }
+  >;
 
   return (
     <View style={[styles.root, { backgroundColor: TerminalBackground }]}>
@@ -140,7 +156,7 @@ export function TerminalPanelContent({
         <View style={styles.statusLeft}>
           <OrchStatusDot
             color={statusColor}
-            pulse={terminalStatus === 'connecting'}
+            pulse={status === 'connecting'}
             size={8}
           />
           <Text
@@ -156,6 +172,7 @@ export function TerminalPanelContent({
             color={TerminalForeground}
             accessibilityLabel="Clear terminal"
             onPress={() => {
+              clearBuffer();
               webViewRef.current?.injectJavaScript(
                 'window.orchTerm && window.orchTerm.clear(); true;',
               );
@@ -166,23 +183,23 @@ export function TerminalPanelContent({
             size="extra-small"
             color={TerminalForeground}
             accessibilityLabel="Reconnect terminal"
-            onPress={() => void connectTerminal(workspaceUri, 80, 24)}
+            onPress={handleReconnect}
           />
         </View>
       </View>
 
-      {terminalError ? (
+      {error ? (
         <View style={styles.errBox}>
           <OrchNotice
-            message={terminalError}
+            message={error}
             tone="error"
             actionLabel="Retry"
-            onAction={() => void connectTerminal(workspaceUri, 80, 24)}
+            onAction={handleReconnect}
           />
         </View>
       ) : null}
 
-      <WebViewComponent
+      <NativeWebView
         ref={webViewRef}
         source={{ uri: TERMINAL_HTML_URI }}
         originWhitelist={['file://*', 'about:blank']}
@@ -203,7 +220,10 @@ export function TerminalPanelContent({
           styles.quickBar,
           { borderTopColor: 'rgba(255,255,255,0.08)' },
         ]}
-        contentContainerStyle={styles.quickBarContent}
+        contentContainerStyle={[
+          styles.quickBarContent,
+          { paddingBottom: Math.max(8, insets.bottom) },
+        ]}
       >
         <Pressable
           onPress={() => setCtrlActive((c) => !c)}
@@ -250,7 +270,7 @@ export function TerminalPanelContent({
         {QUICK_KEYS.map((k) => (
           <Pressable
             key={k.label}
-            onPress={() => sendTerminalInput(k.seq)}
+            onPress={() => sendInput(k.seq)}
             style={({ pressed }) => [
               styles.keyChip,
               { backgroundColor: pressed ? '#35312E' : '#1F1C1A' },
@@ -301,7 +321,7 @@ const styles = StyleSheet.create({
   },
   quickBarContent: {
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingTop: 8,
     gap: 6,
     alignItems: 'center',
   },

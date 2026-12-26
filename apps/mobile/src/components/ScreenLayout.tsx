@@ -12,6 +12,7 @@ export function OrchTopBar({
   title,
   subtitle,
   onBack,
+  backGlyph = Symbols.ArrowBack,
   backAccessibilityLabel = 'Back',
   navigationIcon,
   actions,
@@ -20,6 +21,7 @@ export function OrchTopBar({
   title?: string;
   subtitle?: string;
   onBack?: () => void;
+  backGlyph?: string;
   backAccessibilityLabel?: string;
   navigationIcon?: React.ReactNode;
   actions?: React.ReactNode;
@@ -39,7 +41,7 @@ export function OrchTopBar({
       {navigationIcon ??
         (onBack ? (
           <OrchIconButton
-            glyph={Symbols.ArrowBack}
+            glyph={backGlyph}
             accessibilityLabel={backAccessibilityLabel}
             onPress={onBack}
           />
@@ -118,7 +120,7 @@ export function OrchExpandable({
       entering={FadeIn.duration(160)}
       exiting={FadeOut.duration(120)}
       layout={LinearTransition.duration(180)}
-      style={style}
+      style={[styles.expandable, style]}
     >
       {children}
     </Animated.View>
@@ -150,5 +152,8 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignSelf: 'center',
+  },
+  expandable: {
+    overflow: 'hidden',
   },
 });

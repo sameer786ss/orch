@@ -6,14 +6,24 @@ import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { enableScreens } from 'react-native-screens';
 import { OrchApp } from './OrchApp';
+import { OrchSnackbar } from './components/Feedback';
 import { OrchCenteredLoader } from './components/Progress';
 import { UpdateSheet } from './components/sheets/UpdateSheet';
-import { useAppStore } from './data/appStore';
+import {
+  bootstrapAppSession,
+  resetSessionState,
+  startEventStream,
+  stopEventStream,
+} from './data/appStore';
 import { useAuthStore } from './data/authStore';
+import { useSessionStore } from './data/sessionStore';
 import { useUpdateStore } from './data/updateStore';
 import { AuthScreen } from './screens/AuthScreen';
 import { OrchThemeProvider, useOrchTheme } from './theme/theme';
+
+enableScreens(true);
 
 const ORCH_LOGO = require('../assets/images/ic_orch_logo.png');
 
@@ -29,18 +39,20 @@ if (sentryDsn && !__DEV__) {
 
 function RootStage() {
   const { colors, dark } = useOrchTheme();
-  const { loading, user, init } = useAuthStore();
-  const { bootstrap, resetSessionState, startEventStream, stopEventStream } =
-    useAppStore();
-  const { checkOnForeground } = useUpdateStore();
+  const loading = useAuthStore((s) => s.loading);
+  const user = useAuthStore((s) => s.user);
+  const initAuth = useAuthStore((s) => s.init);
+  const checkOnForeground = useUpdateStore((s) => s.checkOnForeground);
+  const snackbarMessage = useSessionStore((s) => s.snackbarMessage);
+  const clearSnackbar = useSessionStore((s) => s.clearSnackbar);
 
   useEffect(() => {
-    const unsubAuth = init();
-    void useAppStore.getState().loadInitialPreferences();
+    const unsubAuth = initAuth();
+    void useSessionStore.getState().loadInitialPreferences();
     return () => {
       unsubAuth();
     };
-  }, [init]);
+  }, [initAuth]);
 
   useEffect(() => {
     if (!user) {
@@ -54,14 +66,14 @@ function RootStage() {
       ).catch(() => {});
     }
 
-    void bootstrap();
+    void bootstrapAppSession(false);
     startEventStream();
     void checkOnForeground();
 
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         startEventStream();
-        void bootstrap(true);
+        void bootstrapAppSession(true);
         void checkOnForeground();
       } else {
         stopEventStream();
@@ -72,7 +84,7 @@ function RootStage() {
       sub.remove();
       stopEventStream();
     };
-  }, [user, bootstrap, resetSessionState, startEventStream, stopEventStream, checkOnForeground]);
+  }, [user, checkOnForeground]);
 
   return (
     <View style={[styles.stage, { backgroundColor: colors.background }]}>
@@ -87,6 +99,11 @@ function RootStage() {
       ) : (
         <>
           <OrchApp />
+          <OrchSnackbar
+            message={snackbarMessage}
+            visible={Boolean(snackbarMessage)}
+            onDismiss={clearSnackbar}
+          />
           <UpdateSheet />
         </>
       )}
@@ -95,7 +112,7 @@ function RootStage() {
 }
 
 export function App() {
-  const themeMode = useAppStore((s) => s.themeMode);
+  const themeMode = useSessionStore((s) => s.themeMode);
 
   return (
     <GestureHandlerRootView style={styles.root}>

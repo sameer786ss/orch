@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Switch, Text } from 'react-native-paper';
 import type { WorkspaceRefDto } from '@orch/api-client';
@@ -6,7 +6,7 @@ import { OrchButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import { OrchField } from '../Fields';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
+import { useSessionStore } from '../../data/sessionStore';
 import { OrchDimens, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
@@ -20,11 +20,22 @@ export function NewWorkspaceSheet({
   onCreated?: (ws: WorkspaceRefDto) => void;
 }) {
   const { colors } = useOrchTheme();
-  const { createWorkspace, creatingWorkspace } = useAppStore();
+  const createWorkspace = useSessionStore((s) => s.createWorkspace);
+  const creatingWorkspace = useSessionStore((s) => s.creatingWorkspace);
+
   const [label, setLabel] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [initGit, setInitGit] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) {
+      setLabel('');
+      setRepoUrl('');
+      setInitGit(true);
+      setError(null);
+    }
+  }, [visible]);
 
   const handleSubmit = async () => {
     if (!label.trim()) {
@@ -38,8 +49,6 @@ export function NewWorkspaceSheet({
         repoUrl: repoUrl.trim() || null,
         initGit: !repoUrl.trim() ? initGit : false,
       });
-      setLabel('');
-      setRepoUrl('');
       onDismiss();
       onCreated?.(ws);
     } catch (err) {

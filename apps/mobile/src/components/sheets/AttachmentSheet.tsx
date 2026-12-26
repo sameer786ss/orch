@@ -5,7 +5,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { Surface, Text } from 'react-native-paper';
 import { OrchTile } from '../Identity';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
+import { useChatStore } from '../../data/chatStore';
+import { useSessionStore } from '../../data/sessionStore';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
@@ -20,9 +21,31 @@ export function AttachmentSheet({
   onBrowseWorkspaceFiles?: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const { attachFile, showSnackbar } = useAppStore();
+  const showSnackbar = useSessionStore((s) => s.showSnackbar);
+  const models = useSessionStore((s) => s.models);
+  const threads = useSessionStore((s) => s.threads);
+  const defaultModelId = useSessionStore((s) => s.defaultModelId);
+
+  const attachFile = useChatStore((s) => s.attachFile);
+  const activeThreadId = useChatStore((s) => s.activeThreadId);
+  const draftModelId = useChatStore((s) => s.draftModelId);
+
+  const activeThread = activeThreadId
+    ? threads.find((t) => t.id === activeThreadId) ?? null
+    : null;
+  const activeModelId = activeThread?.modelId ?? draftModelId ?? defaultModelId;
+  const activeModel = models.find((m) => m.id === activeModelId) ?? null;
+  const supportsImages = activeModel?.modalities?.image ?? true;
+
+  const warnUnsupportedImage = () => {
+    showSnackbar(`${activeModel?.name ?? 'Current model'} does not support images`);
+  };
 
   const handleCamera = async () => {
+    if (!supportsImages) {
+      warnUnsupportedImage();
+      return;
+    }
     onDismiss();
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -48,6 +71,10 @@ export function AttachmentSheet({
   };
 
   const handlePhotos = async () => {
+    if (!supportsImages) {
+      warnUnsupportedImage();
+      return;
+    }
     onDismiss();
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
@@ -56,13 +83,23 @@ export function AttachmentSheet({
         quality: 0.92,
       });
       if (res.canceled) return;
+      let firstError: string | null = null;
       for (const asset of res.assets) {
-        await attachFile({
-          uri: asset.uri,
-          name: asset.fileName ?? `image_${Date.now()}.jpg`,
-          mime: asset.mimeType ?? 'image/jpeg',
-          sizeBytes: asset.fileSize,
-        });
+        try {
+          await attachFile({
+            uri: asset.uri,
+            name: asset.fileName ?? `image_${Date.now()}.jpg`,
+            mime: asset.mimeType ?? 'image/jpeg',
+            sizeBytes: asset.fileSize,
+          });
+        } catch (err) {
+          if (!firstError) {
+            firstError = err instanceof Error ? err.message : 'Failed to attach image';
+          }
+        }
+      }
+      if (firstError) {
+        showSnackbar(firstError);
       }
     } catch (err) {
       showSnackbar(err instanceof Error ? err.message : 'Failed to attach image');
@@ -77,13 +114,23 @@ export function AttachmentSheet({
         copyToCacheDirectory: true,
       });
       if (res.canceled) return;
+      let firstError: string | null = null;
       for (const asset of res.assets) {
-        await attachFile({
-          uri: asset.uri,
-          name: asset.name,
-          mime: asset.mimeType,
-          sizeBytes: asset.size,
-        });
+        try {
+          await attachFile({
+            uri: asset.uri,
+            name: asset.name,
+            mime: asset.mimeType,
+            sizeBytes: asset.size,
+          });
+        } catch (err) {
+          if (!firstError) {
+            firstError = err instanceof Error ? err.message : 'Failed to attach file';
+          }
+        }
+      }
+      if (firstError) {
+        showSnackbar(firstError);
       }
     } catch (err) {
       showSnackbar(err instanceof Error ? err.message : 'Failed to attach file');
@@ -98,7 +145,7 @@ export function AttachmentSheet({
           elevation={0}
           backgroundColor={colors.surfaceContainerHigh}
           borderRadius={OrchShapes.large}
-          style={styles.tileCard}
+          style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
         >
           <Pressable onPress={() => void handleCamera()} style={styles.tileTap}>
             <OrchTile glyph={Symbols.PhotoCamera} color={colors.primary} size={44} />
@@ -112,7 +159,7 @@ export function AttachmentSheet({
           elevation={0}
           backgroundColor={colors.surfaceContainerHigh}
           borderRadius={OrchShapes.large}
-          style={styles.tileCard}
+          style={[styles.tileCard, !supportsImages && styles.tileDisabled]}
         >
           <Pressable onPress={() => void handlePhotos()} style={styles.tileTap}>
             <OrchTile glyph={Symbols.Image} color={colors.secondary} size={44} />
@@ -179,6 +226,9 @@ const styles = StyleSheet.create({
     minWidth: '45%',
     borderRadius: OrchShapes.large,
     overflow: 'hidden',
+  },
+  tileDisabled: {
+    opacity: 0.45,
   },
   tileTap: {
     alignItems: 'center',

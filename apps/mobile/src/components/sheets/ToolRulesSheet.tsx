@@ -5,7 +5,7 @@ import { OrchIconButton } from '../Actions';
 import { OrchEmptyState } from '../Feedback';
 import { OrchCenteredLoader } from '../Progress';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
+import { useSessionStore } from '../../data/sessionStore';
 import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { CodeTextStyle, OrchTextStyles } from '../../theme/typography';
@@ -18,7 +18,10 @@ export function ToolRulesSheet({
   onDismiss: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const { policies, policiesLoading, loadPolicies, deletePolicy } = useAppStore();
+  const policies = useSessionStore((s) => s.policies);
+  const policiesLoading = useSessionStore((s) => s.policiesLoading);
+  const loadPolicies = useSessionStore((s) => s.loadPolicies);
+  const deletePolicy = useSessionStore((s) => s.deletePolicy);
 
   useEffect(() => {
     if (visible) {

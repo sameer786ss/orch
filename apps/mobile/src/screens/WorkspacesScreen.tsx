@@ -9,7 +9,7 @@ import { LargeTitle, LauncherPill, useNowMillis } from '../components/HomeChrome
 import { OrchTile } from '../components/Identity';
 import { OrchSwipeToDelete } from '../components/Rows';
 import { OrchConfirmSheet } from '../components/SheetLayout';
-import { useAppStore } from '../data/appStore';
+import { useSessionStore } from '../data/sessionStore';
 import { GitHubIcon } from '../icons/BrandSvgs';
 import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchDimens, useOrchTheme } from '../theme/theme';
@@ -30,14 +30,13 @@ export function WorkspacesScreen({
   onStartNewRun: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    workspaces,
-    activeWorkspaceUri,
-    threads,
-    refreshWorkspaces,
-    deleteWorkspace,
-    setActiveWorkspaceUri,
-  } = useAppStore();
+  const workspaces = useSessionStore((s) => s.workspaces);
+  const activeWorkspaceUri = useSessionStore((s) => s.activeWorkspaceUri);
+  const threads = useSessionStore((s) => s.threads);
+  const refreshWorkspaces = useSessionStore((s) => s.refreshWorkspaces);
+  const deleteWorkspace = useSessionStore((s) => s.deleteWorkspace);
+  const setActiveWorkspaceUri = useSessionStore((s) => s.setActiveWorkspaceUri);
+
   const [refreshing, setRefreshing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceRefDto | null>(null);
   const nowMs = useNowMillis(workspaces.length > 0, 60_000);

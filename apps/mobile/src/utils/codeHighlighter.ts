@@ -65,9 +65,8 @@ const BUILTIN_TYPES = new Set([
   'i64', 'i128', 'int', 'isize', 'long', 'never', 'number', 'short', 'str', 'string',
   'symbol', 'u8', 'u16', 'u32', 'u64', 'u128', 'uint', 'unknown', 'usize', 'Int', 'Long',
   'Double', 'Float', 'Boolean', 'String', 'Unit', 'Nothing', 'Any', 'Byte', 'Short', 'Char',
-  'List', 'Map', 'Set', 'Sequence', 'Array', 'Pair', 'Triple', 'Result', 'Flow', 'StateFlow',
-  'MutableStateFlow', 'Modifier', 'Color', 'Dp', 'TextStyle', 'AnnotatedString', 'Promise',
-  'Record', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
+  'List', 'Map', 'Set', 'Sequence', 'Array', 'Result', 'Promise', 'Record', 'Partial',
+  'Required', 'Readonly', 'Pick', 'Omit', 'ReactNode', 'JSX',
 ]);
 
 const MAX_HIGHLIGHT_LINES = 5000;
@@ -238,7 +237,7 @@ function resolveLanguageFromFileName(fileName: string): SyntaxLanguage {
 }
 
 function isIdentStart(c: string): boolean {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_';
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$';
 }
 
 function isIdentPart(c: string): boolean {
@@ -270,7 +269,16 @@ function scanQuoted(line: string, start: number, quote: string, allowEscapes: bo
 function scanNumber(line: string, start: number): number {
   let i = start;
   if (line[i] === '-') i++;
-  while (i < line.length && (isDigit(line[i]!) || line[i] === '.' || line[i] === '_' || line[i] === 'x' || line[i] === 'X' || (line[i]! >= 'a' && line[i]! <= 'f') || (line[i]! >= 'A' && line[i]! <= 'F'))) {
+  while (
+    i < line.length &&
+    (isDigit(line[i]!) ||
+      line[i] === '.' ||
+      line[i] === '_' ||
+      line[i] === 'x' ||
+      line[i] === 'X' ||
+      (line[i]! >= 'a' && line[i]! <= 'f') ||
+      (line[i]! >= 'A' && line[i]! <= 'F'))
+  ) {
     i++;
   }
   return i;
@@ -295,10 +303,6 @@ function pushSpan(spans: HighlightSpan[], text: string, color?: string) {
 interface BlockState {
   inBlockComment: boolean;
   inXmlComment: boolean;
-  inXmlTag: boolean;
-  inFence: boolean;
-  fenceChar: string;
-  fenceLength: number;
 }
 
 function highlightCodeLine(
@@ -394,6 +398,184 @@ function highlightCodeLine(
   return spans;
 }
 
+function highlightMarkupLine(line: string, state: BlockState, palette: SyntaxPalette): HighlightSpan[] {
+  const spans: HighlightSpan[] = [];
+  const n = line.length;
+  let i = 0;
+
+  while (i < n) {
+    if (state.inXmlComment) {
+      const end = line.indexOf('-->', i);
+      if (end < 0) {
+        pushSpan(spans, line.slice(i), palette.comment);
+        return spans;
+      }
+      pushSpan(spans, line.slice(i, end + 3), palette.comment);
+      state.inXmlComment = false;
+      i = end + 3;
+      continue;
+    }
+
+    if (line.startsWith('<!--', i)) {
+      const end = line.indexOf('-->', i + 4);
+      if (end < 0) {
+        pushSpan(spans, line.slice(i), palette.comment);
+        state.inXmlComment = true;
+        return spans;
+      }
+      pushSpan(spans, line.slice(i, end + 3), palette.comment);
+      i = end + 3;
+      continue;
+    }
+
+    const c = line[i]!;
+    if (c === '<') {
+      const close = line.indexOf('>', i + 1);
+      if (close < 0) {
+        pushSpan(spans, line.slice(i), palette.tag);
+        return spans;
+      }
+      const tagChunk = line.slice(i, close + 1);
+      // Simple inner scan for tag name, attributes, and quoted attribute values
+      let j = 0;
+      while (j < tagChunk.length) {
+        const ch = tagChunk[j]!;
+        if (ch === '<' || ch === '>' || ch === '/' || ch === '=') {
+          pushSpan(spans, ch, palette.punctuation);
+          j++;
+        } else if (ch === '"' || ch === "'") {
+          const qEnd = scanQuoted(tagChunk, j, ch, true);
+          pushSpan(spans, tagChunk.slice(j, qEnd), palette.string);
+          j = qEnd;
+        } else if (isWhitespace(ch)) {
+          pushSpan(spans, ch, undefined);
+          j++;
+        } else {
+          let k = j;
+          while (k < tagChunk.length && !isWhitespace(tagChunk[k]!) && !'<>/="'.includes(tagChunk[k]!) && tagChunk[k] !== "'") {
+            k++;
+          }
+          const token = tagChunk.slice(j, k);
+          const isTagName = j === 1 || (j === 2 && tagChunk[1] === '/');
+          pushSpan(spans, token, isTagName ? palette.tag : palette.type);
+          j = k;
+        }
+      }
+      i = close + 1;
+      continue;
+    }
+
+    pushSpan(spans, c, undefined);
+    i++;
+  }
+  return spans;
+}
+
+function highlightCssLine(line: string, state: BlockState, palette: SyntaxPalette, allowLineComments: boolean): HighlightSpan[] {
+  const spans: HighlightSpan[] = [];
+  const n = line.length;
+  let i = 0;
+  while (i < n) {
+    if (state.inBlockComment) {
+      const end = line.indexOf('*/', i);
+      if (end < 0) {
+        pushSpan(spans, line.slice(i), palette.comment);
+        return spans;
+      }
+      pushSpan(spans, line.slice(i, end + 2), palette.comment);
+      state.inBlockComment = false;
+      i = end + 2;
+      continue;
+    }
+    const c = line[i]!;
+    if (allowLineComments && c === '/' && i + 1 < n && line[i + 1] === '/') {
+      pushSpan(spans, line.slice(i), palette.comment);
+      return spans;
+    }
+    if (c === '/' && i + 1 < n && line[i + 1] === '*') {
+      const end = line.indexOf('*/', i + 2);
+      if (end < 0) {
+        pushSpan(spans, line.slice(i), palette.comment);
+        state.inBlockComment = true;
+        return spans;
+      }
+      pushSpan(spans, line.slice(i, end + 2), palette.comment);
+      i = end + 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = scanQuoted(line, i, c, true);
+      pushSpan(spans, line.slice(i, end), palette.string);
+      i = end;
+      continue;
+    }
+    if (c === '#' && i + 1 < n && /[0-9a-fA-F]/.test(line[i + 1]!)) {
+      let end = i + 1;
+      while (end < n && /[0-9a-fA-F]/.test(line[end]!)) end++;
+      pushSpan(spans, line.slice(i, end), palette.constant);
+      i = end;
+      continue;
+    }
+    if (c === '@' || c === '$') {
+      let end = i + 1;
+      while (end < n && (isIdentPart(line[end]!) || line[end] === '-')) end++;
+      pushSpan(spans, line.slice(i, end), palette.keyword);
+      i = end;
+      continue;
+    }
+    if (isDigit(c) || (c === '.' && i + 1 < n && isDigit(line[i + 1]!))) {
+      const end = scanNumber(line, i);
+      let unitEnd = end;
+      while (unitEnd < n && /[a-zA-Z%]/.test(line[unitEnd]!)) unitEnd++;
+      pushSpan(spans, line.slice(i, unitEnd), palette.constant);
+      i = unitEnd;
+      continue;
+    }
+    if (isIdentStart(c) || c === '-') {
+      let end = i + 1;
+      while (end < n && (isIdentPart(line[end]!) || line[end] === '-')) end++;
+      let look = end;
+      while (look < n && isWhitespace(line[look]!)) look++;
+      const color = line[look] === ':' ? palette.function : line[look] === '(' ? palette.type : undefined;
+      pushSpan(spans, line.slice(i, end), color);
+      i = end;
+      continue;
+    }
+    if ('{}():;,>+~.*'.includes(c)) {
+      pushSpan(spans, c, palette.punctuation);
+      i++;
+      continue;
+    }
+    pushSpan(spans, c, undefined);
+    i++;
+  }
+  return spans;
+}
+
+function highlightMarkdownLine(line: string, palette: SyntaxPalette): HighlightSpan[] {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith('#')) {
+    return [{ text: line, color: palette.keyword }];
+  }
+  if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+    return [{ text: line, color: palette.type }];
+  }
+  if (trimmed.startsWith('>')) {
+    return [{ text: line, color: palette.comment }];
+  }
+  if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) {
+    const idx = line.search(/[-*+\d]/);
+    const markerEnd = line.indexOf(' ', idx);
+    if (markerEnd > 0) {
+      return [
+        { text: line.slice(0, markerEnd + 1), color: palette.punctuation },
+        { text: line.slice(markerEnd + 1) },
+      ];
+    }
+  }
+  return [{ text: line }];
+}
+
 function highlightJsonLine(line: string, state: BlockState, palette: SyntaxPalette, allowComments: boolean): HighlightSpan[] {
   const spans: HighlightSpan[] = [];
   const n = line.length;
@@ -480,15 +662,19 @@ function highlightLinesInternal(rawLines: string[], lang: SyntaxLanguage, palett
   const state: BlockState = {
     inBlockComment: false,
     inXmlComment: false,
-    inXmlTag: false,
-    inFence: false,
-    fenceChar: '',
-    fenceLength: 0,
   };
   return rawLines.map((line) => {
     switch (lang) {
       case 'DIFF':
         return highlightDiffLine(line, palette);
+      case 'MARKUP':
+        return highlightMarkupLine(line, state, palette);
+      case 'CSS':
+        return highlightCssLine(line, state, palette, false);
+      case 'SCSS':
+        return highlightCssLine(line, state, palette, true);
+      case 'MARKDOWN':
+        return highlightMarkdownLine(line, palette);
       case 'JSON':
         return highlightJsonLine(line, state, palette, false);
       case 'JSONC':

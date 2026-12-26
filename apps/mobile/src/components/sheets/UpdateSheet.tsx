@@ -13,17 +13,16 @@ import { formatBytes } from '../../utils/formatting';
 
 export function UpdateSheet() {
   const { colors } = useOrchTheme();
-  const {
-    status,
-    sheetVisible,
-    manifest,
-    downloadedBytes,
-    totalBytes,
-    error,
-    startDownload,
-    triggerInstall,
-    dismissSheet,
-  } = useUpdateStore();
+  const status = useUpdateStore((s) => s.status);
+  const sheetVisible = useUpdateStore((s) => s.sheetVisible);
+  const manifest = useUpdateStore((s) => s.manifest);
+  const downloadedBytes = useUpdateStore((s) => s.downloadedBytes);
+  const totalBytes = useUpdateStore((s) => s.totalBytes);
+  const error = useUpdateStore((s) => s.error);
+  const startDownload = useUpdateStore((s) => s.startDownload);
+  const triggerInstall = useUpdateStore((s) => s.triggerInstall);
+  const retry = useUpdateStore((s) => s.retry);
+  const dismissSheet = useUpdateStore((s) => s.dismissSheet);
 
   if (!manifest) return null;
 
@@ -62,7 +61,7 @@ export function UpdateSheet() {
                 {formatBytes(totalBytes || manifest.sizeBytes)}
               </Text>
             </View>
-            <OrchWavyProgress progress={progress} width={280} />
+            <OrchWavyProgress progress={progress} />
           </Surface>
         ) : null}
 
@@ -88,7 +87,7 @@ export function UpdateSheet() {
             <OrchButton
               label="Retry"
               glyph={Symbols.Refresh}
-              onPress={() => void startDownload(true)}
+              onPress={() => void retry()}
             />
           ) : (
             <OrchButton
@@ -120,7 +119,6 @@ const styles = StyleSheet.create({
     borderRadius: OrchShapes.large,
     padding: 14,
     gap: 10,
-    alignItems: 'center',
   },
   progressHeader: {
     width: '100%',

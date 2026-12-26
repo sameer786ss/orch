@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Pressable,
   StyleSheet,
   View,
   type GestureResponderEvent,
@@ -12,7 +11,6 @@ import {
   Chip,
   IconButton,
   SegmentedButtons,
-  Text,
   TouchableRipple,
 } from 'react-native-paper';
 import { Symbol } from '../icons/Symbols';
@@ -245,6 +243,7 @@ export interface OrchActionChipProps {
   glyph?: string;
   glyphColor?: string;
   selected?: boolean;
+  disabled?: boolean;
   compact?: boolean;
   onClose?: () => void;
   style?: StyleProp<ViewStyle>;
@@ -256,6 +255,7 @@ export function OrchActionChip({
   glyph,
   glyphColor,
   selected = false,
+  disabled = false,
   compact = false,
   onClose,
   style,
@@ -265,6 +265,7 @@ export function OrchActionChip({
     <Chip
       mode={selected ? 'flat' : 'outlined'}
       selected={selected}
+      disabled={disabled}
       onPress={onPress}
       onClose={onClose}
       showSelectedCheck={false}
@@ -280,7 +281,7 @@ export function OrchActionChip({
       ]}
       textStyle={[
         OrchTextStyles.labelMedium,
-        { color: selected ? colors.onSurface : colors.onSurface },
+        { color: colors.onSurface },
       ]}
       icon={
         glyph
@@ -316,37 +317,41 @@ export function OrchFilterChip({
 }: OrchFilterChipProps) {
   const { colors } = useOrchTheme();
   return (
-    <Pressable
+    <Chip
+      mode={selected ? 'flat' : 'outlined'}
+      selected={selected}
       onPress={onPress}
+      showSelectedCheck={false}
+      backgroundColor={selected ? colors.surfaceContainerHighest : 'transparent'}
+      selectedColor={colors.primary}
+      borderRadius={OrchShapes.extraExtraLarge}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
-      style={({ pressed }) => [
-        styles.filterChip,
+      style={[
         {
-          backgroundColor: selected ? colors.surfaceContainerHighest : 'transparent',
           borderColor: selected ? 'transparent' : colors.outline,
-          opacity: pressed ? 0.85 : 1,
         },
         style,
       ]}
+      textStyle={[
+        OrchTextStyles.labelMedium,
+        { color: selected ? colors.onSurface : colors.onSurfaceVariant },
+      ]}
+      icon={
+        glyph
+          ? () => (
+              <Symbol
+                glyph={glyph}
+                size={16}
+                color={selected ? colors.primary : colors.onSurfaceVariant}
+                filled={selected}
+              />
+            )
+          : undefined
+      }
     >
-      {glyph ? (
-        <Symbol
-          glyph={glyph}
-          size={16}
-          color={selected ? colors.primary : colors.onSurfaceVariant}
-          filled={selected}
-        />
-      ) : null}
-      <Text
-        style={[
-          OrchTextStyles.labelMedium,
-          { color: selected ? colors.onSurface : colors.onSurfaceVariant },
-        ]}
-      >
-        {label}
-      </Text>
-    </Pressable>
+      {label}
+    </Chip>
   );
 }
 
@@ -419,14 +424,5 @@ const styles = StyleSheet.create({
   },
   compactChip: {
     paddingVertical: 0,
-  },
-  filterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: OrchShapes.extraExtraLarge,
-    borderWidth: 1,
   },
 });

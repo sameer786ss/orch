@@ -1,16 +1,18 @@
+import Constants from 'expo-constants';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Divider, Surface, Text } from 'react-native-paper';
 import { OrchButton, OrchSegmentedControl } from '../Actions';
 import { OrchAvatar } from '../Identity';
 import { OrchConfirmSheet, OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
 import { useAuthStore } from '../../data/authStore';
+import { useSessionStore } from '../../data/sessionStore';
 import { useUpdateStore } from '../../data/updateStore';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchNative } from '../../native/OrchNative';
 import { OrchDimens, OrchShapes, useOrchTheme, type ThemeMode } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
+import { openExternalUri } from '../../utils/formatting';
 
 export function AccountSheet({
   visible,
@@ -24,15 +26,28 @@ export function AccountSheet({
   onOpenToolRules: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const { user, profile, signOut, deleteAccount } = useAuthStore();
-  const { themeMode, setThemeMode, showSnackbar } = useAppStore();
-  const { manifest, openSheet: openUpdateSheet, checkNow } = useUpdateStore();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const user = useAuthStore((s) => s.user);
+  const profile = useAuthStore((s) => s.profile);
+  const signOut = useAuthStore((s) => s.signOut);
+
+  const themeMode = useSessionStore((s) => s.themeMode);
+  const setThemeMode = useSessionStore((s) => s.setThemeMode);
+  const showSnackbar = useSessionStore((s) => s.showSnackbar);
+
+  const manifest = useUpdateStore((s) => s.manifest);
+  const openUpdateSheet = useUpdateStore((s) => s.openSheet);
+  const checkNow = useUpdateStore((s) => s.checkNow);
+
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const displayName = profile?.displayName || user?.displayName || 'Orch User';
   const email = profile?.email || user?.email || '';
   const photoUrl = profile?.photoUrl || user?.photoURL || null;
+  const appVersion = Constants.expoConfig?.version ?? '';
+  const versionCode = Constants.expoConfig?.android?.versionCode;
+  const versionLabel = appVersion
+    ? `Orch ${appVersion}${versionCode ? ` (${versionCode})` : ''}`
+    : 'Orch';
 
   return (
     <>
@@ -186,8 +201,13 @@ export function AccountSheet({
                   openUpdateSheet();
                 } else {
                   void checkNow(true).then(() => {
-                    const m = useUpdateStore.getState().manifest;
-                    if (!m && !useUpdateStore.getState().error) {
+                    const { manifest: m, error: err } = useUpdateStore.getState();
+                    if (m) {
+                      onDismiss();
+                      openUpdateSheet();
+                    } else if (err) {
+                      showSnackbar(err);
+                    } else {
                       showSnackbar('You are on the latest version');
                     }
                   });
@@ -219,49 +239,71 @@ export function AccountSheet({
             </Pressable>
           </Surface>
 
-          <View style={styles.footerActions}>
-            <OrchButton
-              label="Sign out"
-              variant="outlined"
-              fullWidth
-              glyph={Symbols.Logout}
-              onPress={() => {
-                onDismiss();
-                void signOut();
-              }}
-            />
-            <OrchButton
-              label="Delete account"
-              variant="text"
-              fullWidth
-              onPress={() => setConfirmDelete(true)}
-            />
+          <OrchButton
+            label="Sign out"
+            variant="outlined"
+            fullWidth
+            glyph={Symbols.Logout}
+            onPress={() => setConfirmSignOut(true)}
+          />
+
+          <View style={styles.footerMeta}>
+            <Text
+              style={[
+                OrchTextStyles.bodySmall,
+                { color: colors.onSurfaceVariant },
+              ]}
+            >
+              {versionLabel}
+            </Text>
+            <View style={styles.legalLinks}>
+              <Pressable onPress={() => void openExternalUri('https://orch.live/terms')}>
+                <Text
+                  style={[
+                    OrchTextStyles.bodySmall,
+                    styles.legalLink,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Terms
+                </Text>
+              </Pressable>
+              <Text
+                style={[
+                  OrchTextStyles.bodySmall,
+                  { color: colors.onSurfaceVariant },
+                ]}
+              >
+                ·
+              </Text>
+              <Pressable onPress={() => void openExternalUri('https://orch.live/privacy')}>
+                <Text
+                  style={[
+                    OrchTextStyles.bodySmall,
+                    styles.legalLink,
+                    { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  Privacy
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </OrchSheet>
 
       <OrchConfirmSheet
-        visible={confirmDelete}
-        title="Delete account?"
-        body="This permanently signs out and deletes your Orch account session."
-        confirmLabel="Delete account"
+        visible={confirmSignOut}
+        title="Sign out?"
+        body="You will need to sign in again to access your workspaces and runs."
+        confirmLabel="Sign out"
         confirmVariant="danger"
-        busy={deleting}
         onConfirm={() => {
-          setDeleting(true);
-          void deleteAccount()
-            .catch((e) => {
-              showSnackbar(
-                e instanceof Error ? e.message : 'Failed to delete account',
-              );
-            })
-            .finally(() => {
-              setDeleting(false);
-              setConfirmDelete(false);
-              onDismiss();
-            });
+          setConfirmSignOut(false);
+          onDismiss();
+          void signOut();
         }}
-        onDismiss={() => setConfirmDelete(false)}
+        onDismiss={() => setConfirmSignOut(false)}
       />
     </>
   );
@@ -300,8 +342,17 @@ const styles = StyleSheet.create({
   menuLabel: {
     flex: 1,
   },
-  footerActions: {
-    gap: 6,
-    paddingTop: 4,
+  footerMeta: {
+    alignItems: 'center',
+    gap: 4,
+    paddingTop: 2,
+  },
+  legalLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  legalLink: {
+    textDecorationLine: 'underline',
   },
 });

@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Text } from 'react-native-paper';
 import { Symbol, Symbols } from '../icons/Symbols';
-import { useOrchTheme } from '../theme/theme';
+import { OrchShapes, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 
 export function OrchSectionLabel({
@@ -59,6 +59,7 @@ export function OrchSwipeToDelete({
   children: React.ReactNode;
 }) {
   const { colors } = useOrchTheme();
+  const swipeableRef = useRef<React.ComponentRef<typeof ReanimatedSwipeable>>(null);
 
   if (!enabled) {
     return <>{children}</>;
@@ -66,10 +67,13 @@ export function OrchSwipeToDelete({
 
   return (
     <ReanimatedSwipeable
+      ref={swipeableRef}
       overshootRight={false}
       friction={2}
       rightThreshold={72}
+      containerStyle={styles.swipeContainer}
       onSwipeableOpen={(direction) => {
+        swipeableRef.current?.close();
         if (direction === 'left' || direction === 'right') {
           onDelete();
         }
@@ -99,6 +103,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+  },
+  swipeContainer: {
+    borderRadius: OrchShapes.medium,
+    overflow: 'hidden',
   },
   deleteAction: {
     width: 80,

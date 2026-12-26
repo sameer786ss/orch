@@ -3,6 +3,7 @@ import type {
   WorkedItemDto,
 } from '@orch/api-client';
 import {
+  basenameOfPath,
   formatDurationSeconds,
   isWriteToolName,
 } from '@orch/api-client/pure';
@@ -36,10 +37,15 @@ export type ChatRow =
   | {
       type: 'work';
       key: string;
-      block: WorkedBlockDto;
+      runId: string;
+      blockId: string;
+      items: WorkedItemDto[];
+      startedAt: number;
+      finishedAt: number | null;
+      durationMs: number | null;
       live: boolean;
+      hasFailure: boolean;
       statusText: string;
-      elapsedSecs: number;
       changedFiles: ChangedFileChip[];
     }
   | {
@@ -59,8 +65,13 @@ export type ChatRow =
       timestampMs: number;
     };
 
-export function workedStatusText(block: WorkedBlockDto, live: boolean): string {
-  const items = block.items ?? [];
+export function workedStatusText(
+  items: WorkedItemDto[],
+  durationMs: number | null,
+  startedAt: number,
+  finishedAt: number | null,
+  live: boolean,
+): string {
   const waiting = [...items].reverse().find(
     (it): it is WorkedToolCallUnion =>
       it.type === 'tool_call' && it.status === 'waiting_approval',
@@ -85,28 +96,29 @@ export function workedStatusText(block: WorkedBlockDto, live: boolean): string {
   }
 
   const toolCount = items.filter((it) => it.type === 'tool_call').length;
-  const durMs =
-    block.durationMs ??
-    (block.finishedAt != null ? Math.max(0, block.finishedAt - block.startedAt) : 0);
-  const secs = Math.max(1, Math.round(durMs / 1000));
+  const resolvedDurationMs =
+    durationMs ??
+    (finishedAt != null ? Math.max(0, finishedAt - startedAt) : 0);
+  const formatted = formatDurationSeconds(resolvedDurationMs) ?? '<1s';
   if (toolCount > 0) {
-    return `Worked for ${formatDurationSeconds(secs)} · ${toolCount} step${toolCount === 1 ? '' : 's'}`;
+    return `Worked for ${formatted} · ${toolCount} step${toolCount === 1 ? '' : 's'}`;
   }
-  return `Thought for ${formatDurationSeconds(secs)}`;
+  return `Thought for ${formatted}`;
 }
 
-export function extractChangedFiles(block: WorkedBlockDto): ChangedFileChip[] {
+export function extractChangedFiles(items: WorkedItemDto[]): ChangedFileChip[] {
   const seen = new Set<string>();
   const chips: ChangedFileChip[] = [];
-  for (const item of block.items ?? []) {
+  for (const item of items) {
     if (item.type !== 'tool_call') continue;
+    if (item.status !== 'completed') continue;
     if (!isWriteToolName(item.toolName)) continue;
     const fullPath = item.display.fullPath?.trim();
     if (!fullPath || seen.has(fullPath)) continue;
     seen.add(fullPath);
     const label =
       item.display.filename?.trim() ||
-      fullPath.split('/').pop() ||
+      basenameOfPath(fullPath) ||
       fullPath;
     chips.push({ fullPath, label });
   }
@@ -115,58 +127,107 @@ export function extractChangedFiles(block: WorkedBlockDto): ChangedFileChip[] {
 
 export function rowsOfTimeline(
   blocks: TimelineBlockDto[],
+  activeRunId: string | null,
   running: boolean,
-  nowMs: number,
 ): ChatRow[] {
   const sorted = [...blocks].sort((a, b) => a.seq - b.seq);
   const rows: ChatRow[] = [];
 
   let i = 0;
   while (i < sorted.length) {
-    const block = sorted[i]!;
-    if (block.kind === 'user') {
+    const first = sorted[i]!;
+    if (first.kind === 'user') {
       rows.push({
         type: 'user',
-        key: `user:${block.id}`,
-        block,
+        key: `user:${first.id}`,
+        block: first,
       });
       i += 1;
       continue;
     }
 
-    // Group consecutive non-user blocks into a BotTurn
-    const turnBlocks: TimelineBlockDto[] = [];
+    // Collect an entire assistant turn (consecutive non-user blocks)
+    const turnStart = i;
     while (i < sorted.length && sorted[i]!.kind !== 'user') {
-      turnBlocks.push(sorted[i]!);
       i += 1;
     }
+    const turnEnd = i;
+    const isLastTurn = turnEnd === sorted.length;
 
-    const isLastTurn = i === sorted.length;
-    let turnTextParts: string[] = [];
+    const turnTextParts: string[] = [];
     let lastTimestampMs = 0;
     let hasOpenBlock = false;
+    let j = turnStart;
 
-    for (const tb of turnBlocks) {
+    while (j < turnEnd) {
+      const tb = sorted[j]!;
       if (tb.finishedAt == null) {
         hasOpenBlock = true;
       }
       lastTimestampMs = tb.finishedAt ?? tb.startedAt ?? lastTimestampMs;
 
       if (tb.kind === 'worked') {
-        const live = tb.finishedAt == null && running && isLastTurn;
-        const elapsedMs = live
-          ? Math.max(0, nowMs - tb.startedAt)
-          : (tb.durationMs ?? (tb.finishedAt != null ? Math.max(0, tb.finishedAt - tb.startedAt) : 0));
-        rows.push({
-          type: 'work',
-          key: `work:${tb.id}`,
-          block: tb,
-          live,
-          statusText: workedStatusText(tb, live),
-          elapsedSecs: Math.max(0, Math.round(elapsedMs / 1000)),
-          changedFiles: extractChangedFiles(tb),
-        });
-      } else if (tb.kind === 'compaction') {
+        const runId = tb.runId;
+        const firstId = tb.id;
+        const startedAt = tb.startedAt;
+        let finishedAt: number | null = tb.finishedAt ?? null;
+        let totalDurationMs: number | null = tb.durationMs ?? null;
+        let live = tb.finishedAt == null && running && (activeRunId ? runId === activeRunId : isLastTurn);
+        const combinedItems: WorkedItemDto[] = [];
+
+        while (j < turnEnd && sorted[j]!.kind === 'worked' && sorted[j]!.runId === runId) {
+          const w = sorted[j] as WorkedBlockDto;
+          if (w.items?.length) {
+            combinedItems.push(...w.items);
+          }
+          if (w.finishedAt == null) {
+            hasOpenBlock = true;
+            if (running && (activeRunId ? runId === activeRunId : isLastTurn)) {
+              live = true;
+            }
+          }
+          finishedAt = w.finishedAt ?? null;
+          lastTimestampMs = w.finishedAt ?? w.startedAt ?? lastTimestampMs;
+          if (w.finishedAt != null) {
+            totalDurationMs = Math.max(0, w.finishedAt - startedAt);
+          } else if (totalDurationMs == null && w.durationMs != null) {
+            totalDurationMs = w.durationMs;
+          }
+          j += 1;
+        }
+
+        const hasFailure = combinedItems.some(
+          (item) =>
+            item.type === 'tool_call' &&
+            (item.status === 'error' || item.status === 'denied'),
+        );
+
+        if (combinedItems.length > 0 || live) {
+          rows.push({
+            type: 'work',
+            key: `work:${firstId}`,
+            runId,
+            blockId: firstId,
+            items: combinedItems,
+            startedAt,
+            finishedAt,
+            durationMs: totalDurationMs,
+            live,
+            hasFailure,
+            statusText: workedStatusText(
+              combinedItems,
+              totalDurationMs,
+              startedAt,
+              finishedAt,
+              live,
+            ),
+            changedFiles: extractChangedFiles(combinedItems),
+          });
+        }
+        continue;
+      }
+
+      if (tb.kind === 'compaction') {
         rows.push({
           type: 'compaction',
           key: `compact:${tb.id}`,
@@ -182,14 +243,16 @@ export function rowsOfTimeline(
           block: tb,
         });
       }
+      j += 1;
     }
 
     const turnComplete = !(isLastTurn && running);
     const mergedText = turnTextParts.join('\n\n').trim();
     if (turnComplete && mergedText) {
+      const lastBlock = sorted[turnEnd - 1]!;
       rows.push({
         type: 'copy',
-        key: `copy:${turnBlocks[turnBlocks.length - 1]!.id}`,
+        key: `copy:${lastBlock.id}`,
         turnText: mergedText,
         timestampMs: lastTimestampMs || Date.now(),
       });

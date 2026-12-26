@@ -34,7 +34,8 @@ export function HomeTopBar({
   hasUpdate?: boolean;
 }) {
   const { colors } = useOrchTheme();
-  const { user, profile } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const profile = useAuthStore((s) => s.profile);
 
   return (
     <Appbar.Header

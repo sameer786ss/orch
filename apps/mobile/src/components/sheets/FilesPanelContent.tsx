@@ -8,15 +8,23 @@ import {
   View,
 } from 'react-native';
 import { Text, TouchableRipple } from 'react-native-paper';
+import type { DirEntryDto, FileSearchMatchDto } from '@orch/api-client';
+import { basenameOfPath } from '@orch/api-client/pure';
 import { OrchSearchField } from '../Fields';
-import { OrchEmptyState } from '../Feedback';
+import { OrchEmptyState, OrchNotice } from '../Feedback';
 import { OrchCenteredLoader } from '../Progress';
-import { useAppStore } from '../../data/appStore';
+import {
+  dirCacheKey,
+  useWorkspaceFilesStore,
+} from '../../data/workspaceFilesStore';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 import { formatBytes } from '../../utils/formatting';
+
+const EMPTY_ENTRIES: DirEntryDto[] = [];
+const EMPTY_SEARCH: FileSearchMatchDto[] = [];
 
 export function FilesPanelContent({
   workspaceUri,
@@ -30,26 +38,38 @@ export function FilesPanelContent({
   }) => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    workspaceEntries,
-    workspaceFilesLoading,
-    workspaceFileSearch,
-    loadWorkspaceDir,
-    searchWorkspaceFiles,
-  } = useAppStore();
-
   const [currentDir, setCurrentDir] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const key = currentDir ? `${workspaceUri}::${currentDir}` : workspaceUri;
-  const entries = workspaceEntries[key] ?? [];
-  const loading = Boolean(workspaceFilesLoading[key]);
-  const searchResults = workspaceFileSearch[workspaceUri] ?? [];
+  useEffect(() => {
+    setCurrentDir('');
+    setSearchQuery('');
+  }, [workspaceUri]);
+
+  const requestDir = currentDir || '.';
+  const key = dirCacheKey(workspaceUri, requestDir);
+
+  const entries = useWorkspaceFilesStore(
+    (s) => s.entriesByDir[key] ?? EMPTY_ENTRIES,
+  );
+  const loading = useWorkspaceFilesStore((s) => Boolean(s.loadingByDir[key]));
+  const error = useWorkspaceFilesStore((s) => s.errorByDir[key] ?? null);
+  const searchResults = useWorkspaceFilesStore(
+    (s) => s.searchResults[workspaceUri] ?? EMPTY_SEARCH,
+  );
+  const searching = useWorkspaceFilesStore((s) =>
+    Boolean(s.searchingByWs[workspaceUri]),
+  );
+  const loadWorkspaceDir = useWorkspaceFilesStore((s) => s.loadWorkspaceDir);
+  const searchWorkspaceFiles = useWorkspaceFilesStore(
+    (s) => s.searchWorkspaceFiles,
+  );
+
   const isSearching = searchQuery.trim().length > 0;
 
   useEffect(() => {
-    void loadWorkspaceDir(workspaceUri, currentDir || undefined);
-  }, [workspaceUri, currentDir, loadWorkspaceDir]);
+    void loadWorkspaceDir(workspaceUri, requestDir);
+  }, [workspaceUri, requestDir, loadWorkspaceDir]);
 
   useEffect(() => {
     if (!searchQuery.trim()) return;
@@ -130,62 +150,77 @@ export function FilesPanelContent({
         </ScrollView>
       ) : null}
 
+      {error && !isSearching ? (
+        <View style={styles.noticeWrap}>
+          <OrchNotice
+            message={error}
+            tone="error"
+            actionLabel="Retry"
+            onAction={() => void loadWorkspaceDir(workspaceUri, requestDir)}
+          />
+        </View>
+      ) : null}
+
       {loading && entries.length === 0 && !isSearching ? (
         <OrchCenteredLoader />
       ) : isSearching ? (
-        <FlatList
-          data={searchResults}
-          keyExtractor={(item, idx) => `${item.path}:${item.line ?? 0}:${idx}`}
-          renderItem={({ item }) => {
-            const name = item.path.split('/').pop() || item.path;
-            return (
-              <TouchableRipple
-                onPress={() =>
-                  onOpenArtifact({
-                    path: item.path,
-                    title: name,
-                    workspaceUri,
-                  })
-                }
-                style={styles.row}
-              >
-                <View style={styles.rowInner}>
-                  <FileIcon name={name} size={20} />
-                  <View style={styles.rowText}>
-                    <Text
-                      numberOfLines={1}
-                      style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
-                    >
-                      {item.path}
-                      {item.line != null ? `:${item.line}` : ''}
-                    </Text>
-                    {item.text ? (
+        searching && searchResults.length === 0 ? (
+          <OrchCenteredLoader />
+        ) : (
+          <FlatList
+            data={searchResults}
+            keyExtractor={(item, idx) => `${item.path}:${item.line ?? 0}:${idx}`}
+            renderItem={({ item }) => {
+              const name = basenameOfPath(item.path) || item.path;
+              return (
+                <TouchableRipple
+                  onPress={() =>
+                    onOpenArtifact({
+                      path: item.path,
+                      title: name,
+                      workspaceUri,
+                    })
+                  }
+                  style={styles.row}
+                >
+                  <View style={styles.rowInner}>
+                    <FileIcon name={name} size={20} />
+                    <View style={styles.rowText}>
                       <Text
                         numberOfLines={1}
-                        style={[
-                          OrchTextStyles.bodySmall,
-                          { color: colors.onSurfaceVariant },
-                        ]}
+                        style={[OrchTextStyles.titleSmall, { color: colors.onSurface }]}
                       >
-                        {item.text.trim()}
+                        {item.path}
+                        {item.line != null ? `:${item.line}` : ''}
                       </Text>
-                    ) : null}
+                      {item.text ? (
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            OrchTextStyles.bodySmall,
+                            { color: colors.onSurfaceVariant },
+                          ]}
+                        >
+                          {item.text.trim()}
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              </TouchableRipple>
-            );
-          }}
-          ListEmptyComponent={
-            <OrchEmptyState
-              glyph={Symbols.Search}
-              title="No matching files"
-              subtitle={`No files or lines matched "${searchQuery.trim()}".`}
-            />
-          }
-          contentContainerStyle={
-            searchResults.length === 0 ? styles.emptyContainer : styles.listContent
-          }
-        />
+                </TouchableRipple>
+              );
+            }}
+            ListEmptyComponent={
+              <OrchEmptyState
+                glyph={Symbols.Search}
+                title="No matching files"
+                subtitle={`No files or lines matched "${searchQuery.trim()}".`}
+              />
+            }
+            contentContainerStyle={
+              searchResults.length === 0 ? styles.emptyContainer : styles.listContent
+            }
+          />
+        )
       ) : (
         <FlatList
           data={entries}
@@ -193,9 +228,7 @@ export function FilesPanelContent({
           refreshControl={
             <RefreshControl
               refreshing={loading && entries.length > 0}
-              onRefresh={() =>
-                void loadWorkspaceDir(workspaceUri, currentDir || undefined)
-              }
+              onRefresh={() => void loadWorkspaceDir(workspaceUri, requestDir)}
               tintColor={colors.primary}
               colors={[colors.primary]}
             />
@@ -274,6 +307,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   searchWrap: {
+    paddingHorizontal: OrchDimens.PageGutter,
+    paddingBottom: 8,
+  },
+  noticeWrap: {
     paddingHorizontal: OrchDimens.PageGutter,
     paddingBottom: 8,
   },

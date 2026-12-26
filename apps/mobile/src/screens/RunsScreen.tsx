@@ -6,8 +6,14 @@ import { OrchFilterChip } from '../components/Actions';
 import { OrchEmptyState, OrchNotice } from '../components/Feedback';
 import { OrchCenteredLoader } from '../components/Progress';
 import { OrchSectionLabel } from '../components/Rows';
-import { RunRowItem, isThreadRunning } from '../components/RunList';
-import { useAppStore } from '../data/appStore';
+import {
+  RunActionSheets,
+  RunRowItem,
+  isThreadRunning,
+  useRunRowActions,
+} from '../components/RunList';
+import { useChatStore } from '../data/chatStore';
+import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
 import { OrchDimens, useOrchTheme } from '../theme/theme';
 
@@ -21,18 +27,20 @@ export function RunsScreen({
   onStartNewRun: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    threads,
-    bootstrapping,
-    bootstrapped,
-    bootstrapError,
-    activeThreadId,
-    bootstrap,
-    deleteThread,
-    renameThread,
-  } = useAppStore();
+  const threads = useSessionStore((s) => s.threads);
+  const bootstrapping = useSessionStore((s) => s.bootstrapping);
+  const bootstrapped = useSessionStore((s) => s.bootstrapped);
+  const bootstrapError = useSessionStore((s) => s.bootstrapError);
+  const bootstrap = useSessionStore((s) => s.bootstrap);
+
+  const activeThreadId = useChatStore((s) => s.activeThreadId);
+  const deleteThread = useChatStore((s) => s.deleteThread);
+  const renameThread = useChatStore((s) => s.renameThread);
+
   const [filter, setFilter] = useState<RunFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const { actionState, setActionState, openActions, requestDelete } =
+    useRunRowActions();
 
   const hasLiveRuns = useMemo(
     () => threads.some((t) => isThreadRunning(t)),
@@ -116,8 +124,8 @@ export function RunsScreen({
             nowMs={nowMs}
             selected={item.id === activeThreadId}
             onPress={() => onOpenThread(item.id)}
-            onRename={(title) => void renameThread(item.id, title)}
-            onDelete={() => void deleteThread(item.id)}
+            onLongPress={openActions}
+            onRequestDelete={requestDelete}
           />
         )}
         ListEmptyComponent={
@@ -142,6 +150,13 @@ export function RunsScreen({
         placeholder="Ask Orch anything…"
         onPress={onStartNewRun}
         onAttachPress={onStartNewRun}
+      />
+
+      <RunActionSheets
+        state={actionState}
+        onChangeState={setActionState}
+        onRename={(thread, title) => void renameThread(thread.id, title)}
+        onDelete={(thread) => void deleteThread(thread.id)}
       />
     </View>
   );

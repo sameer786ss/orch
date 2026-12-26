@@ -53,10 +53,12 @@ export interface OrchNativeModuleType {
   stopAudioCapture(): boolean;
   getPdfInfo(filePath: string): Promise<PdfInfoResult>;
   renderPdfPage(filePath: string, pageIndex: number, targetWidthPx: number): Promise<string>;
+  cleanStaleUpdates(): Promise<void>;
   downloadAndVerifyUpdate(
     apkUrl: string,
     expectedSha256: string,
     expectedSizeBytes: number,
+    expectedVersionCode: number,
   ): Promise<string>;
   installUpdateApk(filePath: string): Promise<boolean>;
   addListener<K extends keyof OrchNativeEvents>(

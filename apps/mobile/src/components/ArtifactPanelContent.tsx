@@ -26,7 +26,7 @@ import {
   type ArtifactRequest,
 } from '../data/artifactLoader';
 import { FileIcon } from '../icons/FileIcon';
-import { Symbols } from '../icons/Symbols';
+import { Symbol, Symbols } from '../icons/Symbols';
 import { OrchNative, type PdfPageDimension } from '../native/OrchNative';
 import {
   OrchDarkColorsOverlay,
@@ -45,6 +45,8 @@ function ZoomableImage({ uri }: { uri: string }) {
   const translateY = useSharedValue(0);
   const savedX = useSharedValue(0);
   const savedY = useSharedValue(0);
+  const stageW = useSharedValue(0);
+  const stageH = useSharedValue(0);
 
   const pinch = Gesture.Pinch()
     .onUpdate((e) => {
@@ -60,14 +62,30 @@ function ZoomableImage({ uri }: { uri: string }) {
         savedY.value = 0;
       } else {
         savedScale.value = scale.value;
+        const maxX = Math.max(0, (stageW.value * (scale.value - 1)) / 2);
+        const maxY = Math.max(0, (stageH.value * (scale.value - 1)) / 2);
+        const clampedX = Math.max(-maxX, Math.min(maxX, translateX.value));
+        const clampedY = Math.max(-maxY, Math.min(maxY, translateY.value));
+        translateX.value = withTiming(clampedX);
+        translateY.value = withTiming(clampedY);
+        savedX.value = clampedX;
+        savedY.value = clampedY;
       }
     });
 
   const pan = Gesture.Pan()
     .onUpdate((e) => {
       if (scale.value > 1) {
-        translateX.value = savedX.value + e.translationX;
-        translateY.value = savedY.value + e.translationY;
+        const maxX = Math.max(0, (stageW.value * (scale.value - 1)) / 2);
+        const maxY = Math.max(0, (stageH.value * (scale.value - 1)) / 2);
+        translateX.value = Math.max(
+          -maxX,
+          Math.min(maxX, savedX.value + e.translationX),
+        );
+        translateY.value = Math.max(
+          -maxY,
+          Math.min(maxY, savedY.value + e.translationY),
+        );
       }
     })
     .onEnd(() => {
@@ -102,11 +120,19 @@ function ZoomableImage({ uri }: { uri: string }) {
   }));
 
   return (
-    <GestureDetector gesture={composed}>
-      <Animated.View style={[styles.imageStage, animStyle]}>
-        <Image source={{ uri }} contentFit="contain" style={styles.fullImage} />
-      </Animated.View>
-    </GestureDetector>
+    <View
+      style={styles.flex}
+      onLayout={(e) => {
+        stageW.value = e.nativeEvent.layout.width;
+        stageH.value = e.nativeEvent.layout.height;
+      }}
+    >
+      <GestureDetector gesture={composed}>
+        <Animated.View style={[styles.imageStage, animStyle]}>
+          <Image source={{ uri }} contentFit="contain" style={styles.fullImage} />
+        </Animated.View>
+      </GestureDetector>
+    </View>
   );
 }
 
@@ -123,15 +149,20 @@ function PdfPageRow({
 }) {
   const { colors } = useOrchTheme();
   const [renderedUri, setRenderedUri] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState(false);
   const pageHeight = Math.max(120, Math.round(targetWidth / Math.max(0.2, aspectRatio)));
 
   useEffect(() => {
     let cancelled = false;
-    void OrchNative.renderPdfPage(fileUri, pageIndex, Math.round(targetWidth * 2)).then(
-      (uri) => {
+    setRenderedUri(null);
+    setRenderError(false);
+    void OrchNative.renderPdfPage(fileUri, pageIndex, Math.round(targetWidth * 2))
+      .then((uri) => {
         if (!cancelled) setRenderedUri(uri);
-      },
-    );
+      })
+      .catch(() => {
+        if (!cancelled) setRenderError(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -154,6 +185,13 @@ function PdfPageRow({
           contentFit="contain"
           style={styles.fullImage}
         />
+      ) : renderError ? (
+        <View style={styles.pdfError}>
+          <Symbol glyph={Symbols.Error} size={22} color={colors.error} />
+          <Text style={[OrchTextStyles.bodySmall, { color: colors.onSurfaceVariant }]}>
+            Unable to render page {pageIndex + 1}
+          </Text>
+        </View>
       ) : (
         <OrchCenteredLoader />
       )}
@@ -282,12 +320,12 @@ function CodeViewer({
 
 export function ArtifactPanelContent({
   request,
-  activeWorkspaceUri,
+  allowMention = false,
   onMentionPath,
   onSnackbar,
 }: {
   request: ArtifactRequest;
-  activeWorkspaceUri?: string | null;
+  allowMention?: boolean;
   onMentionPath?: (path: string) => void;
   onSnackbar: (msg: string) => void;
 }) {
@@ -300,7 +338,14 @@ export function ArtifactPanelContent({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void loadArtifact(request)
+    setContent(null);
+    void loadArtifact({
+      workspaceUri: request.workspaceUri,
+      path: request.path,
+      localUri: request.localUri,
+      mime: request.mime,
+      title: request.title,
+    })
       .then((res) => {
         if (!cancelled) {
           setContent(res);
@@ -316,13 +361,16 @@ export function ArtifactPanelContent({
     return () => {
       cancelled = true;
     };
-  }, [request]);
+  }, [
+    request.path,
+    request.workspaceUri,
+    request.localUri,
+    request.mime,
+    request.title,
+  ]);
 
   const canMention = Boolean(
-    onMentionPath &&
-      !request.localUri &&
-      request.workspaceUri &&
-      activeWorkspaceUri === request.workspaceUri,
+    allowMention && onMentionPath && !request.localUri && request.workspaceUri,
   );
 
   const handleSave = async () => {
@@ -483,6 +531,13 @@ const styles = StyleSheet.create({
   pdfPageBox: {
     borderRadius: OrchShapes.medium,
     overflow: 'hidden',
+  },
+  pdfError: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 16,
   },
   markdownPad: {
     padding: OrchDimens.PageGutter,

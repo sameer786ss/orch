@@ -1,4 +1,4 @@
-import { fileExt } from '@orch/api-client/pure';
+import { basenameOfPath, fileExt } from '@orch/api-client/pure';
 import { Image } from 'expo-image';
 import React, { useMemo } from 'react';
 import type { ImageStyle, StyleProp } from 'react-native';
@@ -28,14 +28,8 @@ const OFFICE_EXTENSIONS: Record<string, { glyph: string; tint: string }> = {
   pptx: { glyph: Symbols.Slideshow, tint: OfficePowerPoint },
 };
 
-function extractBaseName(rawName: string): string {
-  const trimmed = rawName.trim().replace(/[/\\]+$/, '');
-  const slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
-  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
-}
-
 export function resolveSymbolSlug(rawName: string, isDir: boolean, opened: boolean): string {
-  const base = extractBaseName(rawName);
+  const base = basenameOfPath(rawName);
   const lower = base.toLowerCase();
   if (isDir) {
     return INDEX.folderNames[lower] ?? (opened ? INDEX.defaultFolderOpened : INDEX.defaultFolder);
@@ -76,8 +70,10 @@ export function FileIcon({
   accessibilityLabel,
   style,
 }: FileIconProps) {
+  const slug = useMemo(() => resolveSymbolSlug(name, isDir, opened), [name, isDir, opened]);
+
   if (!isDir) {
-    const ext = fileExt(extractBaseName(name));
+    const ext = fileExt(basenameOfPath(name));
     const office = OFFICE_EXTENSIONS[ext];
     if (office) {
       return (
@@ -90,8 +86,6 @@ export function FileIcon({
       );
     }
   }
-
-  const slug = useMemo(() => resolveSymbolSlug(name, isDir, opened), [name, isDir, opened]);
 
   return (
     <Image

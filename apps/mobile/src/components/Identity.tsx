@@ -55,19 +55,25 @@ export function OrchAvatar({
 
   if (photoUrl?.trim()) {
     return (
-      <Image
-        source={{ uri: photoUrl }}
-        contentFit="cover"
+      <View
         style={[
+          styles.avatarFallback,
           {
             width: size,
             height: size,
             borderRadius: size / 2,
             backgroundColor: extra.avatar,
+            overflow: 'hidden',
           },
-          style as any,
+          style,
         ]}
-      />
+      >
+        <Image
+          source={{ uri: photoUrl }}
+          contentFit="cover"
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
     );
   }
 

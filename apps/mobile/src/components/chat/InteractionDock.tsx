@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Surface, Text } from 'react-native-paper';
 import type { ApprovalDecision, InteractionDto } from '@orch/api-client';
@@ -21,14 +21,29 @@ export function InteractionDock({
   onRespond: (
     interactionId: string,
     payload: { decision?: ApprovalDecision; answer?: string },
-  ) => void;
+  ) => Promise<void>;
 }) {
   const { colors } = useOrchTheme();
   const [answerText, setAnswerText] = useState('');
   const current = interactions[0];
 
+  useEffect(() => {
+    setAnswerText('');
+  }, [current?.id]);
+
   if (!current) return null;
   const busy = respondingId === current.id;
+
+  const submitAnswer = async (text: string) => {
+    const clean = text.trim();
+    if (!clean || busy) return;
+    try {
+      await onRespond(current.id, { answer: clean });
+      setAnswerText('');
+    } catch {
+      // Keep draft answer intact so user can retry on network error
+    }
+  };
 
   if (current.kind === 'approval') {
     const options = approvalOptionsForCommand(workspaceLabel);
@@ -86,9 +101,7 @@ export function InteractionDock({
                 }
                 loading={busy}
                 disabled={busy}
-                onPress={() =>
-                  onRespond(current.id, { decision: opt.decision })
-                }
+                onPress={() => void onRespond(current.id, { decision: opt.decision }).catch(() => {})}
               />
             ))}
           </View>
@@ -118,7 +131,8 @@ export function InteractionDock({
               <OrchActionChip
                 key={opt}
                 label={opt}
-                onPress={() => onRespond(current.id, { answer: opt })}
+                disabled={busy}
+                onPress={() => void submitAnswer(opt)}
               />
             ))}
           </View>
@@ -133,13 +147,9 @@ export function InteractionDock({
                 placeholder="Type an answer…"
                 autoCapitalize="sentences"
                 autoCorrect
+                disabled={busy}
                 returnKeyType="send"
-                onSubmitEditing={() => {
-                  if (answerText.trim()) {
-                    onRespond(current.id, { answer: answerText.trim() });
-                    setAnswerText('');
-                  }
-                }}
+                onSubmitEditing={() => void submitAnswer(answerText)}
               />
             </View>
             <OrchButton
@@ -147,10 +157,7 @@ export function InteractionDock({
               size="small"
               loading={busy}
               disabled={busy || !answerText.trim()}
-              onPress={() => {
-                onRespond(current.id, { answer: answerText.trim() });
-                setAnswerText('');
-              }}
+              onPress={() => void submitAnswer(answerText)}
             />
           </View>
         ) : null}

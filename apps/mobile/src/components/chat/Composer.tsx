@@ -6,6 +6,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { Surface, Text } from 'react-native-paper';
 import {
@@ -15,6 +16,7 @@ import {
 import { OrchIconButton } from '../Actions';
 import { OrchNotice } from '../Feedback';
 import type { StagedAttachment } from '../../data/attachmentUploader';
+import { useDictationStore } from '../../data/dictationStore';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
@@ -23,6 +25,49 @@ import { OrchTextStyles } from '../../theme/typography';
 function extractMentionQuery(text: string): string | null {
   const m = text.match(/(?:^|\s)@([^\s@]*)$/);
   return m ? (m[1] ?? '') : null;
+}
+
+function DictationWaveformBar({ onStop }: { onStop: () => void }) {
+  const { colors } = useOrchTheme();
+  const dictating = useDictationStore((s) => s.dictating);
+  const levels = useDictationStore((s) => s.levels);
+
+  if (!dictating) return null;
+
+  return (
+    <View
+      style={[
+        styles.dictationBar,
+        { backgroundColor: colors.surfaceContainerHighest },
+      ]}
+    >
+      <Symbol glyph={Symbols.Mic} size={17} color={colors.primary} />
+      <View style={styles.waveform}>
+        {levels.map((lvl, idx) => (
+          <View
+            key={idx}
+            style={[
+              styles.waveBar,
+              {
+                height: Math.max(4, Math.min(22, Math.round(lvl * 22))),
+                backgroundColor: colors.primary,
+              },
+            ]}
+          />
+        ))}
+      </View>
+      <OrchIconButton
+        glyph={Symbols.Stop}
+        variant="filled"
+        size="extra-small"
+        accessibilityLabel="Stop dictation"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          onStop();
+        }}
+      />
+    </View>
+  );
 }
 
 export function Composer({
@@ -37,10 +82,6 @@ export function Composer({
   modelLabel,
   running,
   sending,
-  dictating,
-  dictationConnecting,
-  dictationLevels,
-  dictationError,
   onToggleDictation,
   indexedFilePaths,
   onInsertMention,
@@ -56,15 +97,16 @@ export function Composer({
   modelLabel: string;
   running: boolean;
   sending: boolean;
-  dictating: boolean;
-  dictationConnecting: boolean;
-  dictationLevels: number[];
-  dictationError: string | null;
   onToggleDictation: () => void;
   indexedFilePaths: string[];
   onInsertMention: (filePath: string) => void;
 }) {
   const { colors } = useOrchTheme();
+  const dictating = useDictationStore((s) => s.dictating);
+  const dictationConnecting = useDictationStore((s) => s.connecting);
+  const dictationError = useDictationStore((s) => s.error);
+  const clearDictationError = useDictationStore((s) => s.clearError);
+
   const mentionQuery = useMemo(() => extractMentionQuery(text), [text]);
   const mentionSuggestions = useMemo(() => {
     if (mentionQuery == null || indexedFilePaths.length === 0) return [];
@@ -77,7 +119,13 @@ export function Composer({
   return (
     <View style={styles.outer}>
       {dictationError ? (
-        <OrchNotice message={dictationError} tone="error" style={styles.errBanner} />
+        <OrchNotice
+          message={dictationError}
+          tone="error"
+          actionLabel="Dismiss"
+          onAction={clearDictationError}
+          style={styles.errBanner}
+        />
       ) : null}
 
       {mentionSuggestions.length > 0 ? (
@@ -97,7 +145,10 @@ export function Composer({
             {mentionSuggestions.map((filePath) => (
               <Pressable
                 key={filePath}
-                onPress={() => onInsertMention(filePath)}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onInsertMention(filePath);
+                }}
                 style={styles.mentionRow}
               >
                 <FileIcon name={basenameOfPath(filePath)} size={17} />
@@ -174,46 +225,27 @@ export function Composer({
           </ScrollView>
         ) : null}
 
-        {dictating ? (
-          <View style={styles.dictationRow}>
-            <Symbol glyph={Symbols.Mic} size={18} color={colors.primary} />
-            <View style={styles.waveform}>
-              {dictationLevels.map((lvl, idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.waveBar,
-                    {
-                      height: Math.max(4, Math.min(26, Math.round(lvl * 26))),
-                      backgroundColor: colors.primary,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-            <OrchIconButton
-              glyph={Symbols.Stop}
-              variant="filled"
-              size="extra-small"
-              accessibilityLabel="Stop dictation"
-              onPress={onToggleDictation}
-            />
-          </View>
-        ) : (
-          <TextInput
-            value={text}
-            onChangeText={onChangeText}
-            placeholder={running ? 'Steer running task…' : 'Ask Orch anything…'}
-            placeholderTextColor={colors.onSurfaceVariant}
-            multiline
-            maxLength={32_000}
-            style={[
-              OrchTextStyles.bodyLarge,
-              styles.input,
-              { color: colors.onSurface },
-            ]}
-          />
-        )}
+        <TextInput
+          value={text}
+          onChangeText={onChangeText}
+          placeholder={
+            dictating
+              ? 'Listening…'
+              : running
+                ? 'Steer running task…'
+                : 'Ask Orch anything…'
+          }
+          placeholderTextColor={colors.onSurfaceVariant}
+          multiline
+          maxLength={32_000}
+          style={[
+            OrchTextStyles.bodyLarge,
+            styles.input,
+            { color: colors.onSurface },
+          ]}
+        />
+
+        <DictationWaveformBar onStop={onToggleDictation} />
 
         <View style={styles.toolbarRow}>
           <View style={styles.leftControls}>
@@ -221,10 +253,16 @@ export function Composer({
               glyph={Symbols.Add}
               size="extra-small"
               accessibilityLabel="Add attachments or files"
-              onPress={onOpenAttachSheet}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onOpenAttachSheet();
+              }}
             />
             <Pressable
-              onPress={onOpenModelSheet}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onOpenModelSheet();
+              }}
               style={[
                 styles.modelPill,
                 { backgroundColor: colors.surfaceContainerHighest },
@@ -254,7 +292,10 @@ export function Composer({
                 size="extra-small"
                 loading={dictationConnecting}
                 accessibilityLabel="Voice dictation"
-                onPress={onToggleDictation}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onToggleDictation();
+                }}
               />
             ) : null}
 
@@ -266,7 +307,10 @@ export function Composer({
                 containerColor={colors.errorContainer}
                 color={colors.onErrorContainer}
                 accessibilityLabel="Stop run"
-                onPress={onStopRun}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  onStopRun();
+                }}
               />
             ) : (
               <OrchIconButton
@@ -276,7 +320,10 @@ export function Composer({
                 disabled={!canSend}
                 loading={sending}
                 accessibilityLabel={running ? 'Steer run' : 'Send message'}
-                onPress={onSend}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  onSend();
+                }}
               />
             )}
           </View>
@@ -342,19 +389,20 @@ const styles = StyleSheet.create({
   attName: {
     maxWidth: 120,
   },
-  dictationRow: {
+  dictationBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: OrchShapes.medium,
   },
   waveform: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 28,
+    height: 24,
     gap: 2,
   },
   waveBar: {

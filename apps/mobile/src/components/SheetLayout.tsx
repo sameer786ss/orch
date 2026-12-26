@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import {
   BackHandler,
-  Modal,
   StyleSheet,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -20,29 +20,6 @@ import { OrchDimens, useOrchTheme } from '../theme/theme';
 import { OrchTextStyles } from '../theme/typography';
 import { OrchButton, type OrchButtonVariant } from './Actions';
 
-export function OrchFullWindow({
-  visible = true,
-  onDismiss,
-  children,
-}: {
-  visible?: boolean;
-  onDismiss: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={onDismiss}
-    >
-      <View style={styles.fullWindow}>{children}</View>
-    </Modal>
-  );
-}
-
 export function OrchSheet({
   visible = true,
   onDismiss,
@@ -50,6 +27,7 @@ export function OrchSheet({
   scrollable = false,
   enableDynamicSizing = true,
   maxDynamicContentSize,
+  stackBehavior = 'switch',
   darkOverlay = false,
   contentStyle,
   children,
@@ -60,21 +38,24 @@ export function OrchSheet({
   scrollable?: boolean;
   enableDynamicSizing?: boolean;
   maxDynamicContentSize?: number;
+  stackBehavior?: 'push' | 'replace' | 'switch';
   darkOverlay?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
-  const { colors, height } = (() => {
-    const theme = useOrchTheme();
-    return { colors: theme.colors, height: 0 };
-  })();
-  void height;
+  const { colors } = useOrchTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetModal>(null);
   const presentedRef = useRef(false);
 
   const bgColor = darkOverlay ? '#1B1918' : colors.surfaceContainer;
-  const handleColor = darkOverlay ? 'rgba(173, 166, 161, 0.35)' : `${colors.onSurfaceVariant}4D`;
+  const handleColor = darkOverlay
+    ? 'rgba(173, 166, 161, 0.35)'
+    : `${colors.onSurfaceVariant}4D`;
+  const resolvedMaxDynamicSize =
+    maxDynamicContentSize ??
+    (scrollable ? Math.round(windowHeight * 0.88) : undefined);
 
   useEffect(() => {
     if (visible && !presentedRef.current) {
@@ -115,7 +96,8 @@ export function OrchSheet({
       ref={sheetRef}
       snapPoints={snapPoints}
       enableDynamicSizing={snapPoints ? false : enableDynamicSizing}
-      maxDynamicContentSize={maxDynamicContentSize}
+      maxDynamicContentSize={resolvedMaxDynamicSize}
+      stackBehavior={stackBehavior}
       enablePanDownToClose
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
@@ -247,6 +229,7 @@ export function OrchConfirmSheet({
   cancelLabel,
   confirmVariant = 'danger',
   busy = false,
+  stackBehavior = 'push',
   onConfirm,
   onDismiss,
 }: {
@@ -257,11 +240,12 @@ export function OrchConfirmSheet({
   cancelLabel?: string;
   confirmVariant?: OrchButtonVariant;
   busy?: boolean;
+  stackBehavior?: 'push' | 'replace' | 'switch';
   onConfirm: () => void;
   onDismiss: () => void;
 }) {
   return (
-    <OrchSheet visible={visible} onDismiss={onDismiss}>
+    <OrchSheet visible={visible} stackBehavior={stackBehavior} onDismiss={onDismiss}>
       <ConfirmContent
         title={title}
         body={body}
@@ -277,9 +261,6 @@ export function OrchConfirmSheet({
 }
 
 const styles = StyleSheet.create({
-  fullWindow: {
-    flex: 1,
-  },
   sheetBg: {
     borderTopLeftRadius: OrchDimens.SheetTopRadius,
     borderTopRightRadius: OrchDimens.SheetTopRadius,

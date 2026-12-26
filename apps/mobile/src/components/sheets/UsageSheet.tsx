@@ -6,9 +6,12 @@ import {
   formatTokens,
   formatUsd,
 } from '@orch/api-client/pure';
+import { OrchEmptyState } from '../Feedback';
 import { OrchProgressRing, OrchWavyProgress } from '../Progress';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
+import { useChatStore } from '../../data/chatStore';
+import { useSessionStore } from '../../data/sessionStore';
+import { Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
 
@@ -20,7 +23,8 @@ export function UsageSheet({
   onDismiss: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const { budget, timeline } = useAppStore();
+  const budget = useSessionStore((s) => s.budget);
+  const timeline = useChatStore((s) => s.timeline);
 
   const limit = budget?.limitUsd ?? 0;
   const spent = budget?.spentUsd ?? 0;
@@ -36,6 +40,14 @@ export function UsageSheet({
     <OrchSheet visible={visible} onDismiss={onDismiss} scrollable>
       <OrchSheetHeader title="Usage & budget" />
       <View style={styles.body}>
+        {!budget && !timeline.threadId ? (
+          <OrchEmptyState
+            glyph={Symbols.BarChart}
+            title="No usage data yet"
+            subtitle="Monthly spend and run token statistics will appear once loaded."
+          />
+        ) : null}
+
         {budget ? (
           <Surface
             elevation={0}

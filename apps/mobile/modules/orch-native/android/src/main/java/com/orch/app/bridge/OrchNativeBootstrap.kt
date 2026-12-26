@@ -38,13 +38,15 @@ object OrchNativeBootstrap {
     senderId: String,
   ) {
     if (FirebaseApp.getApps(application).isNotEmpty()) return
-    val options = FirebaseOptions.Builder()
+    if (apiKey.isBlank() || projectId.isBlank() || appId.isBlank()) return
+    val builder = FirebaseOptions.Builder()
       .setApiKey(apiKey)
       .setProjectId(projectId)
       .setApplicationId(appId)
-      .setGcmSenderId(senderId)
-      .build()
-    FirebaseApp.initializeApp(application, options)
+    if (senderId.isNotBlank()) {
+      builder.setGcmSenderId(senderId)
+    }
+    FirebaseApp.initializeApp(application, builder.build())
   }
 
   fun createNotificationChannels(context: Context) {

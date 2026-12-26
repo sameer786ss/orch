@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Surface, Text } from 'react-native-paper';
 import type { ThinkingLevel } from '@orch/api-client';
 import { formatTokens } from '@orch/api-client/pure';
 import { OrchSegmentedControl } from '../Actions';
 import { OrchSheet, OrchSheetHeader } from '../SheetLayout';
-import { useAppStore } from '../../data/appStore';
+import { useChatStore } from '../../data/chatStore';
+import { useSessionStore } from '../../data/sessionStore';
 import { Symbol, Symbols } from '../../icons/Symbols';
 import { OrchDimens, OrchShapes, useOrchTheme } from '../../theme/theme';
 import { OrchTextStyles } from '../../theme/typography';
@@ -18,16 +19,17 @@ export function ModelSheet({
   onDismiss: () => void;
 }) {
   const { colors } = useOrchTheme();
-  const {
-    models,
-    activeThreadId,
-    threads,
-    draftModelId,
-    draftThinkingLevel,
-    defaultModelId,
-    thinkingEffort,
-    setThreadModelAndThinking,
-  } = useAppStore();
+  const models = useSessionStore((s) => s.models);
+  const threads = useSessionStore((s) => s.threads);
+  const defaultModelId = useSessionStore((s) => s.defaultModelId);
+  const thinkingEffort = useSessionStore((s) => s.thinkingEffort);
+
+  const activeThreadId = useChatStore((s) => s.activeThreadId);
+  const draftModelId = useChatStore((s) => s.draftModelId);
+  const draftThinkingLevel = useChatStore((s) => s.draftThinkingLevel);
+  const setThreadModelAndThinking = useChatStore(
+    (s) => s.setThreadModelAndThinking,
+  );
 
   const activeThread = activeThreadId
     ? threads.find((t) => t.id === activeThreadId) ?? null
@@ -39,6 +41,13 @@ export function ModelSheet({
   const [selectedModelId, setSelectedModelId] = useState(currentModelId);
   const [selectedThinking, setSelectedThinking] =
     useState<ThinkingLevel>(currentThinking);
+
+  useEffect(() => {
+    if (visible) {
+      setSelectedModelId(currentModelId);
+      setSelectedThinking(currentThinking);
+    }
+  }, [visible, currentModelId, currentThinking]);
 
   const effectiveModelId = visible ? selectedModelId : currentModelId;
   const chosenModel = useMemo(

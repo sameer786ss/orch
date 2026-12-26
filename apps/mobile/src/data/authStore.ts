@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import * as Crypto from 'expo-crypto';
+import * as Sentry from '@sentry/react-native';
 import {
   getAuth,
   getIdToken,
@@ -15,7 +16,7 @@ import {
   parseAuthCallbackUrl,
 } from '@orch/api-client/pure';
 import { OrchNative } from '../native/OrchNative';
-import { ApiHttpError, orchApi, setApiTokenProvider } from './apiClient';
+import { OrchHttpError, orchApi, setApiTokenProvider } from './apiClient';
 import { OrchPreferences } from './preferences';
 
 const ANDROID_CALLBACK_HOST = 'orch.live';
@@ -36,43 +37,37 @@ export interface AuthState {
   openComposioConnect(redirectUrl: string): Promise<'success' | 'cancel' | 'error'>;
   getFreshToken(forceRefresh?: boolean): Promise<string | null>;
   refreshProfile(): Promise<void>;
+  handleSessionRevoked(): Promise<void>;
   signOut(): Promise<void>;
-  deleteAccount(): Promise<void>;
   clearError(): void;
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let output = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!;
-    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
-    const triplet = (a << 16) | (b << 8) | c;
-    output += chars[(triplet >> 18) & 0x3f];
-    output += chars[(triplet >> 12) & 0x3f];
-    output += i + 1 < bytes.length ? chars[(triplet >> 6) & 0x3f] : '';
-    output += i + 2 < bytes.length ? chars[triplet & 0x3f] : '';
+function toBase64Url(base64: string): string {
+  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function randomBase64Url(byteLength: number): string {
+  const bytes = Crypto.getRandomBytes(byteLength);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
   }
-  return output.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return toBase64Url(globalThis.btoa(binary));
 }
 
 async function generatePkcePair() {
-  const verifierBytes = Crypto.getRandomBytes(32);
-  const stateBytes = Crypto.getRandomBytes(18);
-  const codeVerifier = bytesToBase64Url(verifierBytes);
-  const state = bytesToBase64Url(stateBytes);
+  const codeVerifier = randomBase64Url(32);
+  const state = randomBase64Url(18);
   const digestB64 = await Crypto.digestStringAsync(
     Crypto.CryptoDigestAlgorithm.SHA256,
     codeVerifier,
     { encoding: Crypto.CryptoEncoding.BASE64 },
   );
-  const codeChallenge = digestB64
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-  return { codeVerifier, state, codeChallenge };
+  return { codeVerifier, state, codeChallenge: toBase64Url(digestB64) };
 }
+
+let inflightProfileUid: string | null = null;
+let inflightProfilePromise: Promise<void> | null = null;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   loading: true,
@@ -92,8 +87,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       set({ user: fbUser, loading: false });
       if (fbUser) {
+        Sentry.setUser({
+          id: fbUser.uid,
+          email: fbUser.email ?? undefined,
+          username: fbUser.displayName ?? undefined,
+        });
         void get().refreshProfile();
       } else {
+        Sentry.setUser(null);
         set({ profile: null });
       }
     });
@@ -115,24 +116,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async refreshProfile(): Promise<void> {
-    try {
-      const me = await orchApi.getMe();
-      set({ profile: me });
-    } catch (err) {
-      if (err instanceof ApiHttpError && err.status === 401) {
-        await get().signOut();
-      }
+    const currentUid = (getAuth().currentUser ?? get().user)?.uid;
+    if (!currentUid) return;
+    if (inflightProfilePromise && inflightProfileUid === currentUid) {
+      return inflightProfilePromise;
     }
+    inflightProfileUid = currentUid;
+    inflightProfilePromise = (async () => {
+      try {
+        const me = await orchApi.getMe();
+        if ((getAuth().currentUser ?? get().user)?.uid === currentUid) {
+          set({ profile: me });
+          Sentry.setUser({
+            id: me.id,
+            email: me.email ?? undefined,
+            username: me.displayName ?? undefined,
+          });
+        }
+      } catch (err) {
+        if (err instanceof OrchHttpError && err.status === 401) {
+          await get().handleSessionRevoked();
+        }
+      } finally {
+        if (inflightProfileUid === currentUid) {
+          inflightProfileUid = null;
+          inflightProfilePromise = null;
+        }
+      }
+    })();
+    return inflightProfilePromise;
   },
 
   async signIn(): Promise<void> {
     if (get().signingIn) return;
     set({ signingIn: true, error: null });
-    let verifierUsed: string | null = null;
 
     try {
       const { codeVerifier, state, codeChallenge } = await generatePkcePair();
-      verifierUsed = codeVerifier;
       await OrchPreferences.savePendingPkce(codeVerifier, state);
 
       const url = buildAuthAuthorizeUrl({
@@ -150,7 +170,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       if (result.type === 'cancel' || !result.url) {
         await OrchPreferences.clearPendingPkce();
-        await orchApi.abandonAuth(codeVerifier);
         set({ signingIn: false });
         return;
       }
@@ -160,7 +179,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const errDesc = callbackParsedUrl.searchParams.get('error_description');
       if (errParam) {
         await OrchPreferences.clearPendingPkce();
-        await orchApi.abandonAuth(codeVerifier);
         set({ signingIn: false, error: errDesc || errParam });
         return;
       }
@@ -168,7 +186,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const parsed = parseAuthCallbackUrl(result.url);
       const pending = await OrchPreferences.takePendingPkce(parsed.state);
       if (!pending) {
-        await orchApi.abandonAuth(codeVerifier);
         set({ signingIn: false, error: 'Sign-in session expired. Try again.' });
         return;
       }
@@ -177,16 +194,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         parsed.code,
         pending.codeVerifier,
       );
-      const auth = getAuth();
-      const cred = await signInWithCustomToken(auth, exchanged.customToken);
+      const cred = await signInWithCustomToken(getAuth(), exchanged.customToken);
       await getIdToken(cred.user, true);
-      set({ user: cred.user, signingIn: false, loading: false, error: null });
-      void get().refreshProfile();
+      set({
+        user: cred.user,
+        profile: exchanged.user,
+        signingIn: false,
+        loading: false,
+        error: null,
+      });
     } catch (err) {
       await OrchPreferences.clearPendingPkce();
-      if (verifierUsed) {
-        await orchApi.abandonAuth(verifierUsed);
-      }
       set({
         signingIn: false,
         error: err instanceof Error ? err.message : 'Sign-in failed.',
@@ -203,14 +221,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       );
       if (result.type === 'cancel') return 'cancel';
       if (result.url) {
-        const idx = result.url.indexOf('?');
-        const query = idx >= 0 ? new URLSearchParams(result.url.slice(idx + 1)) : null;
-        if (query?.get('error')) return 'error';
+        const parsed = new URL(result.url);
+        const status = parsed.searchParams.get('status');
+        if (parsed.searchParams.get('error') || status === 'error') return 'error';
+        if (status === 'cancelled') return 'cancel';
       }
       return 'success';
     } catch {
       return 'error';
     }
+  },
+
+  async handleSessionRevoked(): Promise<void> {
+    await OrchPreferences.clearPendingPkce();
+    try {
+      await firebaseSignOut(getAuth());
+    } catch {
+      // Ignore Firebase signOut error on revoked token
+    }
+    Sentry.setUser(null);
+    set({
+      user: null,
+      profile: null,
+      signingIn: false,
+      error: 'Your session expired. Sign in again.',
+    });
   },
 
   async signOut(): Promise<void> {
@@ -220,12 +255,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       // Ignore Firebase signOut error on invalid token
     }
+    Sentry.setUser(null);
     set({ user: null, profile: null, error: null });
-  },
-
-  async deleteAccount(): Promise<void> {
-    await orchApi.logoutAccount();
-    await get().signOut();
   },
 
   clearError() {

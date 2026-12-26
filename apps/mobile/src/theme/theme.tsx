@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { useColorScheme, useWindowDimensions } from 'react-native';
+import * as SystemUI from 'expo-system-ui';
 import {
   DarkTheme as PaperDarkTheme,
   LightTheme as PaperLightTheme,
@@ -15,7 +16,7 @@ import {
   type OrchColorScheme,
   type OrchExtraColors,
 } from './colors';
-import { OrchTypeScale, type OrchTextStyleName } from './typography';
+import { OrchTypeScale } from './typography';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -35,10 +36,6 @@ export const OrchDimens = {
   RowGutter: 22,
   GroupGutter: 16,
   SheetTopRadius: 32,
-  /**
-   * Expanded layout threshold matching WindowWidthSizeClass.Expanded
-   * (>= 840dp width) with non-compact height (>= 480dp).
-   */
   isExpandedLayout(width: number, height: number): boolean {
     return width >= 840 && height >= 480;
   },
@@ -57,7 +54,7 @@ export const OrchShapes = {
 } as const;
 
 const configuredFonts = configureFonts({
-  config: OrchTypeScale as unknown as Partial<Record<OrchTextStyleName, any>>,
+  config: OrchTypeScale,
 });
 
 function buildPaperTheme(dark: boolean, scheme: OrchColorScheme): PaperTheme {
@@ -157,6 +154,10 @@ export function OrchThemeProvider({
     return { dark, mode, colors, extra, paperTheme };
   }, [dark, mode]);
 
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(value.colors.background).catch(() => {});
+  }, [value.colors.background]);
+
   return (
     <OrchThemeContext.Provider value={value}>
       <PaperProvider theme={value.paperTheme}>{children}</PaperProvider>
@@ -164,9 +165,6 @@ export function OrchThemeProvider({
   );
 }
 
-/**
- * Forces dark palette for overlays such as zoomed image viewer / dark sheets.
- */
 export function OrchDarkColorsOverlay({ children }: { children: React.ReactNode }) {
   const value = useMemo<OrchThemeContextValue>(
     () => ({

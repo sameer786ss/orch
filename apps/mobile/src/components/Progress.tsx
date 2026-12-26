@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { ActivityIndicator } from 'react-native-paper';
 import Animated, {
@@ -175,26 +175,31 @@ export function OrchProgressRing({
   const spin = useSharedValue(0);
   const clamped =
     progress == null ? null : Math.max(0, Math.min(1, progress));
+  const animatedProgress = useSharedValue(clamped ?? 0.28);
 
   useEffect(() => {
-    if (clamped != null) {
-      spin.value = 0;
+    if (clamped == null) {
+      animatedProgress.value = 0.28;
+      spin.value = withRepeat(
+        withTiming(360, { duration: 1100, easing: Easing.linear }),
+        -1,
+        false,
+      );
       return;
     }
-    spin.value = withRepeat(
-      withTiming(360, { duration: 1100, easing: Easing.linear }),
-      -1,
-      false,
-    );
-  }, [clamped, spin]);
+    spin.value = 0;
+    animatedProgress.value = withTiming(clamped, {
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [animatedProgress, clamped, spin]);
 
   const spinStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${spin.value}deg` }],
   }));
 
   const animatedCircleProps = useAnimatedProps(() => ({
-    strokeDashoffset:
-      clamped == null ? circumference * 0.72 : circumference * (1 - clamped),
+    strokeDashoffset: circumference * (1 - animatedProgress.value),
   }));
 
   return (
@@ -230,22 +235,26 @@ export function OrchProgressRing({
  */
 export function OrchWavyProgress({
   progress,
-  width = 220,
+  width,
   height = 10,
   color,
   trackColor,
+  style,
 }: {
   progress: number;
   width?: number;
   height?: number;
   color?: string;
   trackColor?: string;
+  style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useOrchTheme();
+  const [measuredWidth, setMeasuredWidth] = useState(width ?? 220);
+  const effectiveWidth = width ?? measuredWidth;
   const activeColor = color ?? colors.primary;
   const bgColor = trackColor ?? colors.surfaceContainerHighest;
   const clamped = Math.max(0, Math.min(1, progress));
-  const fillWidth = width * clamped;
+  const fillWidth = effectiveWidth * clamped;
   const midY = height / 2;
   const amplitude = 2.4;
   const wavelength = 18;
@@ -265,25 +274,44 @@ export function OrchWavyProgress({
     }
   }
 
+  const trackStart = Math.max(2, fillWidth + 3);
+  const hasTrack = trackStart < effectiveWidth - 2;
+
   return (
-    <Svg width={width} height={height}>
-      <Path
-        d={`M ${Math.max(2, fillWidth + 3)} ${midY} L ${width - 2} ${midY}`}
-        stroke={bgColor}
-        strokeWidth={3}
-        strokeLinecap="round"
-        fill="none"
-      />
-      {segments.length > 1 ? (
-        <Path
-          d={segments.join(' ')}
-          stroke={activeColor}
-          strokeWidth={3}
-          strokeLinecap="round"
-          fill="none"
-        />
-      ) : null}
-    </Svg>
+    <View
+      onLayout={
+        width == null
+          ? (e) => {
+              const next = Math.round(e.nativeEvent.layout.width);
+              if (next > 0 && next !== measuredWidth) {
+                setMeasuredWidth(next);
+              }
+            }
+          : undefined
+      }
+      style={[width == null && styles.wavyFill, style]}
+    >
+      <Svg width={effectiveWidth} height={height}>
+        {hasTrack ? (
+          <Path
+            d={`M ${trackStart} ${midY} L ${effectiveWidth - 2} ${midY}`}
+            stroke={bgColor}
+            strokeWidth={3}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : null}
+        {segments.length > 1 ? (
+          <Path
+            d={segments.join(' ')}
+            stroke={activeColor}
+            strokeWidth={3}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : null}
+      </Svg>
+    </View>
   );
 }
 
@@ -304,5 +332,8 @@ const styles = StyleSheet.create({
   indicatorBox: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  wavyFill: {
+    width: '100%',
   },
 });

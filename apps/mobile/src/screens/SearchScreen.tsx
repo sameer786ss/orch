@@ -3,9 +3,14 @@ import { FlatList, StyleSheet, View } from 'react-native';
 import { OrchSearchField } from '../components/Fields';
 import { OrchEmptyState } from '../components/Feedback';
 import { useNowMillis } from '../components/HomeChrome';
-import { RunRowItem } from '../components/RunList';
+import {
+  RunActionSheets,
+  RunRowItem,
+  useRunRowActions,
+} from '../components/RunList';
 import { OrchScaffold, OrchTopBar } from '../components/ScreenLayout';
-import { useAppStore } from '../data/appStore';
+import { useChatStore } from '../data/chatStore';
+import { useSessionStore } from '../data/sessionStore';
 import { Symbols } from '../icons/Symbols';
 import { OrchDimens } from '../theme/theme';
 
@@ -16,9 +21,14 @@ export function SearchScreen({
   onBack: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
-  const { threads, deleteThread, renameThread } = useAppStore();
+  const threads = useSessionStore((s) => s.threads);
+  const deleteThread = useChatStore((s) => s.deleteThread);
+  const renameThread = useChatStore((s) => s.renameThread);
+
   const [query, setQuery] = useState('');
   const nowMs = useNowMillis(true, 30_000);
+  const { actionState, setActionState, openActions, requestDelete } =
+    useRunRowActions();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -31,9 +41,7 @@ export function SearchScreen({
   }, [threads, query]);
 
   return (
-    <OrchScaffold
-      topBar={<OrchTopBar title="Search" onBack={onBack} />}
-    >
+    <OrchScaffold topBar={<OrchTopBar title="Search" onBack={onBack} />}>
       <View style={styles.searchWrap}>
         <OrchSearchField
           value={query}
@@ -53,8 +61,8 @@ export function SearchScreen({
             nowMs={nowMs}
             searchQuery={query}
             onPress={() => onOpenThread(item.id)}
-            onRename={(title) => void renameThread(item.id, title)}
-            onDelete={() => void deleteThread(item.id)}
+            onLongPress={openActions}
+            onRequestDelete={requestDelete}
           />
         )}
         ListEmptyComponent={
@@ -71,6 +79,13 @@ export function SearchScreen({
         contentContainerStyle={
           filtered.length === 0 ? styles.emptyContainer : styles.listContent
         }
+      />
+
+      <RunActionSheets
+        state={actionState}
+        onChangeState={setActionState}
+        onRename={(thread, title) => void renameThread(thread.id, title)}
+        onDelete={(thread) => void deleteThread(thread.id)}
       />
     </OrchScaffold>
   );

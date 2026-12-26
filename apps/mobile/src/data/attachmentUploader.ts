@@ -1,3 +1,4 @@
+import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import type {
   AttachmentInputDto,
@@ -52,7 +53,7 @@ export async function stagePickedFile(params: {
     throw new Error(`Unsupported file type: ${resolvedName}`);
   }
 
-  const candidateId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const candidateId = Crypto.randomUUID();
   const existingBytes = params.existing.reduce((acc, a) => acc + a.sizeBytes, 0);
   const validation = validateAttachments(
     params.existing.map((a) => a.uri),

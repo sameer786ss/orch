@@ -1,6 +1,8 @@
+import { fetch as expoFetch } from 'expo/fetch';
 import {
+  OrchHttpError,
   createOrchClient,
-  streamUserEvents,
+  toOrchHttpError,
   type AuthExchangeResponseDto,
   type AuthUserDto,
   type BootstrapResponseDto,
@@ -21,14 +23,7 @@ import {
 } from '@orch/api-client';
 import { getClientConstants } from '@orch/api-client/pure';
 
-export class ApiHttpError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'ApiHttpError';
-    this.status = status;
-  }
-}
+export { OrchHttpError };
 
 export type TokenProvider = (forceRefresh?: boolean) => Promise<string | null>;
 
@@ -42,10 +37,14 @@ export function getApiBaseUrl(): string {
   return getClientConstants().defaultCloudApiUrl;
 }
 
-export function createAuthorizedFetch(): typeof fetch {
+export function createAuthorizedFetch(
+  baseFetch: typeof fetch = globalThis.fetch,
+): typeof fetch {
   return async (input, init) => {
     const provider = activeTokenProvider;
-    const headers = new Headers(init?.headers ?? {});
+    const headers = new Headers(
+      input instanceof Request ? input.headers : init?.headers,
+    );
     if (provider && !headers.has('Authorization')) {
       const token = await provider(false);
       if (token) {
@@ -53,13 +52,24 @@ export function createAuthorizedFetch(): typeof fetch {
       }
     }
 
-    const res = await fetch(input, { ...init, headers });
+    const retryClone = input instanceof Request && provider ? input.clone() : null;
+    const firstReq =
+      input instanceof Request ? new Request(input, { headers }) : input;
+    const firstInit = input instanceof Request ? init : { ...init, headers };
+    const res = await baseFetch(firstReq, firstInit);
+
     if (res.status === 401 && provider && !init?.signal?.aborted) {
       const refreshed = await provider(true);
       if (refreshed) {
-        const retryHeaders = new Headers(init?.headers ?? {});
+        const retryHeaders = new Headers(
+          retryClone ? retryClone.headers : headers,
+        );
         retryHeaders.set('Authorization', `Bearer ${refreshed}`);
-        return fetch(input, { ...init, headers: retryHeaders });
+        const retryReq = retryClone
+          ? new Request(retryClone, { headers: retryHeaders })
+          : input;
+        const retryInit = retryClone ? init : { ...init, headers: retryHeaders };
+        return baseFetch(retryReq, retryInit);
       }
     }
     return res;
@@ -72,23 +82,69 @@ export function getOrchClient(): OrchFetchClient {
   if (!cachedClient) {
     cachedClient = createOrchClient({
       baseUrl: getApiBaseUrl(),
-      getToken: () => (activeTokenProvider ? activeTokenProvider(false) : null),
+      getToken: () => null,
       fetch: createAuthorizedFetch(),
     });
   }
   return cachedClient;
 }
 
-function assertOk<T>(result: { data?: T; error?: unknown; response: Response }): T {
+function unwrap<T>(result: {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}): T {
   if (result.error !== undefined || !result.response.ok) {
-    const errObj = result.error as { message?: string; error?: string } | undefined;
-    const msg =
-      errObj?.message ||
-      errObj?.error ||
-      `Request failed (${result.response.status})`;
-    throw new ApiHttpError(result.response.status, msg);
+    throw toOrchHttpError(result.response.status, result.error);
   }
   return result.data as T;
+}
+
+async function parseErrorBody(res: Response): Promise<unknown> {
+  try {
+    const text = await res.text();
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function dispatchSseBlock(
+  rawBlock: string,
+  onEvent: (event: UserEventDto) => void,
+): void {
+  if (!rawBlock.trim()) return;
+  let eventName = '';
+  const dataLines: string[] = [];
+
+  for (const line of rawBlock.split('\n')) {
+    if (!line || line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon >= 0 ? line.slice(0, colon) : line;
+    const rawValue = colon >= 0 ? line.slice(colon + 1) : '';
+    const value = rawValue.startsWith(' ') ? rawValue.slice(1) : rawValue;
+
+    if (field === 'event') {
+      eventName = value.trim();
+    } else if (field === 'data') {
+      dataLines.push(value);
+    }
+  }
+
+  const data = dataLines.join('\n').trim();
+  if (!data || data === 'heartbeat' || eventName === 'heartbeat') {
+    return;
+  }
+  if (eventName === 'error') {
+    let parsedErr: unknown;
+    try {
+      parsedErr = JSON.parse(data);
+    } catch {
+      parsedErr = { error: data };
+    }
+    throw toOrchHttpError(500, parsedErr);
+  }
+  onEvent(JSON.parse(data) as UserEventDto);
 }
 
 export const orchApi = {
@@ -101,49 +157,27 @@ export const orchApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, codeVerifier }),
     });
-    const text = await res.text();
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-    } catch {
-      parsed = null;
-    }
+    const body = await parseErrorBody(res);
     if (!res.ok) {
-      const msg =
-        (typeof parsed?.message === 'string' && parsed.message) ||
-        (typeof parsed?.error === 'string' && parsed.error) ||
-        `Auth exchange failed (${res.status})`;
-      throw new ApiHttpError(res.status, msg);
+      throw toOrchHttpError(res.status, body);
     }
-    return parsed as unknown as AuthExchangeResponseDto;
-  },
-
-  async abandonAuth(codeVerifier: string): Promise<void> {
-    await fetch(`${getApiBaseUrl()}/v1/auth/abandon`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ codeVerifier }),
-    }).catch(() => {});
+    return body as AuthExchangeResponseDto;
   },
 
   async getMe(): Promise<AuthUserDto> {
-    return assertOk(await getOrchClient().GET('/v1/auth/me'));
-  },
-
-  async logoutAccount(): Promise<void> {
-    assertOk(await getOrchClient().POST('/v1/auth/logout'));
+    return unwrap(await getOrchClient().GET('/v1/auth/me'));
   },
 
   async bootstrap(): Promise<BootstrapResponseDto> {
-    return assertOk(await getOrchClient().GET('/v1/bootstrap'));
+    return unwrap(await getOrchClient().GET('/v1/bootstrap'));
   },
 
   async getBudget(): Promise<BudgetStatusDto> {
-    return assertOk(await getOrchClient().GET('/v1/budget'));
+    return unwrap(await getOrchClient().GET('/v1/budget'));
   },
 
   async registerPushToken(fcmToken: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().POST('/v1/push/register', {
         body: { fcmToken, platform: 'android_fcm' },
       }),
@@ -153,12 +187,11 @@ export const orchApi = {
   async createThread(
     body: components['schemas']['CreateThreadRequest'],
   ): Promise<ThreadSummaryDto> {
-    const res = assertOk(await getOrchClient().POST('/v1/threads', { body }));
-    return (res as unknown as { thread?: ThreadSummaryDto }).thread ?? (res as unknown as ThreadSummaryDto);
+    return unwrap(await getOrchClient().POST('/v1/threads', { body }));
   },
 
   async getThread(id: string): Promise<ThreadSnapshotResponseDto> {
-    return assertOk(
+    return unwrap(
       await getOrchClient().GET('/v1/threads/{id}', {
         params: { path: { id } },
       }),
@@ -169,17 +202,16 @@ export const orchApi = {
     id: string,
     body: components['schemas']['UpdateThreadRequest'],
   ): Promise<ThreadSummaryDto> {
-    const res = assertOk(
+    return unwrap(
       await getOrchClient().PATCH('/v1/threads/{id}', {
         params: { path: { id } },
         body,
       }),
     );
-    return (res as unknown as { thread?: ThreadSummaryDto }).thread ?? (res as unknown as ThreadSummaryDto);
   },
 
   async deleteThread(id: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().DELETE('/v1/threads/{id}', {
         params: { path: { id } },
       }),
@@ -190,7 +222,7 @@ export const orchApi = {
     id: string,
     body: components['schemas']['SendPromptRequest'],
   ): Promise<StartRunResponseDto> {
-    return assertOk(
+    return unwrap(
       await getOrchClient().POST('/v1/threads/{id}/runs', {
         params: { path: { id } },
         body,
@@ -202,7 +234,7 @@ export const orchApi = {
     id: string,
     body: components['schemas']['SteerRunRequest'],
   ): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().POST('/v1/threads/{id}/steer', {
         params: { path: { id } },
         body,
@@ -211,7 +243,7 @@ export const orchApi = {
   },
 
   async cancelRun(id: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().POST('/v1/runs/{id}/cancel', {
         params: { path: { id } },
       }),
@@ -222,7 +254,7 @@ export const orchApi = {
     id: string,
     body: components['schemas']['RespondInteractionRequest'],
   ): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().POST('/v1/interactions/{id}/respond', {
         params: { path: { id } },
         body,
@@ -231,17 +263,17 @@ export const orchApi = {
   },
 
   async listWorkspaces(): Promise<WorkspaceRefDto[]> {
-    return assertOk(await getOrchClient().GET('/v1/workspaces'));
+    return unwrap(await getOrchClient().GET('/v1/workspaces'));
   },
 
   async createWorkspace(
     body: components['schemas']['RegisterWorkspaceRequest'],
   ): Promise<WorkspaceRefDto> {
-    return assertOk(await getOrchClient().POST('/v1/workspaces', { body }));
+    return unwrap(await getOrchClient().POST('/v1/workspaces', { body }));
   },
 
   async deleteWorkspace(workspaceUri: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().DELETE('/v1/workspaces', {
         params: { query: { workspaceUri } },
       }),
@@ -249,15 +281,18 @@ export const orchApi = {
   },
 
   async warmWorkspace(workspaceUri: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().POST('/v1/workspaces/warm', {
         body: { workspaceUri },
       }),
     );
   },
 
-  async listFiles(workspaceUri: string, dir?: string): Promise<FileListResponseDto> {
-    return assertOk(
+  async listFiles(
+    workspaceUri: string,
+    dir?: string,
+  ): Promise<FileListResponseDto> {
+    return unwrap(
       await getOrchClient().GET('/v1/files', {
         params: { query: dir ? { workspaceUri, dir } : { workspaceUri } },
       }),
@@ -268,7 +303,7 @@ export const orchApi = {
     workspaceUri: string,
     query: string,
   ): Promise<FileSearchResponseDto> {
-    return assertOk(
+    return unwrap(
       await getOrchClient().GET('/v1/files/search', {
         params: { query: { workspaceUri, query } },
       }),
@@ -279,7 +314,7 @@ export const orchApi = {
     workspaceUri: string,
     path: string,
   ): Promise<FileContentResponseDto> {
-    return assertOk(
+    return unwrap(
       await getOrchClient().GET('/v1/files/content', {
         params: { query: { workspaceUri, path } },
       }),
@@ -287,11 +322,11 @@ export const orchApi = {
   },
 
   async listPolicies(): Promise<ToolPolicyDto[]> {
-    return assertOk(await getOrchClient().GET('/v1/policies'));
+    return unwrap(await getOrchClient().GET('/v1/policies'));
   },
 
   async deletePolicy(id: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().DELETE('/v1/policies/{id}', {
         params: { path: { id } },
       }),
@@ -299,7 +334,9 @@ export const orchApi = {
   },
 
   async listComposioToolkits(): Promise<ComposioToolkitDto[]> {
-    const data = assertOk(await getOrchClient().GET('/v1/gateway/composio/toolkits'));
+    const data = unwrap(
+      await getOrchClient().GET('/v1/gateway/composio/toolkits'),
+    );
     return data.toolkits;
   },
 
@@ -307,7 +344,7 @@ export const orchApi = {
     toolkit: string,
     callbackUrl: string,
   ): Promise<components['schemas']['ComposioConnectResponse']> {
-    return assertOk(
+    return unwrap(
       await getOrchClient().POST('/v1/gateway/composio/connect', {
         body: { toolkit, callbackUrl },
       }),
@@ -315,7 +352,7 @@ export const orchApi = {
   },
 
   async disconnectComposioConnection(id: string): Promise<void> {
-    assertOk(
+    unwrap(
       await getOrchClient().DELETE('/v1/gateway/composio/connections/{id}', {
         params: { path: { id } },
       }),
@@ -323,7 +360,7 @@ export const orchApi = {
   },
 
   async getTranscribeToken(): Promise<TranscribeTokenResponseDto> {
-    return assertOk(await getOrchClient().POST('/v1/gateway/transcribe/token'));
+    return unwrap(await getOrchClient().POST('/v1/gateway/transcribe/token'));
   },
 
   async subscribeEvents(
@@ -331,12 +368,66 @@ export const orchApi = {
     signal: AbortSignal,
     lastEventId?: string | null,
   ): Promise<void> {
-    const gen = await streamUserEvents(getOrchClient(), {
-      lastEventId: lastEventId ?? undefined,
-      signal,
-    });
-    for await (const event of gen) {
-      onEvent(event);
+    const url = `${getApiBaseUrl()}/v1/events`;
+    const openStream = async (forceRefresh: boolean) => {
+      const token = activeTokenProvider ? await activeTokenProvider(forceRefresh) : null;
+      const headers: Record<string, string> = { Accept: 'text/event-stream' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+      return expoFetch(url, { headers, signal });
+    };
+
+    let res = await openStream(false);
+    if (res.status === 401 && activeTokenProvider && !signal.aborted) {
+      res = await openStream(true);
+    }
+
+    if (!res.ok) {
+      const errBody = await parseErrorBody(res as unknown as Response);
+      throw toOrchHttpError(res.status, errBody);
+    }
+    if (!res.body) {
+      throw new OrchHttpError(500, 'STREAM_UNAVAILABLE', 'Event stream body unavailable');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const onAbort = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    let completed = false;
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) {
+          completed = true;
+          break;
+        }
+        if (value) {
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx >= 0) {
+            const block = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            dispatchSseBlock(block, onEvent);
+            sepIdx = buffer.indexOf('\n\n');
+          }
+        }
+      }
+      buffer += decoder.decode().replace(/\r\n/g, '\n');
+      if (buffer.trim()) {
+        dispatchSseBlock(buffer, onEvent);
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      if (!completed) {
+        await reader.cancel().catch(() => undefined);
+      }
+      reader.releaseLock();
     }
   },
 };

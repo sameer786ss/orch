@@ -7,16 +7,16 @@ import {
   formatTokens,
 } from '@orch/api-client/pure';
 import { OrchCopyButton } from '../CopyButton';
-import { OrchExpandable } from '../ScreenLayout';
+import { useNowMillis } from '../HomeChrome';
 import { OrchRunStatusIndicator } from '../Progress';
+import { OrchExpandable } from '../ScreenLayout';
 import {
   MAX_WORKED_FILE_CHIPS,
   USER_MESSAGE_COLLAPSED_LINES,
+  type ChangedFileChip,
   type ChatRow,
   type CompactionBlockDto,
-  type ResponseBlockDto,
   type UserBlockDto,
-  type WorkedBlockDto,
 } from '../../data/chatRows';
 import { FileIcon } from '../../icons/FileIcon';
 import { Symbol, Symbols } from '../../icons/Symbols';
@@ -30,7 +30,19 @@ function formatMessageClock(ms: number): string {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-export function UserMessageRow({
+function LiveElapsed({ startedAt }: { startedAt: number }) {
+  const { colors } = useOrchTheme();
+  const nowMs = useNowMillis(true, 1000);
+  const label = formatDurationSeconds(Math.max(0, nowMs - startedAt), true);
+  if (!label) return null;
+  return (
+    <Text style={[OrchTextStyles.LabelSmallTabular, { color: colors.onSurfaceVariant }]}>
+      {label}
+    </Text>
+  );
+}
+
+export const UserMessageRow = React.memo(function UserMessageRow({
   block,
   onOpenAttachment,
 }: {
@@ -113,33 +125,43 @@ export function UserMessageRow({
       </Surface>
     </View>
   );
-}
+});
 
-export function WorkSummaryRow({
-  block,
+export const WorkSummaryRow = React.memo(function WorkSummaryRow({
+  runId,
+  blockId,
+  startedAt,
   live,
+  hasFailure,
   statusText,
-  elapsedSecs,
   changedFiles,
   onOpenWorkPanel,
   onOpenFile,
 }: {
-  block: WorkedBlockDto;
+  runId: string;
+  blockId: string;
+  startedAt: number;
   live: boolean;
+  hasFailure: boolean;
   statusText: string;
-  elapsedSecs: number;
-  changedFiles: Array<{ fullPath: string; label: string }>;
-  onOpenWorkPanel: (block: WorkedBlockDto) => void;
+  changedFiles: ChangedFileChip[];
+  onOpenWorkPanel: (runId: string, blockId: string) => void;
   onOpenFile: (fullPath: string, label: string) => void;
 }) {
   const { colors } = useOrchTheme();
   const visibleFiles = changedFiles.slice(0, MAX_WORKED_FILE_CHIPS);
   const overflowCount = Math.max(0, changedFiles.length - MAX_WORKED_FILE_CHIPS);
 
+  const indicatorColor = live
+    ? colors.primary
+    : hasFailure
+      ? colors.error
+      : colors.onSurfaceVariant;
+
   return (
     <View style={styles.workWrap}>
       <Pressable
-        onPress={() => onOpenWorkPanel(block)}
+        onPress={() => onOpenWorkPanel(runId, blockId)}
         style={({ pressed }) => [
           styles.workTrigger,
           pressed && { opacity: 0.78 },
@@ -147,7 +169,7 @@ export function WorkSummaryRow({
       >
         <OrchRunStatusIndicator
           running={live}
-          color={live ? colors.primary : colors.onSurfaceVariant}
+          color={indicatorColor}
           halo={live}
           size={15}
         />
@@ -161,11 +183,7 @@ export function WorkSummaryRow({
         >
           {statusText}
         </Text>
-        {live && elapsedSecs > 0 ? (
-          <Text style={[OrchTextStyles.labelSmall, { color: colors.onSurfaceVariant }]}>
-            {formatDurationSeconds(elapsedSecs)}
-          </Text>
-        ) : null}
+        {live ? <LiveElapsed startedAt={startedAt} /> : null}
         <Symbol
           glyph={Symbols.ChevronRight}
           size={16}
@@ -198,7 +216,7 @@ export function WorkSummaryRow({
           ))}
           {overflowCount > 0 ? (
             <Pressable
-              onPress={() => onOpenWorkPanel(block)}
+              onPress={() => onOpenWorkPanel(runId, blockId)}
               style={[
                 styles.changedFileChip,
                 {
@@ -218,9 +236,13 @@ export function WorkSummaryRow({
       ) : null}
     </View>
   );
-}
+});
 
-export function CompactionSummaryRow({ block }: { block: CompactionBlockDto }) {
+export const CompactionSummaryRow = React.memo(function CompactionSummaryRow({
+  block,
+}: {
+  block: CompactionBlockDto;
+}) {
   const { colors } = useOrchTheme();
   const [expanded, setExpanded] = useState(false);
   const running = block.status === 'running';
@@ -275,16 +297,16 @@ export function CompactionSummaryRow({ block }: { block: CompactionBlockDto }) {
       </OrchExpandable>
     </Surface>
   );
-}
+});
 
-export function ChatRowRenderer({
+export const ChatRowRenderer = React.memo(function ChatRowRenderer({
   row,
   onOpenWorkPanel,
   onOpenWorkspaceFile,
   onOpenUserAttachment,
 }: {
   row: ChatRow;
-  onOpenWorkPanel: (block: WorkedBlockDto) => void;
+  onOpenWorkPanel: (runId: string, blockId: string) => void;
   onOpenWorkspaceFile: (fullPath: string, title: string) => void;
   onOpenUserAttachment: (att: {
     name: string;
@@ -305,10 +327,12 @@ export function ChatRowRenderer({
     case 'work':
       return (
         <WorkSummaryRow
-          block={row.block}
+          runId={row.runId}
+          blockId={row.blockId}
+          startedAt={row.startedAt}
           live={row.live}
+          hasFailure={row.hasFailure}
           statusText={row.statusText}
-          elapsedSecs={row.elapsedSecs}
           changedFiles={row.changedFiles}
           onOpenWorkPanel={onOpenWorkPanel}
           onOpenFile={onOpenWorkspaceFile}
@@ -319,7 +343,7 @@ export function ChatRowRenderer({
     case 'bot':
       return (
         <View style={styles.botWrap}>
-          <ChatMarkdown markdown={(row.block as ResponseBlockDto).text} />
+          <ChatMarkdown markdown={row.block.text} />
         </View>
       );
     case 'pending':
@@ -356,7 +380,7 @@ export function ChatRowRenderer({
         </View>
       );
   }
-}
+});
 
 const styles = StyleSheet.create({
   userOuter: {
