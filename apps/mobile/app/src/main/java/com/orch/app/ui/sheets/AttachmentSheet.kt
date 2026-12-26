@@ -62,7 +62,7 @@ fun AttachmentSheet(
                     enabled = modalities.image,
                     onClick = { actions.finish(onPickImages) }
                 )
-                SourceTarget(glyph = Symbols.Description, label = stringResource(R.string.files), onClick = { actions.finish(onPickFiles) })
+                SourceTarget(glyph = Symbols.Description, label = "File", onClick = { actions.finish(onPickFiles) })
                 SourceTarget(glyph = Symbols.AlternateEmail, label = "Mention file", onClick = { actions.finish(onMentionFile) })
             }
             Column(

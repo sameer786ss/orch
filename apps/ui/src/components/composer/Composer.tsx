@@ -232,7 +232,7 @@ export function Composer({ home }: { home: boolean }) {
               </MenuItem>
               <MenuItem onSelect={() => void pickFiles("file")}>
                 <Icon name="file" />
-                <span className="row-label">{modalities.file ? "PDF or text file" : "Text file"}</span>
+                <span className="row-label">File</span>
               </MenuItem>
             </MenuContent>
           </Menu>

@@ -8,7 +8,7 @@ import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparat
 function formatModalities(m: ModelModalitiesDto): string {
   const parts: string[] = [];
   if (m.image) parts.push("images");
-  if (m.file) parts.push("PDFs");
+  if (m.file) parts.push("files");
   return parts.length > 0 ? ` · ${parts.join(", ")}` : "";
 }
 

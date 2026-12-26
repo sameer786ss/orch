@@ -129,10 +129,13 @@ pub fn resolve_file_mime(file_path: &str, override_mime: Option<&str>) -> String
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return match ov.to_ascii_lowercase().as_str() {
-            "image/jpg" => "image/jpeg".to_string(),
-            _ => ov.to_ascii_lowercase(),
-        };
+        let normalized = ov.to_ascii_lowercase();
+        if normalized != "application/octet-stream" && normalized != "binary/octet-stream" {
+            return match normalized.as_str() {
+                "image/jpg" => "image/jpeg".to_string(),
+                _ => normalized,
+            };
+        }
     }
     match ext.as_str() {
         "png" => "image/png",

@@ -414,7 +414,7 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         reasoning: true,
         modalities: ModelModalitiesDto {
             image: true,
-            file: false,
+            file: true,
         },
         structured_outputs: true,
         context_window: 1_048_576,

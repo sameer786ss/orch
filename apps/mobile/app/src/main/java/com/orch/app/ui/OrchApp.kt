@@ -267,13 +267,19 @@ fun OrchApp(
         }
     }
 
-    fun acceptAttachments(uris: List<Uri>) {
+    val latestAcceptAttachments by rememberUpdatedState<(List<Uri>) -> Unit> { uris ->
         val owner = pickerOwner
         pickerOwner = null
-        if (chatOpen) vm.chatController.addAttachments(uris, owner)
+        if (chatOpen) {
+            vm.chatController.addAttachments(uris, owner)
+        }
     }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), ::acceptAttachments)
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::acceptAttachments)
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        latestAcceptAttachments(uris)
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        latestAcceptAttachments(uris)
+    }
 
     val scheme = MaterialTheme.colorScheme
     Box(
@@ -443,6 +449,9 @@ fun OrchApp(
                 add("text/*")
                 add("application/json")
                 add("application/xml")
+                add("application/yaml")
+                add("application/x-yaml")
+                add("application/sql")
                 add("application/octet-stream")
             }.toTypedArray()
             filePicker.launch(mimeFilters)

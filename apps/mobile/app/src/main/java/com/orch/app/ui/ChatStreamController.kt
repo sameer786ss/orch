@@ -534,13 +534,19 @@ class ChatStreamController(
         if (uris.isEmpty() || conversationKey != chat.value.conversationKey) return
         val activeLimits = activeLimits()
         val existing = attachments.value.mapTo(HashSet()) { it.uri }
+        val pending = uris.filterNot { it in existing }
+        if (pending.isEmpty()) return
         scope.launch {
             val described = coroutineScope {
-                uris.filterNot { it in existing }.map { uri ->
+                pending.map { uri ->
                     async(Dispatchers.IO) { uploader.describe(uri) }
                 }.awaitAll().filterNotNull()
             }
-            if (conversationKey != chat.value.conversationKey || described.isEmpty()) return@launch
+            if (conversationKey != chat.value.conversationKey) return@launch
+            if (described.isEmpty()) {
+                emitNotice("Unable to read the selected attachment.")
+                return@launch
+            }
             val currentList = attachments.value
             val candidates = described.map { desc ->
                 ClientAttachmentCandidate(

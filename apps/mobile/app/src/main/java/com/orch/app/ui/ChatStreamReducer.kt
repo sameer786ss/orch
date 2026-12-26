@@ -25,8 +25,8 @@ fun resolveThinkingEffort(model: ModelOptionDto, preferred: ThinkingLevel?): Thi
 
 @Immutable
 data class ModelUi(
-    val models: List<ModelOptionDto> = emptyList(),
-    val selectedModelId: String = "",
+    val models: List<ModelOptionDto> = clientConstants.modelCatalog,
+    val selectedModelId: String = clientConstants.modelCatalog.firstOrNull()?.id.orEmpty(),
     val thinkingEffort: ThinkingLevel = clientConstants.defaultThinkingLevel
 )
 

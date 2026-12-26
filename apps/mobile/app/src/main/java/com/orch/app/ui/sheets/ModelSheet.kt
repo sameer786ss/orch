@@ -104,6 +104,6 @@ fun ModelSheet(
 private fun modelDetails(model: ModelOptionDto): String = buildList {
     if (model.contextWindow > 0L) add("${formatTokenCount(model.contextWindow, compactWhole = true)} context")
     if (model.modalities.image) add("Images")
-    if (model.modalities.file) add("PDFs")
+    if (model.modalities.file) add("Files")
     if (model.reasoning) add("Reasoning")
 }.joinToString(" · ")
