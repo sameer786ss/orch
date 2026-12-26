@@ -17,43 +17,34 @@ object OrchNativeBootstrap {
   @Volatile
   private var initialized = false
 
-  fun init(application: Application) {
+  fun init(
+    application: Application,
+    apiKey: String,
+    projectId: String,
+    appId: String,
+    senderId: String,
+  ) {
     if (initialized) return
     initialized = true
-    initFirebase(application)
+    initFirebase(application, apiKey, projectId, appId, senderId)
     createNotificationChannels(application)
   }
 
-  private fun readBuildConfigString(application: Application, fieldName: String): String {
-    return try {
-      val cls = Class.forName("${application.packageName}.BuildConfig")
-      val field = cls.getField(fieldName)
-      (field.get(null) as? String)?.trim().orEmpty()
-    } catch (_: Throwable) {
-      ""
-    }
-  }
-
-  private fun initFirebase(application: Application) {
+  private fun initFirebase(
+    application: Application,
+    apiKey: String,
+    projectId: String,
+    appId: String,
+    senderId: String,
+  ) {
     if (FirebaseApp.getApps(application).isNotEmpty()) return
-    val apiKey = readBuildConfigString(application, "FIREBASE_API_KEY")
-    val projectId = readBuildConfigString(application, "FIREBASE_PROJECT_ID")
-    val appId = readBuildConfigString(application, "FIREBASE_APP_ID")
-    val senderId = readBuildConfigString(application, "FIREBASE_MESSAGING_SENDER_ID")
-    if (apiKey.isEmpty() || projectId.isEmpty() || appId.isEmpty()) return
-
-    val builder = FirebaseOptions.Builder()
+    val options = FirebaseOptions.Builder()
       .setApiKey(apiKey)
       .setProjectId(projectId)
       .setApplicationId(appId)
-    if (senderId.isNotEmpty()) {
-      builder.setGcmSenderId(senderId)
-    }
-    try {
-      FirebaseApp.initializeApp(application, builder.build())
-    } catch (_: Throwable) {
-      // Already initialized by google-services.json if present
-    }
+      .setGcmSenderId(senderId)
+      .build()
+    FirebaseApp.initializeApp(application, options)
   }
 
   fun createNotificationChannels(context: Context) {

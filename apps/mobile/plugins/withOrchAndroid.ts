@@ -140,7 +140,7 @@ export const withOrchAndroid: ConfigPlugin = (config) => {
     if (!contents.includes('com.orch.app.bridge.OrchNativeBootstrap')) {
       contents = contents.replace(
         'override fun onCreate() {',
-        `override fun onCreate() {\n    com.orch.app.bridge.OrchNativeBootstrap.init(this)`
+        `override fun onCreate() {\n    com.orch.app.bridge.OrchNativeBootstrap.init(\n      this,\n      BuildConfig.FIREBASE_API_KEY,\n      BuildConfig.FIREBASE_PROJECT_ID,\n      BuildConfig.FIREBASE_APP_ID,\n      BuildConfig.FIREBASE_MESSAGING_SENDER_ID\n    )`
       );
     }
     cfg.modResults.contents = contents;
