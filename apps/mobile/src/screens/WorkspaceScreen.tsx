@@ -146,7 +146,7 @@ export function WorkspaceScreen() {
         onRefresh={() => void handleRefresh()}
         header={
           <View className="px-5 pt-1.5">
-            <Card className="bg-card gap-3.5 rounded-3xl border-0 p-4 shadow-none">
+            <Card variant="card" className="gap-3.5">
               <View className="flex-row items-center gap-3">
                 {workspace.repoUrl ? (
                   <GitHubIcon size={22} color={colors.foreground} />
@@ -162,7 +162,7 @@ export function WorkspaceScreen() {
               </View>
 
               <View className="flex-row flex-wrap items-center gap-2">
-                <Button size="sm" className="rounded-full" onPress={handleNewRun}>
+                <Button size="sm" onPress={handleNewRun}>
                   <Icon as={Plus} className="text-primary-foreground size-4" />
                   <Text>New run</Text>
                 </Button>

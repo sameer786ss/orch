@@ -108,13 +108,11 @@ export function NewWorkspaceSheet() {
         <View className="flex-row justify-end gap-2 pt-1">
           <Button
             variant="ghost"
-            className="rounded-full"
             onPress={() => navigation.goBack()}
           >
             <Text className="text-primary">Cancel</Text>
           </Button>
           <Button
-            className="rounded-full"
             disabled={creatingWorkspace || !label.trim()}
             onPress={() => void handleSubmit()}
           >

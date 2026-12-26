@@ -1,19 +1,17 @@
 import { Shield, Trash2 } from 'lucide-react-native';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, ScrollView, Text as RNText, View } from 'react-native';
+import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
-import { FONT_MONO, useAppTheme } from '@/lib/theme';
 import { EmptyState } from '../EmptyState';
 import { SheetHeader } from '../SheetHeader';
 import { CenteredLoader } from '../StatusIndicators';
 
 export function ToolRulesSheet() {
-  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const policies = useSessionStore((s) => s.policies);
   const policiesLoading = useSessionStore((s) => s.policiesLoading);
@@ -56,20 +54,16 @@ export function ToolRulesSheet() {
               return (
                 <Card
                   key={p.id}
-                  className="bg-surface-high flex-row items-center gap-2.5 rounded-2xl border-0 px-3.5 py-3 shadow-none"
+                  padding="compact"
+                  className="flex-row items-center rounded-2xl py-3"
                 >
                   <View className="flex-1 gap-0.5">
-                    <RNText
+                    <Text
                       numberOfLines={2}
-                      style={{
-                        fontFamily: FONT_MONO,
-                        fontSize: 12.5,
-                        lineHeight: 20,
-                        color: colors.foreground,
-                      }}
+                      className="text-foreground font-mono text-[12.5px] leading-5"
                     >
                       {p.pattern}
-                    </RNText>
+                    </Text>
                     <Text numberOfLines={1} className="text-muted-foreground text-xs">
                       {p.workspaceUri}
                     </Text>

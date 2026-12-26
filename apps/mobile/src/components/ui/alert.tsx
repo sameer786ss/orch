@@ -37,36 +37,25 @@ function Alert({
       <View
         role="alert"
         className={cn(
-          'relative w-full rounded-xl border px-3.5 py-2.5',
+          'w-full flex-row items-center gap-2.5 rounded-xl border px-3.5 py-2.5',
           toneSurface,
           className
         )}
         {...props}>
-        <View className="absolute left-3.5 top-3">
-          <Icon as={icon} className={cn('size-4', toneText, iconClassName)} />
-        </View>
+        <Icon as={icon} className={cn('size-4 shrink-0', toneText, iconClassName)} />
         {children}
       </View>
     </TextClassContext.Provider>
   );
 }
 
-function AlertTitle({ className, ...props }: React.ComponentProps<typeof Text>) {
-  return (
-    <Text
-      className={cn('mb-1 ml-0.5 min-h-4 pl-6 font-medium leading-none tracking-tight', className)}
-      {...props}
-    />
-  );
-}
-
 function AlertDescription({ className, ...props }: React.ComponentProps<typeof Text>) {
   return (
     <Text
-      className={cn('ml-0.5 pl-6 text-sm leading-snug', className)}
+      className={cn('text-sm leading-snug', className)}
       {...props}
     />
   );
 }
 
-export { Alert, AlertDescription, AlertTitle };
+export { Alert, AlertDescription };

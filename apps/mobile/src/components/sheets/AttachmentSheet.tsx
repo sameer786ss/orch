@@ -181,7 +181,7 @@ export function AttachmentSheet() {
           />
         ) : null}
 
-        <Card className="bg-surface-high gap-0 overflow-hidden rounded-2xl border-0 py-0 shadow-none">
+        <Card padding="none" className="rounded-2xl">
           <Pressable
             onPress={() => void handleFiles()}
             accessibilityRole="button"

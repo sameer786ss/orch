@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { AtSign, Download, ExternalLink } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -9,8 +8,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
+import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import {
   loadArtifact,
@@ -266,7 +266,7 @@ export function ArtifactPanelContent({
             <Image
               source={{ uri: content.uri }}
               contentFit="contain"
-              style={{ width: '100%', height: '100%' }}
+              className="size-full"
             />
           </ZoomableStage>
         </View>
@@ -289,37 +289,33 @@ export function ArtifactPanelContent({
         </ScrollView>
       ) : content?.kind === 'DownloadOnly' ? (
         <View className="flex-1 items-center justify-center p-5">
-          <Card className="bg-surface-high w-full max-w-[340px] rounded-2xl border-0 py-6">
-            <CardContent className="items-center gap-2.5 px-6">
-              <FileIcon name={content.title} size={42} />
-              <Text className="text-foreground text-center text-base font-semibold">
-                {content.title}
+          <Card className="w-full max-w-[340px] items-center gap-2.5 rounded-2xl p-6">
+            <FileIcon name={content.title} size={42} />
+            <Text className="text-foreground text-center text-base font-semibold">
+              {content.title}
+            </Text>
+            {content.sizeBytes != null ? (
+              <Text className="text-muted-foreground text-center text-xs">
+                {formatBytes(content.sizeBytes)} · {content.mime}
               </Text>
-              {content.sizeBytes != null ? (
-                <Text className="text-muted-foreground text-center text-xs">
-                  {formatBytes(content.sizeBytes)} · {content.mime}
-                </Text>
-              ) : null}
-              <View className="mt-2 flex-row gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="rounded-full"
-                  onPress={() => void handleNativePreview()}
-                >
-                  <Icon as={ExternalLink} className="text-secondary-foreground size-4" />
-                  <Text>Open</Text>
-                </Button>
-                <Button
-                  size="sm"
-                  className="rounded-full"
-                  onPress={() => void handleSave()}
-                >
-                  <Icon as={Download} className="text-primary-foreground size-4" />
-                  <Text>Save to device</Text>
-                </Button>
-              </View>
-            </CardContent>
+            ) : null}
+            <View className="mt-2 flex-row gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onPress={() => void handleNativePreview()}
+              >
+                <Icon as={ExternalLink} className="text-secondary-foreground size-4" />
+                <Text>Open</Text>
+              </Button>
+              <Button
+                size="sm"
+                onPress={() => void handleSave()}
+              >
+                <Icon as={Download} className="text-primary-foreground size-4" />
+                <Text>Save to device</Text>
+              </Button>
+            </View>
           </Card>
         </View>
       ) : content?.kind === 'Text' ? (

@@ -105,7 +105,7 @@ export function AccountSheet() {
       >
         <SheetHeader title="Account" />
         <View className="gap-4 px-5">
-          <Card className="bg-surface-high flex-row items-center gap-3 rounded-3xl border-0 p-3.5 shadow-none">
+          <Card padding="compact" className="flex-row items-center gap-3">
             <UserAvatar
               photoUrl={photoUrl}
               name={displayName}
@@ -132,7 +132,7 @@ export function AccountSheet() {
               value={themeMode}
               onValueChange={(next) => void setThemeMode(next as ThemeMode)}
             >
-              <TabsList className="bg-surface-high border-border h-11 w-full rounded-full border p-1">
+              <TabsList>
                 {(
                   [
                     { value: 'system', label: 'Auto', icon: Monitor },
@@ -142,14 +142,7 @@ export function AccountSheet() {
                 ).map((opt) => {
                   const active = themeMode === opt.value;
                   return (
-                    <TabsTrigger
-                      key={opt.value}
-                      value={opt.value}
-                      className={cn(
-                        'flex-1 rounded-full py-1.5',
-                        active && 'bg-primary-container border-transparent'
-                      )}
-                    >
+                    <TabsTrigger key={opt.value} value={opt.value}>
                       <Icon
                         as={opt.icon}
                         className={cn(
@@ -159,14 +152,7 @@ export function AccountSheet() {
                             : 'text-muted-foreground'
                         )}
                       />
-                      <Text
-                        className={cn(
-                          'text-xs font-medium',
-                          active ? 'text-foreground' : 'text-muted-foreground'
-                        )}
-                      >
-                        {opt.label}
-                      </Text>
+                      <Text>{opt.label}</Text>
                     </TabsTrigger>
                   );
                 })}
@@ -174,7 +160,7 @@ export function AccountSheet() {
             </Tabs>
           </View>
 
-          <Card className="bg-surface-high gap-0 overflow-hidden rounded-3xl border-0 py-0 shadow-none">
+          <Card padding="none">
             <Pressable
               onPress={() => navigation.replace('UsageSheet')}
               className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-80"
@@ -248,7 +234,7 @@ export function AccountSheet() {
 
           <Button
             variant="outline"
-            className="h-11 w-full rounded-full"
+            className="h-11 w-full"
             onPress={() => setConfirmSignOutOpen(true)}
           >
             <Icon as={LogOut} className="text-foreground size-4.5" />

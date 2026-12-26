@@ -82,7 +82,7 @@ export function ContextSheet() {
         ) : null}
 
         {contextWindow > 0 ? (
-          <Card className="bg-surface-high gap-3 rounded-3xl border-0 p-4 shadow-none">
+          <Card>
             <View className="flex-row items-baseline justify-between gap-3">
               <Text className="text-muted-foreground text-xs font-medium">
                 Context window
@@ -105,7 +105,7 @@ export function ContextSheet() {
         ) : null}
 
         {hasConversationTotals ? (
-          <Card className="bg-surface-high gap-3 rounded-3xl border-0 p-4 shadow-none">
+          <Card>
             <View className="flex-row items-baseline justify-between gap-3">
               <Text className="text-muted-foreground text-xs font-medium">
                 This chat

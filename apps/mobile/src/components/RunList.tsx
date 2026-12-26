@@ -29,7 +29,7 @@ export function isThreadRunning(thread: ThreadSummaryDto): boolean {
   );
 }
 
-export function confirmDeleteThread(
+function confirmDeleteThread(
   thread: ThreadSummaryDto,
   onConfirm: (thread: ThreadSummaryDto) => void,
 ): void {
@@ -87,7 +87,7 @@ function HighlightedText({
   );
 }
 
-export const RunRowItem = React.memo(function RunRowItem({
+const RunRowItem = React.memo(function RunRowItem({
   thread,
   nowMs,
   searchQuery = '',

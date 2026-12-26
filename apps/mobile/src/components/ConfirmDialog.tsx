@@ -10,11 +10,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { buttonVariants } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
-import { cn } from '@/lib/utils';
 
-export interface ConfirmDialogOptions {
+interface ConfirmDialogOptions {
   title: string;
   description: string;
   confirmLabel?: string;
@@ -51,28 +49,24 @@ export function ConfirmDialogHost() {
       }}
     >
       {current ? (
-        <AlertDialogContent className="w-full max-w-sm rounded-2xl bg-popover">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{current.title}</AlertDialogTitle>
             <AlertDialogDescription>{current.description}</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-row justify-end gap-2">
+          <AlertDialogFooter>
             <AlertDialogCancel onPress={close}>
               <Text>{current.cancelLabel ?? 'Cancel'}</Text>
             </AlertDialogCancel>
             <AlertDialogAction
-              className={cn(
-                current.destructive && buttonVariants({ variant: 'destructive' })
-              )}
+              variant={current.destructive ? 'destructive' : 'default'}
               onPress={() => {
                 const action = current.onConfirm;
                 close();
                 action();
               }}
             >
-              <Text className={current.destructive ? 'text-destructive-foreground' : undefined}>
-                {current.confirmLabel ?? 'Confirm'}
-              </Text>
+              <Text>{current.confirmLabel ?? 'Confirm'}</Text>
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -104,30 +98,23 @@ export function InlineConfirmDialog({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent
-        portalHost={portalHost}
-        className="w-full max-w-sm rounded-2xl bg-popover"
-      >
+      <AlertDialogContent portalHost={portalHost}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="flex-row justify-end gap-2">
+        <AlertDialogFooter>
           <AlertDialogCancel onPress={() => onOpenChange(false)}>
             <Text>{cancelLabel}</Text>
           </AlertDialogCancel>
           <AlertDialogAction
-            className={cn(
-              destructive && buttonVariants({ variant: 'destructive' })
-            )}
+            variant={destructive ? 'destructive' : 'default'}
             onPress={() => {
               onOpenChange(false);
               onConfirm();
             }}
           >
-            <Text className={destructive ? 'text-destructive-foreground' : undefined}>
-              {confirmLabel}
-            </Text>
+            <Text>{confirmLabel}</Text>
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

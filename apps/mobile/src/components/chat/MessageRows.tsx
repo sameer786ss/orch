@@ -2,16 +2,16 @@ import {
   formatDurationSeconds,
   formatTokens,
 } from '@orch/api-client/pure';
-import { Image } from 'expo-image';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Pressable, Text as RNText, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { Icon } from '@/components/ui/icon';
+import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import {
   MAX_WORKED_FILE_CHIPS,
@@ -78,7 +78,7 @@ const UserBubble = React.memo(function UserBubble({
                     <Image
                       source={{ uri: att.uri }}
                       contentFit="cover"
-                      style={{ width: 24, height: 24, borderRadius: 6 }}
+                      className="size-6 rounded-xs"
                     />
                   ) : (
                     <FileIcon name={att.name} size={18} />
@@ -94,7 +94,7 @@ const UserBubble = React.memo(function UserBubble({
 
         {text.trim() ? (
           <>
-            <RNText
+            <Text
               selectable
               numberOfLines={
                 needsCollapse && !expanded ? USER_MESSAGE_COLLAPSED_LINES : undefined
@@ -102,7 +102,7 @@ const UserBubble = React.memo(function UserBubble({
               className="text-foreground text-[15.5px] leading-5.5"
             >
               {text}
-            </RNText>
+            </Text>
             {needsCollapse ? (
               <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={6}>
                 <Text className="text-primary text-xs font-semibold">

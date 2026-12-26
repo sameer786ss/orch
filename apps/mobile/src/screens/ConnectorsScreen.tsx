@@ -1,7 +1,6 @@
 import type { ComposioToolkitDto } from '@orch/api-client';
 import { useFocusEffect } from '@react-navigation/native';
 import { FlashList } from '@shopify/flash-list';
-import { Image } from 'expo-image';
 import { Check, Puzzle } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, View } from 'react-native';
@@ -11,6 +10,7 @@ import { NoticeBanner } from '@/components/NoticeBanner';
 import { CenteredLoader } from '@/components/StatusIndicators';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { useSessionStore } from '@/data/sessionStore';
 import { cn } from '@/lib/utils';
@@ -35,7 +35,6 @@ function ToolkitLogo({ logo }: { logo?: string | null }) {
       contentFit="contain"
       onError={() => setFailedLogo(logo)}
       className="bg-surface-high size-9.5 rounded-xl"
-      style={{ width: 38, height: 38, borderRadius: 10 }}
     />
   );
 }

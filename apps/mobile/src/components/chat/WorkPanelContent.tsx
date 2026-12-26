@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text as RNText, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import {
   Collapsible,
   CollapsibleContent,
@@ -26,7 +26,6 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { type WorkedBlockDto } from '@/data/chatRows';
 import { useChatStore } from '@/data/chatStore';
-import { FONT_MONO, useAppTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { CopyButton } from '../CopyButton';
 import { EmptyState } from '../EmptyState';
@@ -64,7 +63,6 @@ const ToolCallRow = React.memo(function ToolCallRow({
   onToggleExpand: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
-  const { colors } = useAppTheme();
 
   const statusColorClass =
     item.status === 'error' || item.status === 'denied'
@@ -139,17 +137,12 @@ const ToolCallRow = React.memo(function ToolCallRow({
             <CopyButton text={item.result ?? ''} size={14} />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <RNText
+            <Text
               selectable
-              style={{
-                fontFamily: FONT_MONO,
-                fontSize: 12.5,
-                lineHeight: 20,
-                color: colors.foreground,
-              }}
+              className="text-foreground font-mono text-[12.5px] leading-5"
             >
               {item.result}
-            </RNText>
+            </Text>
           </ScrollView>
         </CollapsibleContent>
       ) : null}

@@ -1,10 +1,8 @@
 import { AlertCircle, AlertTriangle, Info, type LucideIcon } from 'lucide-react-native';
 import React from 'react';
-import { View } from 'react-native';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
-import { cn } from '@/lib/utils';
 
 export function NoticeBanner({
   message,
@@ -30,11 +28,9 @@ export function NoticeBanner({
     <Alert
       icon={resolvedIcon}
       variant={variant}
-      className={cn('flex-row items-center justify-between gap-2', className)}
+      className={className}
     >
-      <View className="flex-1">
-        <AlertDescription>{message}</AlertDescription>
-      </View>
+      <AlertDescription className="flex-1">{message}</AlertDescription>
       {actionLabel && onAction ? (
         <Button variant="ghost" size="xs" onPress={onAction}>
           <Text className="text-primary font-semibold">{actionLabel}</Text>

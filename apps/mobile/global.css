@@ -30,14 +30,12 @@
       --color-muted: #E6E1DC;
       --color-muted-foreground: #6B625C;
       --color-accent: #DBD4CE;
-      --color-accent-foreground: #1C1715;
       --color-destructive: #D3264E;
       --color-destructive-foreground: #FFFFFF;
       --color-destructive-container: #FBE3E8;
       --color-destructive-container-foreground: #B3163D;
       --color-border: #E6E1DC;
       --color-input: #C7BFB8;
-      --color-ring: #BF350B;
 
       --color-surface: #F0ECE8;
       --color-surface-low: #FFFFFF;
@@ -46,11 +44,8 @@
       --color-inverse: #1C1715;
       --color-inverse-foreground: #FBF9F7;
       --color-success: #096D3E;
-      --color-success-foreground: #FFFFFF;
       --color-warning: #CC3A0E;
-      --color-inline-code: #B33D14;
       --color-avatar: #3E6E68;
-      --color-scrim: rgba(28, 23, 21, 0.36);
 
       --color-terminal: #0B0A09;
       --color-terminal-foreground: #EDE8E4;
@@ -59,24 +54,9 @@
       --color-terminal-chip-pressed: #35312E;
       --color-terminal-divider: rgba(255, 255, 255, 0.08);
 
-      --color-syntax-comment: #6B625C;
-      --color-syntax-keyword: #C2410C;
-      --color-syntax-string: #167A3E;
-      --color-syntax-function: #1F55C9;
-      --color-syntax-constant: #7442D6;
-      --color-syntax-type: #9A5A00;
-      --color-syntax-tag: #0F7B6C;
-      --color-syntax-punctuation: #6B625C;
-
       --color-office-word: #2F6FD1;
       --color-office-excel: #1D8A4F;
       --color-office-powerpoint: #D0532F;
-
-      --color-chart-1: #BF350B;
-      --color-chart-2: #096D3E;
-      --color-chart-3: #1F55C9;
-      --color-chart-4: #9A5A00;
-      --color-chart-5: #7442D6;
     }
 
     @variant dark {
@@ -95,14 +75,12 @@
       --color-muted: #24211F;
       --color-muted-foreground: #ADA6A1;
       --color-accent: #2F2B29;
-      --color-accent-foreground: #F6F3F0;
       --color-destructive: #FF5C78;
       --color-destructive-foreground: #2B0A11;
       --color-destructive-container: #331519;
       --color-destructive-container-foreground: #FF5C78;
       --color-border: #24211F;
       --color-input: #3E3936;
-      --color-ring: #FC461A;
 
       --color-surface: #191715;
       --color-surface-low: #171513;
@@ -111,11 +89,8 @@
       --color-inverse: #F6F3F0;
       --color-inverse-foreground: #0E0D0C;
       --color-success: #46D486;
-      --color-success-foreground: #052E18;
       --color-warning: #FF8462;
-      --color-inline-code: #FFB59B;
       --color-avatar: #3E6E68;
-      --color-scrim: rgba(0, 0, 0, 0.62);
 
       --color-terminal: #0B0A09;
       --color-terminal-foreground: #EDE8E4;
@@ -124,24 +99,9 @@
       --color-terminal-chip-pressed: #35312E;
       --color-terminal-divider: rgba(255, 255, 255, 0.08);
 
-      --color-syntax-comment: #ADA6A1;
-      --color-syntax-keyword: #FF9F80;
-      --color-syntax-string: #A9DDB0;
-      --color-syntax-function: #93C8FF;
-      --color-syntax-constant: #CDB2FF;
-      --color-syntax-type: #F2C56B;
-      --color-syntax-tag: #7EE7B8;
-      --color-syntax-punctuation: #B5ADA7;
-
       --color-office-word: #2F6FD1;
       --color-office-excel: #1D8A4F;
       --color-office-powerpoint: #D0532F;
-
-      --color-chart-1: #FC461A;
-      --color-chart-2: #46D486;
-      --color-chart-3: #93C8FF;
-      --color-chart-4: #F2C56B;
-      --color-chart-5: #CDB2FF;
     }
   }
 }

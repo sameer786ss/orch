@@ -41,7 +41,7 @@ export function UsageSheet() {
             subtitle="Monthly spend and remaining balance will appear once loaded."
           />
         ) : (
-          <Card className="bg-surface-high gap-3 rounded-3xl border-0 p-4 shadow-none">
+          <Card>
             <View className="flex-row items-center justify-between gap-3">
               <View className="flex-1 gap-0.5">
                 <Text className="text-muted-foreground text-xs font-medium">

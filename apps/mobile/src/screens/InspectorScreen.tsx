@@ -27,7 +27,7 @@ export function insertChatMention(filePath: string): void {
   useChatStore.getState().setPromptText(`${cur}${sep}@${filePath} `);
 }
 
-export function inspectorHeaderMeta(
+function inspectorHeaderMeta(
   target: InspectorTarget,
   workspaceName: string | undefined,
 ): { title: string; subtitle?: string } {
@@ -49,7 +49,7 @@ export function inspectorHeaderMeta(
   }
 }
 
-export function InspectorPanelBody({
+function InspectorPanelBody({
   target,
   onOpenArtifact,
   onMentionPath,

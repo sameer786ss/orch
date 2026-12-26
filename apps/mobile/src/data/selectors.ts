@@ -17,7 +17,7 @@ export function resolveChatWorkspaceUriSnapshot(): string | null {
   );
 }
 
-export function useActiveThread(): ThreadSummaryDto | null {
+function useActiveThread(): ThreadSummaryDto | null {
   const activeThreadId = useChatStore((s) => s.activeThreadId);
   return useSessionStore(
     useCallback(

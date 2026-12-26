@@ -2,13 +2,13 @@ import type { ApprovalDecision, InteractionDto } from '@orch/api-client';
 import { approvalOptionsForCommand } from '@orch/api-client/pure';
 import { HelpCircle, Terminal } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Text as RNText, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
-import { FONT_MONO, LAYOUT, useAppTheme } from '@/lib/theme';
+import { LAYOUT } from '@/lib/theme';
 
 export const InteractionDock = React.memo(function InteractionDock({
   interactions,
@@ -26,7 +26,6 @@ export const InteractionDock = React.memo(function InteractionDock({
     payload: { decision?: ApprovalDecision; answer?: string },
   ) => Promise<void>;
 }) {
-  const { colors } = useAppTheme();
   const [answerText, setAnswerText] = useState('');
   const [pendingOption, setPendingOption] = useState<string | null>(null);
   const current = interactions[0];
@@ -60,7 +59,7 @@ export const InteractionDock = React.memo(function InteractionDock({
         className="w-full self-center px-2.5 pb-1.5"
         style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
       >
-        <Card className="border-input bg-surface-high gap-2.5 rounded-3xl border p-3.5 shadow-none">
+        <Card variant="outline" padding="compact">
           <View className="flex-row items-center gap-2">
             <Icon as={Terminal} className="text-warning size-4.5" />
             <Text className="text-foreground flex-1 text-[15px] font-semibold">
@@ -74,17 +73,12 @@ export const InteractionDock = React.memo(function InteractionDock({
           </View>
 
           <View className="bg-surface-low gap-1 rounded-xl px-2.5 py-2">
-            <RNText
+            <Text
               selectable
-              style={{
-                fontFamily: FONT_MONO,
-                fontSize: 12.5,
-                lineHeight: 20,
-                color: colors.foreground,
-              }}
+              className="text-foreground font-mono text-[12.5px] leading-5"
             >
               {current.command}
-            </RNText>
+            </Text>
             {current.cwd ? (
               <Text numberOfLines={1} className="text-muted-foreground text-xs">
                 {current.cwd}
@@ -137,7 +131,7 @@ export const InteractionDock = React.memo(function InteractionDock({
       className="w-full self-center px-2.5 pb-1.5"
       style={{ maxWidth: LAYOUT.DOCK_MAX_WIDTH }}
     >
-      <Card className="border-input bg-surface-high gap-2.5 rounded-3xl border p-3.5 shadow-none">
+      <Card variant="outline" padding="compact">
         <View className="flex-row items-center gap-2">
           <Icon as={HelpCircle} className="text-primary size-4.5" />
           <Text className="text-foreground flex-1 text-[15px] font-semibold">
@@ -187,7 +181,7 @@ export const InteractionDock = React.memo(function InteractionDock({
             />
             <Button
               size="default"
-              className="h-11 rounded-full px-5"
+              className="h-11 px-5"
               disabled={busy || !answerText.trim()}
               onPress={() => void submitAnswer(answerText)}
             >

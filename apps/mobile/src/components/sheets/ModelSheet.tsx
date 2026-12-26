@@ -81,29 +81,14 @@ export function ModelSheet() {
                 applySelection(selectedModelId, next as ThinkingLevel)
               }
             >
-              <TabsList className="bg-surface-high border-border h-11 w-full rounded-full border p-1">
-                {supportedLevels.map((lvl) => {
-                  const active = activeThinkingValue === lvl;
-                  return (
-                    <TabsTrigger
-                      key={lvl}
-                      value={lvl}
-                      className={cn(
-                        'flex-1 rounded-full py-1.5',
-                        active && 'bg-primary-container border-transparent'
-                      )}
-                    >
-                      <Text
-                        className={cn(
-                          'text-xs font-medium',
-                          active ? 'text-foreground' : 'text-muted-foreground'
-                        )}
-                      >
-                        {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
-                      </Text>
-                    </TabsTrigger>
-                  );
-                })}
+              <TabsList>
+                {supportedLevels.map((lvl) => (
+                  <TabsTrigger key={lvl} value={lvl}>
+                    <Text>
+                      {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
+                    </Text>
+                  </TabsTrigger>
+                ))}
               </TabsList>
             </Tabs>
           </View>

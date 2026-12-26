@@ -1,6 +1,5 @@
 import { basenameOfPath, searchFileNames } from '@orch/api-client/pure';
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { ArrowUp, Mic, Plus, Square, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -8,7 +7,6 @@ import {
   Linking,
   Pressable,
   ScrollView,
-  TextInput,
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -21,6 +19,8 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { Image } from '@/components/ui/image';
+import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { useChatStore } from '@/data/chatStore';
 import {
@@ -36,7 +36,7 @@ import { ContextRingButton } from './ContextRing';
 
 const EMPTY_INDEXED_PATHS: string[] = [];
 
-export interface MentionMatch {
+interface MentionMatch {
   query: string;
   start: number;
   end: number;
@@ -261,7 +261,7 @@ export const Composer = React.memo(function Composer({
                     <Image
                       source={{ uri: att.uri }}
                       contentFit="cover"
-                      style={{ width: 24, height: 24, borderRadius: 6 }}
+                      className="size-6 rounded-xs"
                     />
                   ) : (
                     <FileIcon name={att.name} size={18} />
@@ -301,7 +301,8 @@ export const Composer = React.memo(function Composer({
               <Icon as={Plus} className="text-foreground size-5" />
             </Button>
 
-            <TextInput
+            <Input
+              variant="unstyled"
               value={text}
               onChangeText={(next) => {
                 setPromptText(next);
@@ -321,11 +322,9 @@ export const Composer = React.memo(function Composer({
                     ? 'Steer running task…'
                     : 'Ask Orch anything…'
               }
-              placeholderTextColorClassName="text-muted-foreground"
-              cursorColorClassName="text-primary"
               multiline
               maxLength={32_000}
-              className="text-foreground max-h-[140px] min-h-9 flex-1 px-1.5 py-1.5 text-[15.5px] leading-5.5"
+              className="max-h-[140px] min-h-9 px-1.5 py-1.5 text-[15.5px] leading-5.5"
               style={{ textAlignVertical: 'center' }}
             />
 

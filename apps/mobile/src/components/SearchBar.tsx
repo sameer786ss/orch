@@ -29,6 +29,7 @@ export function SearchBar({
     >
       <Icon as={Search} className="text-muted-foreground size-5 shrink-0" />
       <Input
+        variant="unstyled"
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -37,7 +38,7 @@ export function SearchBar({
         onSubmitEditing={onSubmitEditing}
         autoCapitalize="none"
         autoCorrect={false}
-        className="h-full flex-1 border-0 bg-transparent px-0 py-0 text-sm shadow-none"
+        className="h-full text-sm"
       />
       {value.length > 0 ? (
         <Pressable

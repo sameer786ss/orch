@@ -1,66 +1,40 @@
-import { Text, TextClassContext } from '@/components/ui/text';
+import { TextClassContext } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
+import { cva, type VariantProps } from 'class-variance-authority';
 import { View } from 'react-native';
+
+const cardVariants = cva('flex flex-col rounded-3xl', {
+  variants: {
+    variant: {
+      default: 'bg-surface-high',
+      card: 'bg-card',
+      outline: 'border-input bg-surface-high border',
+    },
+    padding: {
+      default: 'gap-3 p-4',
+      compact: 'gap-2.5 p-3.5',
+      none: 'gap-0 overflow-hidden p-0',
+    },
+  },
+  defaultVariants: {
+    variant: 'default',
+    padding: 'default',
+  },
+});
 
 function Card({
   className,
+  variant,
+  padding,
   ...props
-}: React.ComponentProps<typeof View> & React.RefAttributes<View>) {
+}: React.ComponentProps<typeof View> &
+  React.RefAttributes<View> &
+  VariantProps<typeof cardVariants>) {
   return (
     <TextClassContext.Provider value="text-card-foreground">
-      <View
-        className={cn(
-          'bg-card border-border flex flex-col gap-6 rounded-xl border py-6 shadow-sm shadow-black/5',
-          className
-        )}
-        {...props}
-      />
+      <View className={cn(cardVariants({ variant, padding }), className)} {...props} />
     </TextClassContext.Provider>
   );
 }
 
-function CardHeader({
-  className,
-  ...props
-}: React.ComponentProps<typeof View> & React.RefAttributes<View>) {
-  return <View className={cn('flex flex-col gap-1.5 px-6', className)} {...props} />;
-}
-
-function CardTitle({
-  className,
-  ref,
-  ...props
-}: React.ComponentProps<typeof Text> & React.RefAttributes<typeof Text>) {
-  return (
-    <Text
-      ref={ref}
-      role="heading"
-      aria-level={3}
-      className={cn('font-semibold leading-none', className)}
-      {...props}
-    />
-  );
-}
-
-function CardDescription({
-  className,
-  ...props
-}: React.ComponentProps<typeof Text> & React.RefAttributes<typeof Text>) {
-  return <Text className={cn('text-muted-foreground text-sm', className)} {...props} />;
-}
-
-function CardContent({
-  className,
-  ...props
-}: React.ComponentProps<typeof View> & React.RefAttributes<View>) {
-  return <View className={cn('px-6', className)} {...props} />;
-}
-
-function CardFooter({
-  className,
-  ...props
-}: React.ComponentProps<typeof View> & React.RefAttributes<View>) {
-  return <View className={cn('flex flex-row items-center px-6', className)} {...props} />;
-}
-
-export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle };
+export { Card };

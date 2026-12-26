@@ -5,7 +5,6 @@ import React, { useMemo } from 'react';
 import type { ImageStyle, StyleProp } from 'react-native';
 import symbolIndex from '../../assets/symbols/index.json';
 import { Icon } from '@/components/ui/icon';
-import { useAppTheme } from '@/lib/theme';
 
 interface SymbolIconIndex {
   fileNames: Record<string, string>;
@@ -18,18 +17,18 @@ interface SymbolIconIndex {
 
 const INDEX = symbolIndex as SymbolIconIndex;
 
-const OFFICE_EXTENSIONS: Record<string, { icon: LucideIcon; key: 'officeWord' | 'officeExcel' | 'officePowerPoint' }> = {
-  doc: { icon: FileText, key: 'officeWord' },
-  docx: { icon: FileText, key: 'officeWord' },
-  xls: { icon: Table2, key: 'officeExcel' },
-  xlsx: { icon: Table2, key: 'officeExcel' },
-  xlsm: { icon: Table2, key: 'officeExcel' },
-  ods: { icon: Table2, key: 'officeExcel' },
-  ppt: { icon: Presentation, key: 'officePowerPoint' },
-  pptx: { icon: Presentation, key: 'officePowerPoint' },
+const OFFICE_EXTENSIONS: Record<string, { icon: LucideIcon; className: string }> = {
+  doc: { icon: FileText, className: 'text-office-word' },
+  docx: { icon: FileText, className: 'text-office-word' },
+  xls: { icon: Table2, className: 'text-office-excel' },
+  xlsx: { icon: Table2, className: 'text-office-excel' },
+  xlsm: { icon: Table2, className: 'text-office-excel' },
+  ods: { icon: Table2, className: 'text-office-excel' },
+  ppt: { icon: Presentation, className: 'text-office-powerpoint' },
+  pptx: { icon: Presentation, className: 'text-office-powerpoint' },
 };
 
-export function resolveSymbolSlug(rawName: string, isDir: boolean, opened: boolean): string {
+function resolveSymbolSlug(rawName: string, isDir: boolean, opened: boolean): string {
   const base = basenameOfPath(rawName);
   const lower = base.toLowerCase();
   if (isDir) {
@@ -54,15 +53,6 @@ export function resolveSymbolSlug(rawName: string, isDir: boolean, opened: boole
   return INDEX.fileExtensions[extKey] ?? INDEX.defaultFile;
 }
 
-export interface FileIconProps {
-  name: string;
-  isDir?: boolean;
-  opened?: boolean;
-  size?: number;
-  accessibilityLabel?: string;
-  style?: StyleProp<ImageStyle>;
-}
-
 export function FileIcon({
   name,
   isDir = false,
@@ -70,8 +60,14 @@ export function FileIcon({
   size = 16,
   accessibilityLabel,
   style,
-}: FileIconProps) {
-  const { colors } = useAppTheme();
+}: {
+  name: string;
+  isDir?: boolean;
+  opened?: boolean;
+  size?: number;
+  accessibilityLabel?: string;
+  style?: StyleProp<ImageStyle>;
+}) {
   const slug = useMemo(() => resolveSymbolSlug(name, isDir, opened), [name, isDir, opened]);
 
   if (!isDir) {
@@ -82,7 +78,7 @@ export function FileIcon({
         <Icon
           as={office.icon}
           size={size}
-          color={colors[office.key]}
+          className={office.className}
           accessibilityLabel={accessibilityLabel}
         />
       );

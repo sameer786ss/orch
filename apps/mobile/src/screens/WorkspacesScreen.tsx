@@ -157,14 +157,13 @@ export function WorkspacesScreen() {
 
       <Button
         variant="tonal"
+        size="fab"
         onPress={() => navigation.navigate('NewWorkspaceSheet')}
         accessibilityLabel="New workspace"
-        className="absolute right-5 bottom-4 h-13 rounded-2xl px-4.5 shadow-lg"
+        className="absolute right-5 bottom-4"
       >
         <Icon as={Plus} className="text-primary-container-foreground size-5.5" />
-        <Text className="text-primary-container-foreground text-sm font-semibold">
-          New workspace
-        </Text>
+        <Text>New workspace</Text>
       </Button>
     </View>
   );

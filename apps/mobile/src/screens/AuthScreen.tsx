@@ -1,9 +1,9 @@
-import { Image } from 'expo-image';
 import React from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoticeBanner } from '@/components/NoticeBanner';
 import { Button } from '@/components/ui/button';
+import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { useAuthStore } from '@/data/authStore';
 import { GoogleLogoIcon } from '@/icons/BrandSvgs';
@@ -28,7 +28,7 @@ export function AuthScreen() {
           <View className="bg-surface-high mb-1 size-17 items-center justify-center rounded-2xl">
             <Image
               source={ORCH_LOGO}
-              style={{ width: 44, height: 44 }}
+              className="size-11"
               contentFit="contain"
             />
           </View>
@@ -53,7 +53,7 @@ export function AuthScreen() {
           <Button
             variant="inverse"
             size="lg"
-            className="w-full rounded-full"
+            className="w-full"
             disabled={signingIn}
             accessibilityLabel="Continue with Google"
             onPress={() => void signIn()}

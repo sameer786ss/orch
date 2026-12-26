@@ -366,7 +366,7 @@ export function ChatScreen() {
                   <Icon as={MoreVertical} className="text-foreground size-5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={6} className="w-48 rounded-xl">
+              <DropdownMenuContent align="end" sideOffset={6} className="w-48">
                 {resolvedWorkspaceUri ? (
                   <>
                     <DropdownMenuItem
@@ -481,7 +481,6 @@ export function ChatScreen() {
                 maintainVisibleContentPosition={{
                   autoscrollToBottomThreshold: 0.25,
                   animateAutoScrollToBottom: false,
-                  startRenderingFromBottom: true,
                 }}
                 onScrollBeginDrag={() => {
                   userDraggingRef.current = true;

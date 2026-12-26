@@ -35,7 +35,7 @@ export function EmptyState({
         </Text>
       ) : null}
       {actionLabel && onAction ? (
-        <Button variant="secondary" size="sm" onPress={onAction} className="mt-1.5 rounded-full">
+        <Button variant="secondary" size="sm" onPress={onAction} className="mt-1.5">
           <Text>{actionLabel}</Text>
         </Button>
       ) : null}

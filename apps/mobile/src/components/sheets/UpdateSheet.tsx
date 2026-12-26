@@ -65,7 +65,7 @@ export function UpdateSheet() {
         {error ? <NoticeBanner message={error} tone="error" /> : null}
 
         {status === 'downloading' ? (
-          <Card className="bg-surface-high gap-2.5 rounded-2xl border-0 p-3.5 shadow-none">
+          <Card padding="compact" className="rounded-2xl">
             <View className="w-full flex-row items-center justify-between">
               <Text className="text-foreground text-xs font-medium">
                 Downloading APK…
@@ -88,24 +88,23 @@ export function UpdateSheet() {
 
         <View className="flex-row justify-end gap-2">
           {!busy ? (
-            <Button variant="ghost" className="rounded-full" onPress={handleDismiss}>
+            <Button variant="ghost" onPress={handleDismiss}>
               <Text className="text-primary">Later</Text>
             </Button>
           ) : null}
 
           {status === 'ready' || status === 'needs_permission' ? (
-            <Button className="rounded-full" onPress={() => void triggerInstall()}>
+            <Button onPress={() => void triggerInstall()}>
               <Icon as={Download} className="text-primary-foreground size-4" />
               <Text>Install update</Text>
             </Button>
           ) : status === 'error' ? (
-            <Button className="rounded-full" onPress={() => void retry()}>
+            <Button onPress={() => void retry()}>
               <Icon as={RefreshCw} className="text-primary-foreground size-4" />
               <Text>Retry</Text>
             </Button>
           ) : (
             <Button
-              className="rounded-full"
               disabled={busy}
               onPress={() => void startDownload(false)}
             >

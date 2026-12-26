@@ -67,7 +67,6 @@ export function RenameRunSheet() {
         <View className="flex-row items-center justify-between gap-2">
           <Button
             variant="ghost"
-            className="rounded-full"
             onPress={() => setConfirmDeleteOpen(true)}
           >
             <Icon as={Trash2} className="text-destructive size-4" />
@@ -76,13 +75,11 @@ export function RenameRunSheet() {
           <View className="flex-row items-center gap-2">
             <Button
               variant="ghost"
-              className="rounded-full"
               onPress={() => navigation.goBack()}
             >
               <Text className="text-primary">Cancel</Text>
             </Button>
             <Button
-              className="rounded-full"
               disabled={!title.trim() || saving}
               onPress={() => void handleSave()}
             >

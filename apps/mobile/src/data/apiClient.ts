@@ -2,7 +2,6 @@ import { fetch as expoFetch } from 'expo/fetch';
 import {
   OrchHttpError,
   createOrchClient,
-  isAbortError,
   streamUserEvents,
   toOrchHttpError,
   type AuthExchangeResponseDto,
@@ -25,7 +24,7 @@ import {
 } from '@orch/api-client';
 import { getClientConstants } from '@orch/api-client/pure';
 
-export { OrchHttpError, isAbortError };
+export { OrchHttpError };
 
 export type TokenProvider = (forceRefresh?: boolean) => Promise<string | null>;
 

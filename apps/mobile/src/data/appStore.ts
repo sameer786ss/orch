@@ -126,7 +126,7 @@ export function startEventStream(): void {
   eventStream.start();
 }
 
-export function stopEventStream(): void {
+function stopEventStream(): void {
   eventStream.stop();
 }
 
