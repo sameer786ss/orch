@@ -21,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import uniffi.orch_protocol.ApprovalDecision
+import com.orch.app.model.ApprovalDecision
 import java.util.concurrent.ConcurrentHashMap
 
 class NotificationActionReceiver : BroadcastReceiver() {

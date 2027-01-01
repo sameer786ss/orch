@@ -8,11 +8,16 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.OrchClientBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.artifactDisplayName
-import com.orch.app.data.clientConstants
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.data.runCoreCatching
 import com.orch.app.data.toUiMessage
+import com.orch.app.model.ClientException
+import com.orch.app.model.DirEntryDto
+import com.orch.app.model.FileSearchMatchDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
+import com.orch.app.model.clientConstants
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
 import io.sentry.Sentry
@@ -28,11 +33,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.orch_client.ClientException
-import uniffi.orch_protocol.DirEntryDto
-import uniffi.orch_protocol.FileSearchMatchDto
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
 
 enum class SyncState {
     Loading, Ready, Refreshing, Failed;

@@ -16,7 +16,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.components.OrchMeta
 import com.orch.app.ui.components.OrchRunStatusIndicator
@@ -26,10 +26,10 @@ import com.orch.app.ui.components.formatRelativeTime
 import com.orch.app.ui.components.highlightMatches
 import com.orch.app.ui.sessionUpdatedMillis
 import com.orch.app.ui.theme.OrchTextStyles
-import uniffi.orch_protocol.RunStatus
-import uniffi.orch_protocol.TaskStepStatus
-import uniffi.orch_protocol.ThreadStatusDto
-import uniffi.orch_protocol.ThreadSummaryDto
+import com.orch.app.model.RunStatus
+import com.orch.app.model.TaskStepStatus
+import com.orch.app.model.ThreadStatusDto
+import com.orch.app.model.ThreadSummaryDto
 
 enum class RunGroup(val label: String) {
     NeedsYou("Needs you"),

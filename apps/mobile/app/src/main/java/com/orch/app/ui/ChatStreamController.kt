@@ -5,13 +5,28 @@ import android.net.Uri
 import com.orch.app.chat.TimelineProjector
 import com.orch.app.chat.TimelineRows
 import com.orch.app.chat.TimelineSnapshot
+import com.orch.app.data.ClientTranscriptionHandle
 import com.orch.app.data.OrchClientBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.clientConstants
+import com.orch.app.data.TimelineEngine
+import com.orch.app.data.TranscriptionListener
 import com.orch.app.data.runCoreCatching
 import com.orch.app.data.seqLong
 import com.orch.app.data.threadIdOrNull
 import com.orch.app.data.toUiMessage
+import com.orch.app.data.validateAttachments
+import com.orch.app.model.ApprovalDecision
+import com.orch.app.model.ClientAttachmentCandidate
+import com.orch.app.model.ClientLimitsDto
+import com.orch.app.model.CompactionStatus
+import com.orch.app.model.ModelModalitiesDto
+import com.orch.app.model.ModelOptionDto
+import com.orch.app.model.RunStatus
+import com.orch.app.model.ThinkingLevel
+import com.orch.app.model.TimelineBlockBody
+import com.orch.app.model.UserEventDto
+import com.orch.app.model.UserEventPayload
+import com.orch.app.model.clientConstants
 import com.orch.app.voice.VoicePromptRecorder
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
@@ -27,22 +42,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import uniffi.orch_client.ClientAttachmentCandidate
-import uniffi.orch_client.ClientTranscriptionHandle
-import uniffi.orch_client.TimelineEngine
-import uniffi.orch_client.TranscriptionListener
-import uniffi.orch_client.validateAttachments
-import uniffi.orch_protocol.ApprovalDecision
-import uniffi.orch_protocol.ClientLimitsDto
-import uniffi.orch_protocol.CompactionStatus
-import uniffi.orch_protocol.ModelModalitiesDto
-import uniffi.orch_protocol.ModelOptionDto
-import uniffi.orch_protocol.RunStatus
-import uniffi.orch_protocol.ThinkingLevel
-import uniffi.orch_protocol.TimelineBlockBody
-import uniffi.orch_protocol.UserEventDto
-import uniffi.orch_protocol.UserEventPayload
 import java.util.UUID
 import kotlin.math.sqrt
 
@@ -293,7 +292,7 @@ class ChatStreamController(
                             taskStatus = snap.thread.taskStatus,
                             timeline = snapshotFromEngine(bumpHistory = true),
                             pendingInteractions = snap.pendingInteractions,
-                            appliedSeq = snap.snapshotSeq.toLong(),
+                            appliedSeq = snap.snapshotSeq,
                             promptTokens = snap.thread.lastPromptTokens,
                             cachedTokens = snap.thread.lastCachedTokens,
                             totalInputTokens = snap.thread.totalInputTokens,
@@ -309,7 +308,7 @@ class ChatStreamController(
                             },
                             loading = false,
                             loadError = null,
-                            errorMessage = if (snap.activeRun?.status == RunStatus.FAILED) snap.activeRun?.errorMessage ?: "Run failed" else null,
+                            errorMessage = if (snap.activeRun?.status == RunStatus.FAILED) snap.activeRun.errorMessage ?: "Run failed" else null,
                         )
                     }
                     for (ev in buffered) {
@@ -797,7 +796,7 @@ class ChatStreamController(
                 if (dictationToken != token) return@runCoreCatching null
                 core.api.openTranscription(
                     token = tok.token,
-                    sampleRate = VoicePromptRecorder.SAMPLE_RATE.toUInt(),
+                    sampleRate = VoicePromptRecorder.SAMPLE_RATE,
                     listener = listener,
                 )
             }
@@ -814,7 +813,7 @@ class ChatStreamController(
             val result = recorder.start(
                 onChunk = { bytes ->
                     if (dictationToken == token) {
-                        runBlocking { runCoreCatching { handle.sendPcm16(bytes) } }
+                        runCatching { handle.sendPcm16(bytes) }
                         val level = pcmLevel(bytes)
                         scope.launch(Dispatchers.Main.immediate) {
                             if (dictationToken == token && dictationUi.value.recording) {

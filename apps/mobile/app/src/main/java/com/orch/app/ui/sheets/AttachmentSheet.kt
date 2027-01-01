@@ -30,7 +30,7 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
-import uniffi.orch_protocol.ModelModalitiesDto
+import com.orch.app.model.ModelModalitiesDto
 
 @Composable
 fun AttachmentSheet(

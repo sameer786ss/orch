@@ -12,15 +12,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.orch.app.R
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.components.OrchConfirmSheet
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.isScratchWorkspace
-import uniffi.orch_protocol.RunStatus
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.RunStatus
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
 import java.util.Locale
 
 @Immutable

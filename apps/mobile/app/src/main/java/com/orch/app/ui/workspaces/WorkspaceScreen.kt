@@ -55,7 +55,7 @@ import com.orch.app.ui.runs.DeleteRunConfirmSheet
 import com.orch.app.ui.runs.groupRuns
 import com.orch.app.ui.runs.runSections
 import com.orch.app.ui.theme.OrchDimens
-import uniffi.orch_protocol.ThreadSummaryDto
+import com.orch.app.model.ThreadSummaryDto
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

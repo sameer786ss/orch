@@ -12,6 +12,8 @@ import com.orch.app.OrchApplication
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
+import com.orch.app.model.ClientException
+import com.orch.app.model.clientConstants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,17 +25,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.orch_client.AuthTokenProvider
-import uniffi.orch_client.ClientException
-import uniffi.orch_client.OrchMobileClient
-import uniffi.orch_client.buildAuthAuthorizeUrl
-import uniffi.orch_client.createPkcePair
-import uniffi.orch_client.parseAuthCallbackUrl
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -58,21 +53,18 @@ class AuthManager private constructor(context: Context) {
     val preferences = OrchPreferences(appContext)
     private val firebaseAuth: FirebaseAuth
 
-    val api: OrchMobileClient = OrchMobileClient(
+    val api: OrchApiClient = OrchApiClient(
         baseUrl = clientConstants.defaultCloudApiUrl,
-        tokenProvider = object : AuthTokenProvider {
-            override fun bearerToken(forceRefresh: Boolean): String? =
-                runBlocking {
-                    runCatching { getValidToken(forceRefresh) }
-                        .onFailure { err ->
-                            if (forceRefresh && err is ClientException.Unauthorized && _user.value != null) {
-                                withContext(Dispatchers.Main.immediate) {
-                                    signOut(err.detail)
-                                }
-                            }
+        tokenProvider = AuthTokenProvider { forceRefresh ->
+            runCatching { getValidToken(forceRefresh) }
+                .onFailure { err ->
+                    if (forceRefresh && err is ClientException.Unauthorized && _user.value != null) {
+                        withContext(Dispatchers.Main.immediate) {
+                            signOut(err.detail)
                         }
-                        .getOrNull()
+                    }
                 }
+                .getOrNull()
         }
     )
 

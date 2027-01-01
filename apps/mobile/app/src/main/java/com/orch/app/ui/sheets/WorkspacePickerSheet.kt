@@ -39,8 +39,8 @@ import com.orch.app.ui.workspaces.WorkspaceGlyph
 import com.orch.app.ui.workspaces.workspaceActivity
 import com.orch.app.ui.workspaces.workspaceEntries
 import com.orch.app.ui.workspaces.workspaceSummarySubtitle
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
 
 @Composable
 fun WorkspacePickerSheet(

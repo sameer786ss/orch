@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::schemas::{ClientLimitsDto, ModelModalitiesDto, ModelOptionDto, ThinkingLevel};
@@ -67,7 +69,6 @@ pub const VISION_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp"
 pub const FILE_ATTACHMENT_MIME_TYPES: &[&str] = &["application/pdf"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentModality {
     Text,
@@ -553,5 +554,76 @@ pub mod error_codes {
     #[must_use]
     pub fn lookup(code: &str) -> Option<&'static str> {
         ALL.iter().copied().find(|c| *c == code)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientConstantsDto {
+    pub orch_version: String,
+    pub compaction_threshold_pct: i64,
+    pub attachment_limits: ClientLimitsDto,
+    pub terminal_min_cols: i32,
+    pub terminal_max_cols: i32,
+    pub terminal_min_rows: i32,
+    pub terminal_max_rows: i32,
+    pub cloud_workspace_root: String,
+    pub cloud_default_workspace: String,
+    pub local_default_workspace: String,
+    pub cloud_workspace_prefix: String,
+    pub default_workspace_label: String,
+    pub default_thread_title: String,
+    pub default_cloud_api_url: String,
+    pub default_web_app_url: String,
+    pub default_app_url: String,
+    pub default_model_id: String,
+    pub default_thinking_level: ThinkingLevel,
+    pub image_viewer_extensions: Vec<String>,
+    pub video_extensions: Vec<String>,
+    pub audio_extensions: Vec<String>,
+    pub markdown_extensions: Vec<String>,
+    pub pdf_extensions: Vec<String>,
+    pub binary_extensions: Vec<String>,
+    pub text_extensions: Vec<String>,
+    pub code_mime_types: BTreeMap<String, String>,
+    pub model_catalog: Vec<ModelOptionDto>,
+}
+
+#[must_use]
+pub fn client_constants_dto() -> ClientConstantsDto {
+    ClientConstantsDto {
+        orch_version: ORCH_VERSION.to_string(),
+        compaction_threshold_pct: COMPACTION_THRESHOLD_PCT,
+        attachment_limits: client_limits_dto(),
+        terminal_min_cols: i32::from(TERMINAL_MIN_COLS),
+        terminal_max_cols: i32::from(TERMINAL_MAX_COLS),
+        terminal_min_rows: i32::from(TERMINAL_MIN_ROWS),
+        terminal_max_rows: i32::from(TERMINAL_MAX_ROWS),
+        cloud_workspace_root: CLOUD_WORKSPACE_ROOT.to_string(),
+        cloud_default_workspace: CLOUD_DEFAULT_WORKSPACE.to_string(),
+        local_default_workspace: LOCAL_DEFAULT_WORKSPACE.to_string(),
+        cloud_workspace_prefix: CLOUD_WORKSPACE_PREFIX.to_string(),
+        default_workspace_label: DEFAULT_WORKSPACE_LABEL.to_string(),
+        default_thread_title: DEFAULT_THREAD_TITLE.to_string(),
+        default_cloud_api_url: DEFAULT_CLOUD_API_URL.to_string(),
+        default_web_app_url: DEFAULT_WEB_APP_URL.to_string(),
+        default_app_url: DEFAULT_APP_URL.to_string(),
+        default_model_id: DEFAULT_MODEL_ID.to_string(),
+        default_thinking_level: DEFAULT_THINKING_LEVEL,
+        image_viewer_extensions: IMAGE_VIEWER_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+        video_extensions: VIDEO_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        audio_extensions: AUDIO_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        markdown_extensions: MARKDOWN_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        pdf_extensions: PDF_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        binary_extensions: BINARY_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
+        text_extensions: CODE_MIME_TYPES.iter().map(|(ext, _)| (*ext).to_string()).collect(),
+        code_mime_types: CODE_MIME_TYPES
+            .iter()
+            .map(|(ext, mime)| ((*ext).to_string(), (*mime).to_string()))
+            .collect(),
+        model_catalog: to_model_option_dtos(),
     }
 }

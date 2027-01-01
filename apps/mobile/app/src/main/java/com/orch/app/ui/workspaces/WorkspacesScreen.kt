@@ -53,8 +53,8 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
 
 @Composable
 fun WorkspacesScreen(

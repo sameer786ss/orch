@@ -4,11 +4,14 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.orch.app.data.ClientTerminalHandle
 import com.orch.app.data.OrchClientBridge
-import com.orch.app.data.clientConstants
+import com.orch.app.data.TerminalListener
 import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.data.runCoreCatching
 import com.orch.app.data.toUiMessage
+import com.orch.app.model.ClientTerminalServerFrame
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.theme.TerminalBackground
 import com.orch.app.ui.theme.TerminalForeground
 import io.sentry.Sentry
@@ -24,9 +27,6 @@ import kotlinx.coroutines.launch
 import org.connectbot.terminal.ModifierManager
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
-import uniffi.orch_client.ClientTerminalHandle
-import uniffi.orch_client.ClientTerminalServerFrame
-import uniffi.orch_client.TerminalListener
 import java.util.UUID
 
 enum class TerminalStatus { Disconnected, Connecting, Connected, Exited }
@@ -154,7 +154,7 @@ class SandboxTerminal(private val core: OrchClientBridge) {
                         null
                     }
                 } ?: return@create
-                scope.launch { runCoreCatching { handle.resize(c.toUShort(), r.toUShort()) } }
+                scope.launch { runCoreCatching { handle.resize(c, r) } }
             },
         )
 
@@ -225,8 +225,8 @@ class SandboxTerminal(private val core: OrchClientBridge) {
             val res = runCoreCatching {
                 core.api.openTerminal(
                     workspaceUri = normWorkspace,
-                    cols = clampedCols.toUShort(),
-                    rows = clampedRows.toUShort(),
+                    cols = clampedCols,
+                    rows = clampedRows,
                     listener = listener,
                 )
             }
@@ -248,7 +248,7 @@ class SandboxTerminal(private val core: OrchClientBridge) {
                     handle.disconnect()
                 } else {
                     resizeDims?.let { (c, r) ->
-                        runCoreCatching { handle.resize(c.toUShort(), r.toUShort()) }
+                        runCoreCatching { handle.resize(c, r) }
                     }
                 }
             }.onFailure { err ->

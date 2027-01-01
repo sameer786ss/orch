@@ -26,8 +26,8 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
-import uniffi.orch_protocol.ModelOptionDto
-import uniffi.orch_protocol.ThinkingLevel
+import com.orch.app.model.ModelOptionDto
+import com.orch.app.model.ThinkingLevel
 
 @Composable
 fun ModelSheet(

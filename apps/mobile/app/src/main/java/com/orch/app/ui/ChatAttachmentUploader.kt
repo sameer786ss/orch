@@ -5,16 +5,16 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
+import com.orch.app.data.clientClassifyAttachmentModality
 import com.orch.app.data.resolveFileMime
+import com.orch.app.model.AttachmentInputDto
+import com.orch.app.model.AttachmentModality
+import com.orch.app.model.ClientException
+import com.orch.app.model.ClientLimitsDto
 import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import uniffi.orch_client.ClientException
-import uniffi.orch_client.clientClassifyAttachmentModality
-import uniffi.orch_protocol.AttachmentInputDto
-import uniffi.orch_protocol.AttachmentModality
-import uniffi.orch_protocol.ClientLimitsDto
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 

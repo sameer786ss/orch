@@ -11,7 +11,7 @@ import com.orch.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
-import uniffi.orch_protocol.ThinkingLevel
+import com.orch.app.model.ThinkingLevel
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("orch_preferences")

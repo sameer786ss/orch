@@ -2,14 +2,14 @@ package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
 import com.orch.app.chat.TimelineSnapshot
-import com.orch.app.data.clientConstants
-import uniffi.orch_protocol.InteractionDto
-import uniffi.orch_protocol.ModelOptionDto
-import uniffi.orch_protocol.RunInfoDto
-import uniffi.orch_protocol.RunStatus
-import uniffi.orch_protocol.ThinkingLevel
-import uniffi.orch_protocol.ThreadStatusDto
-import uniffi.orch_protocol.ThreadSummaryDto
+import com.orch.app.model.InteractionDto
+import com.orch.app.model.ModelOptionDto
+import com.orch.app.model.RunInfoDto
+import com.orch.app.model.RunStatus
+import com.orch.app.model.ThinkingLevel
+import com.orch.app.model.ThreadStatusDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.clientConstants
 import java.util.UUID
 
 val ModelOptionDto.defaultThinkingEffort: ThinkingLevel

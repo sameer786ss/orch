@@ -4,8 +4,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import uniffi.orch_client.formatRelativeTimeMs
-import uniffi.orch_client.formatTokens
+import com.orch.app.data.formatRelativeTimeMs
+import com.orch.app.data.formatTokens
 
 fun formatTokenCount(tokens: Long, @Suppress("UNUSED_PARAMETER") compactWhole: Boolean = false): String =
     formatTokens(tokens)

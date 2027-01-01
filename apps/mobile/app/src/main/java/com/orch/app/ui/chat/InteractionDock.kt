@@ -52,10 +52,10 @@ import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
-import uniffi.orch_protocol.ApprovalDecision
-import uniffi.orch_protocol.InteractionDto
-import uniffi.orch_protocol.InteractionKind
-import uniffi.orch_client.approvalOptionsForCommand
+import com.orch.app.model.ApprovalDecision
+import com.orch.app.model.InteractionDto
+import com.orch.app.model.InteractionKind
+import com.orch.app.data.approvalOptionsForCommand
 
 @Composable
 fun InteractionSegment(

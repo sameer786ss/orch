@@ -28,7 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runInterruptible
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
-import uniffi.orch_client.ClientException
+import com.orch.app.model.ClientException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException

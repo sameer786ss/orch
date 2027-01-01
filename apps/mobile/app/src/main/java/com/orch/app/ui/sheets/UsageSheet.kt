@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchWavyProgress

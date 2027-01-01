@@ -8,8 +8,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.ThreadStatusDto
-import uniffi.orch_protocol.ThreadSummaryDto
+import com.orch.app.model.ThreadStatusDto
+import com.orch.app.model.ThreadSummaryDto
 import java.time.Instant
 
 fun sessionUpdatedMillis(iso: String?): Long =

@@ -36,8 +36,8 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.workspaceEntries
-import uniffi.orch_protocol.ToolPolicyDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.ToolPolicyDto
+import com.orch.app.model.WorkspaceRefDto
 
 private data class WorkspacePolicyGroup(
     val key: String,

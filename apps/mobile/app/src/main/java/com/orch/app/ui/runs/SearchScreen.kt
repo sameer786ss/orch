@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchIconButton
@@ -42,8 +42,8 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.workspaces.WorkspaceRow
 import com.orch.app.ui.workspaces.workspaceActivity
 import com.orch.app.ui.workspaces.workspaceEntries
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
 
 @Composable
 fun SearchScreen(

@@ -37,8 +37,8 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
-import uniffi.orch_protocol.TaskStepStatus
-import uniffi.orch_protocol.ThreadStatusDto
+import com.orch.app.model.TaskStepStatus
+import com.orch.app.model.ThreadStatusDto
 
 @Composable
 fun TaskSegment(

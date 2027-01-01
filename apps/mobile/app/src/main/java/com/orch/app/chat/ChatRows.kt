@@ -2,15 +2,15 @@ package com.orch.app.chat
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
+import com.orch.app.data.isWriteToolName
 import com.orch.app.data.normalizeFilePath
-import uniffi.orch_client.isWriteToolName
-import uniffi.orch_client.pathBasename
-import uniffi.orch_protocol.AttachmentInputDto
-import uniffi.orch_protocol.RunStatus
-import uniffi.orch_protocol.TimelineBlockBody
-import uniffi.orch_protocol.TimelineBlockDto
-import uniffi.orch_protocol.WorkedItemDto
-import uniffi.orch_protocol.WorkedToolCallStatus
+import com.orch.app.data.pathBasename
+import com.orch.app.model.AttachmentInputDto
+import com.orch.app.model.RunStatus
+import com.orch.app.model.TimelineBlockBody
+import com.orch.app.model.TimelineBlockDto
+import com.orch.app.model.WorkedItemDto
+import com.orch.app.model.WorkedToolCallStatus
 
 @Immutable
 data class ChangedFile(val path: String, val name: String)

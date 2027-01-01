@@ -111,11 +111,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.ApprovalDecision
-import uniffi.orch_protocol.FileSearchMatchDto
-import uniffi.orch_protocol.InteractionDto
-import uniffi.orch_protocol.ThinkingLevel
-import uniffi.orch_protocol.ThreadStatusDto
+import com.orch.app.model.ApprovalDecision
+import com.orch.app.model.FileSearchMatchDto
+import com.orch.app.model.InteractionDto
+import com.orch.app.model.ThinkingLevel
+import com.orch.app.model.ThreadStatusDto
 import java.util.Locale
 
 sealed interface ComposerRequest {

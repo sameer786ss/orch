@@ -56,7 +56,7 @@ import com.orch.app.data.AuthManager
 import com.orch.app.data.AuthUser
 import com.orch.app.data.OrchPreferences
 import com.orch.app.notifications.OrchFirebaseMessagingService
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.data.webAppHost
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen

@@ -130,10 +130,5 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
-  implementation(libs.jna) {
-    artifact {
-      type = "aar"
-    }
-  }
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

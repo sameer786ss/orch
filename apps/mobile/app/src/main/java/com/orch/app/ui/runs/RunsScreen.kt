@@ -36,8 +36,8 @@ import com.orch.app.ui.workspaces.WorkspaceGlyph
 import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.sessionsInWorkspace
 import com.orch.app.ui.workspaces.workspaceEntries
-import uniffi.orch_protocol.ThreadSummaryDto
-import uniffi.orch_protocol.WorkspaceRefDto
+import com.orch.app.model.ThreadSummaryDto
+import com.orch.app.model.WorkspaceRefDto
 
 @Composable
 fun RunsScreen(

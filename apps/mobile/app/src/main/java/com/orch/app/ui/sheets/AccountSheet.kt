@@ -38,7 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.chat.label
 import com.orch.app.ui.components.ConfirmContent
@@ -54,8 +54,8 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.ThemeMode
-import uniffi.orch_client.formatBudgetResetDate
-import uniffi.orch_client.formatUsd
+import com.orch.app.data.formatBudgetResetDate
+import com.orch.app.data.formatUsd
 
 @Composable
 fun AccountSheet(

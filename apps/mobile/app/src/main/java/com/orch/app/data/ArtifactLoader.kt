@@ -11,9 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.orch_client.ClientException
-import uniffi.orch_client.clientClassifyViewerKind
-import uniffi.orch_protocol.ViewerKind
+import com.orch.app.model.ClientException
+import com.orch.app.model.ViewerKind
 import java.io.File
 import java.io.InputStream
 import java.util.UUID

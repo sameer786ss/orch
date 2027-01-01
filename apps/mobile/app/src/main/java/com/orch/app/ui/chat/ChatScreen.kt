@@ -64,7 +64,7 @@ import com.orch.app.chat.CopyRow
 import com.orch.app.chat.TimelineRows
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.data.clientConstants
+import com.orch.app.model.clientConstants
 import com.orch.app.ui.ChatControls
 import com.orch.app.ui.DictationCommand
 import com.orch.app.ui.DictationUi
@@ -91,8 +91,8 @@ import com.orch.app.ui.workspaces.repoShortName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.ModelOptionDto
-import uniffi.orch_protocol.ThinkingLevel
+import com.orch.app.model.ModelOptionDto
+import com.orch.app.model.ThinkingLevel
 import java.time.LocalTime
 import java.util.Locale
 

@@ -2,9 +2,10 @@ package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
 import com.orch.app.data.OrchClientBridge
-import com.orch.app.data.clientConstants
 import com.orch.app.data.runCoreCatching
 import com.orch.app.data.toUiMessage
+import com.orch.app.model.ComposioToolkitDto
+import com.orch.app.model.clientConstants
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.orch_protocol.ComposioToolkitDto
 import java.util.Locale
 
 @Immutable

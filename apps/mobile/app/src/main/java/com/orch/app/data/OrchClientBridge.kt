@@ -19,28 +19,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import com.orch.app.model.ClientException
+import com.orch.app.model.DirEntryDto
+import com.orch.app.model.FileSearchMatchDto
+import com.orch.app.model.ThinkingLevel
+import com.orch.app.model.UserEventDto
+import com.orch.app.model.UserEventPayload
+import com.orch.app.model.clientConstants
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import uniffi.orch_client.AuthTokenProvider
-import uniffi.orch_client.ClientConstants
-import uniffi.orch_client.ClientException
-import uniffi.orch_client.ClientStreamHandle
-import uniffi.orch_client.EventStreamListener
-import uniffi.orch_client.OrchMobileClient
-import uniffi.orch_client.WorkspaceFileIndex
-import uniffi.orch_client.clientNormalizeWorkspacePath
-import uniffi.orch_client.clientResolveFileMime
-import uniffi.orch_client.getClientConstants
-import uniffi.orch_client.pathBasename
-import uniffi.orch_client.pathExt
-import uniffi.orch_protocol.DirEntryDto
-import uniffi.orch_protocol.FileSearchMatchDto
-import uniffi.orch_protocol.ThinkingLevel
-import uniffi.orch_protocol.UserEventDto
-import uniffi.orch_protocol.UserEventPayload
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -57,8 +47,6 @@ val OrchJson = Json {
     encodeDefaults = true
     explicitNulls = false
 }
-
-val clientConstants: ClientConstants by lazy { getClientConstants() }
 
 val webAppHost: String by lazy { clientConstants.defaultWebAppUrl.trimEnd('/').toHttpUrl().host }
 
@@ -95,12 +83,10 @@ suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont 
     })
 }
 
-val unauthedMobileClient: OrchMobileClient by lazy {
-    OrchMobileClient(
+val unauthedMobileClient: OrchApiClient by lazy {
+    OrchApiClient(
         baseUrl = clientConstants.defaultCloudApiUrl,
-        tokenProvider = object : AuthTokenProvider {
-            override fun bearerToken(forceRefresh: Boolean): String? = null
-        }
+        tokenProvider = AuthTokenProvider { null },
     )
 }
 
@@ -203,7 +189,7 @@ fun artifactDisplayName(path: String): String {
     return base.ifEmpty { "File" }
 }
 
-fun UserEventDto.seqLong(): Long = seq.toLong()
+fun UserEventDto.seqLong(): Long = seq
 
 fun UserEventDto.threadIdOrNull(): String? = when (val p = payload) {
     is UserEventPayload.ThreadCreated -> p.thread.id
@@ -233,7 +219,7 @@ fun UserEventDto.threadIdOrNull(): String? = when (val p = payload) {
 class OrchClientBridge(val authManager: AuthManager) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val api: OrchMobileClient get() = authManager.api
+    val api: OrchApiClient get() = authManager.api
 
     private data class CachedWorkspaceIndex(
         val index: WorkspaceFileIndex,
@@ -248,7 +234,7 @@ class OrchClientBridge(val authManager: AuthManager) {
     @Volatile
     private var eventsActive = false
     @Volatile
-    private var lastEventSeq: ULong? = null
+    private var lastEventSeq: Long? = null
     private val userEventChannel = Channel<UserEventDto>(capacity = 512)
     val userEvents: Flow<UserEventDto> = userEventChannel.receiveAsFlow()
 
@@ -270,7 +256,7 @@ class OrchClientBridge(val authManager: AuthManager) {
         }
     }
 
-    fun hasLastEventId(): Boolean = (lastEventSeq ?: 0UL) > 0UL
+    fun hasLastEventId(): Boolean = (lastEventSeq ?: 0L) > 0L
 
     fun clearLastEventId() {
         lastEventSeq = null
@@ -322,7 +308,7 @@ class OrchClientBridge(val authManager: AuthManager) {
         val key = workspaceKey(workspace)
         val trimmed = query.trim()
         val cached = getWorkspaceFileIndex(key)
-        val matched = cached.index.searchNames(trimmed, limit.coerceAtLeast(0).toUInt())
+        val matched = cached.index.searchNames(trimmed, limit.coerceAtLeast(0))
             .map { FileSearchMatchDto(path = it, line = null, text = null) }
         if (trimmed.isEmpty() || (!cached.truncated && matched.size >= limit)) {
             return matched
@@ -346,7 +332,7 @@ class OrchClientBridge(val authManager: AuthManager) {
         val key = workspaceKey(workspace)
         val trimmed = query.trim()
         val cached = getWorkspaceFileIndex(key)
-        val nameHits = cached.index.searchNames(trimmed, limit.coerceAtLeast(0).toUInt())
+        val nameHits = cached.index.searchNames(trimmed, limit.coerceAtLeast(0))
             .map { FileSearchMatchDto(path = it, line = null, text = null) }
         if (trimmed.isEmpty()) {
             return nameHits
@@ -403,7 +389,7 @@ class OrchClientBridge(val authManager: AuthManager) {
             override fun onConnected(reconnected: Boolean) {}
 
             override fun onEvent(event: UserEventDto) {
-                if (event.seq > 0UL) {
+                if (event.seq > 0L) {
                     lastEventSeq = event.seq
                 }
                 userEventChannel.trySend(event)

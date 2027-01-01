@@ -66,7 +66,7 @@ import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
-import uniffi.orch_protocol.ComposioToolkitDto
+import com.orch.app.model.ComposioToolkitDto
 import java.util.Locale
 
 private const val FilterAll = "all"

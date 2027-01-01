@@ -10,13 +10,11 @@ workspace = true
 
 [features]
 axum = ["dep:axum"]
-uniffi = ["dep:uniffi"]
 
 [dependencies]
 axum = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-uniffi = { workspace = true, optional = true }
 utoipa.workspace = true
 uuid.workspace = true

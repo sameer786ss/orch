@@ -30,10 +30,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.BudgetStatusDto
-import uniffi.orch_protocol.ToolPolicyDto
-import uniffi.orch_protocol.UserEventDto
-import uniffi.orch_protocol.UserEventPayload
+import com.orch.app.model.BudgetStatusDto
+import com.orch.app.model.ToolPolicyDto
+import com.orch.app.model.UserEventDto
+import com.orch.app.model.UserEventPayload
 
 @Immutable
 data class BudgetUi(

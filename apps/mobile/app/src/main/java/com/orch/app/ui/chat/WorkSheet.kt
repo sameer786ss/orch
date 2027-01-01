@@ -49,14 +49,14 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
-import uniffi.orch_client.isWriteToolName
-import uniffi.orch_protocol.ToolDisplayDto
-import uniffi.orch_protocol.ToolIcon
-import uniffi.orch_protocol.WorkedItemDto
-import uniffi.orch_protocol.WorkedThoughtItemDto
-import uniffi.orch_protocol.WorkedToolCallItemDto
-import uniffi.orch_protocol.WorkedToolCallStatus
-import uniffi.orch_client.formatDurationSeconds
+import com.orch.app.data.isWriteToolName
+import com.orch.app.model.ToolDisplayDto
+import com.orch.app.model.ToolIcon
+import com.orch.app.model.WorkedItemDto
+import com.orch.app.model.WorkedThoughtItemDto
+import com.orch.app.model.WorkedToolCallItemDto
+import com.orch.app.model.WorkedToolCallStatus
+import com.orch.app.data.formatDurationSeconds
 import java.util.Locale
 
 private val WorkWhitespace = Regex("\\s+")
