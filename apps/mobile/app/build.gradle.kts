@@ -126,6 +126,7 @@ dependencies {
   implementation(libs.coil.network.okhttp)
   implementation(libs.telephoto.zoomable.image.coil3)
   implementation(libs.markdown.renderer.m3)
+  implementation(libs.highlights)
   implementation(libs.connectbot.termlib)
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)

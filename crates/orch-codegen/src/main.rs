@@ -1,8 +1,11 @@
+mod kotlin_models;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use kotlin_models::render_kotlin_protocol_models;
 use orch_protocol::{ClientConstantsDto, ThinkingLevel, build_openapi_document, client_constants_dto};
 
 fn resolve_repo_root() -> Result<PathBuf, String> {
@@ -155,10 +158,25 @@ fn main() -> ExitCode {
         }
     };
 
-    let openapi_json = match serde_json::to_string_pretty(&build_openapi_document()) {
+    let openapi_doc = build_openapi_document();
+    let openapi_value = match serde_json::to_value(&openapi_doc) {
+        Ok(v) => v,
+        Err(err) => {
+            eprintln!("Failed to convert OpenAPI spec to JSON value: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let openapi_json = match serde_json::to_string_pretty(&openapi_doc) {
         Ok(s) => format!("{s}\n"),
         Err(err) => {
             eprintln!("Failed to serialize OpenAPI spec: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let kotlin_models = match render_kotlin_protocol_models(&openapi_value) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("Failed to generate Kotlin protocol models: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -177,6 +195,7 @@ fn main() -> ExitCode {
         ("packages/api-client/openapi.json", openapi_json),
         ("packages/api-client/src/constants.json", constants_json),
         ("apps/mobile/app/src/main/java/com/orch/app/model/OrchConstants.kt", kotlin_constants),
+        ("apps/mobile/app/src/main/java/com/orch/app/model/OrchProtocolModels.kt", kotlin_models),
     ];
 
     for (rel, content) in outputs {
