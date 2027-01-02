@@ -714,17 +714,17 @@
       ]
     },
     {
-      "id": "z-ai/glm-4.6v-flash",
+      "id": "z-ai/glm-4.7-flash",
       "provider": "z-ai",
-      "name": "GLM-4.6V-Flash",
+      "name": "GLM 4.7 Flash",
       "reasoning": true,
       "modalities": {
-        "image": true,
+        "image": false,
         "file": false
       },
-      "structuredOutputs": false,
+      "structuredOutputs": true,
       "contextWindow": 131072,
-      "maxTokens": 32768,
+      "maxTokens": 117964,
       "thinkingLevels": [
         "low",
         "medium",

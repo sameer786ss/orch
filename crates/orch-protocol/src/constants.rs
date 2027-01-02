@@ -441,20 +441,20 @@ pub const MODEL_CATALOG: &[StaticModelDefinition] = &[
         cost_output_micro_per_m: 8_000_000,
     },
     StaticModelDefinition {
-        id: "z-ai/glm-4.6v-flash",
+        id: "z-ai/glm-4.7-flash",
         provider: "z-ai",
-        name: "GLM-4.6V-Flash",
+        name: "GLM 4.7 Flash",
         reasoning: true,
         modalities: ModelModalitiesDto {
-            image: true,
+            image: false,
             file: false,
         },
-        structured_outputs: false,
+        structured_outputs: true,
         context_window: 131_072,
-        max_tokens: 32_768,
+        max_tokens: 117_964,
         thinking_levels: THINKING_LEVELS,
-        cost_input_micro_per_m: 0,
-        cost_output_micro_per_m: 0,
+        cost_input_micro_per_m: 60_500,
+        cost_output_micro_per_m: 400_000,
     },
 ];
 
