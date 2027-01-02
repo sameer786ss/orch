@@ -51,11 +51,15 @@ function StageControls() {
   const view = useShell((s) => s.view);
   const panelOpen = useArtifactsStore((s) => s.panelOpen);
   const setPanelOpen = useArtifactsStore((s) => s.setPanelOpen);
+  const showPalette = usePalette((s) => s.show);
   return (
     <div className="titlebar-main" data-tauri-drag-region="">
       <Crumb />
       <span className="grow" data-tauri-drag-region="" />
       {runtime.supportsUpdater && <UpdateBadge />}
+      <IconButton size="sm" label="Search" tip={`Search threads, files and commands (${MOD}K)`} onClick={() => showPalette("all")}>
+        <Icon name="search" />
+      </IconButton>
       {view === "chat" && (
         <IconButton size="sm" label={panelOpen ? "Hide workbench" : "Show workbench"} active={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
           <Icon name="panel" />
@@ -103,7 +107,6 @@ function WindowControls() {
 export function TitleBar({ shell = false }: { shell?: boolean }) {
   const sidebarOpen = useShell((s) => s.sidebarOpen);
   const toggleSidebar = useShell((s) => s.toggleSidebar);
-  const showPalette = usePalette((s) => s.show);
   return (
     <header className="titlebar" data-tauri-drag-region="" data-side={(shell && sidebarOpen) || undefined}>
       <div className="titlebar-side" data-tauri-drag-region="">
@@ -112,15 +115,11 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
           <span className="titlebar-brand" data-tauri-drag-region="">
             <img src="/icon.png" alt="" />
             <span>Orch</span>
-            <span className="titlebar-badge">Preview</span>
           </span>
         )}
         {shell && (
           <>
             <span className="grow" data-tauri-drag-region="" />
-            <IconButton size="sm" label="Search" tip={`Search threads, files and commands (${MOD}K)`} onClick={() => showPalette("all")}>
-              <Icon name="search" />
-            </IconButton>
             <IconButton size="sm" label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar}>
               <Icon name="sidebar" />
             </IconButton>

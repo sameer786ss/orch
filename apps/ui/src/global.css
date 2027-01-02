@@ -201,7 +201,7 @@ html[data-desktop="true"][data-unfocused="true"] :is(.crumb-title,.crumb-ws,.tit
 .account-icon{--i:14px;color:var(--fg-4)}
 .chat,.chat-body{position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden}
 .chat-scroll{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:none;contain:strict}
-.chat-inner{display:flex;flex-direction:column;gap:22px;width:100%;min-width:0;max-width:var(--chat-w);margin:0 auto;padding:22px var(--chat-pad) 40px}
+.chat-inner{display:flex;flex-direction:column;gap:22px;width:100%;min-width:0;max-width:calc(var(--chat-w) - 3px);margin:0 auto;padding:22px var(--chat-pad) 40px}
 .chat-jump{--i:16px;position:absolute;z-index:6;left:50%;bottom:14px;display:inline-grid;place-items:center;width:32px;height:32px;margin-left:-16px;border-radius:50%;background:var(--raise-2);border:1px solid var(--line-2);box-shadow:var(--shadow-pop);color:var(--fg-2);animation:fadeUp .14s var(--ease);transition:transform .12s var(--ease),color .12s}
 .chat-jump:hover{color:var(--fg);transform:translateY(-1px)}
 .chat-jump:active{transform:scale(.95)}
