@@ -7,12 +7,25 @@ export function ShimmerText({ children }: { children: ReactNode }) {
 
 export function Orbit({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" className={cx("orbit", className)} aria-hidden="true">
-      <circle className="orbit-core" cx="8" cy="8" r="1.5" />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cx("orbit", className)}
+      aria-hidden="true"
+    >
       <g className="orbit-ring">
-        <circle cx="8" cy="2.6" r="1.6" />
-        <circle cx="12.68" cy="10.7" r="1.6" opacity=".6" />
-        <circle cx="3.32" cy="10.7" r="1.6" opacity=".32" />
+        <path d="M12 2v4" />
+        <path d="m16.2 7.8 2.9-2.9" />
+        <path d="M18 12h4" />
+        <path d="m16.2 16.2 2.9 2.9" />
+        <path d="M12 18v4" />
+        <path d="m4.9 19.1 2.9-2.9" />
+        <path d="M2 12h4" />
+        <path d="m4.9 4.9 2.9 2.9" />
       </g>
     </svg>
   );

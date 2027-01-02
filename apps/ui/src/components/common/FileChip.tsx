@@ -12,6 +12,14 @@ interface FileChipProps {
   interactive?: boolean;
 }
 
+function formatLineRange(raw?: string): string | null {
+  const clean = raw?.trim();
+  if (!clean) return null;
+  if (clean.startsWith("#")) return clean;
+  if (/^l\d/i.test(clean)) return `#L${clean.slice(1)}`;
+  return `#L${clean}`;
+}
+
 export function FileChip({
   path,
   name,
@@ -21,6 +29,7 @@ export function FileChip({
   interactive = true,
 }: FileChipProps) {
   const filename = name || basenameOfPath(path) || path;
+  const formattedRange = formatLineRange(lineRange);
   const clickable = interactive && Boolean(path);
 
   const activate = (event: SyntheticEvent) => {
@@ -32,7 +41,7 @@ export function FileChip({
     <>
       <FileIcon name={filename} />
       <span className="chip-name">{filename}</span>
-      {lineRange && <span className="chip-meta">{lineRange}</span>}
+      {formattedRange && <span className="chip-meta">{formattedRange}</span>}
       {Boolean(added) && <span className="chip-add">+{added}</span>}
       {Boolean(removed) && <span className="chip-del">-{removed}</span>}
     </>

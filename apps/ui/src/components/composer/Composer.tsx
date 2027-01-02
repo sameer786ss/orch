@@ -4,9 +4,7 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { useConnectorsQuery } from "../../lib/connectors";
 import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
-import { runtime } from "../../lib/runtime";
 import { isRunActive, useChatStore, useSelectedModel } from "../../lib/store";
 import { useCurrentWorkspace, warmWorkspace } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
@@ -44,8 +42,6 @@ export function Composer({ home }: { home: boolean }) {
   const compacting = useChatStore((s) => s.compacting);
   const { selectedModel } = useSelectedModel();
   const { workspacePath } = useCurrentWorkspace();
-  const { data: connectors = [] } = useConnectorsQuery();
-  const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
   const modalities = selectedModel?.modalities ?? { image: false, file: false };
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
@@ -158,43 +154,25 @@ export function Composer({ home }: { home: boolean }) {
   const contextWindow = eventContextWindow || selectedModel?.contextWindow;
   const hasStatus = Boolean(taskStatus && taskStatus.steps.length > 0);
   const hasInteractions = pendingInteractions.length > 0;
-  const web = runtime.kind === "web";
 
   return (
-    <div className="composer-stack">
+    <div className="composer" data-recording={dictation.recording || undefined}>
+      <Suggestions
+        open={suggestions.isOpen}
+        query={suggestions.query}
+        fileHits={suggestions.fileHits}
+        loadingFiles={suggestions.loadingFiles}
+        activeIndex={suggestions.activeIndex}
+        onSelectFile={insertMention}
+        onHighlight={suggestions.setHighlighted}
+      />
       {(hasStatus || hasInteractions) && (
         <div className="composer-top">
           {hasStatus && <StatusDock key={currentThreadId ?? "new"} status={taskStatus!} />}
           {hasInteractions && <InteractionDock interactions={pendingInteractions} />}
         </div>
       )}
-      <div className="composer" data-recording={dictation.recording || undefined}>
-        <Suggestions
-          open={suggestions.isOpen}
-          query={suggestions.query}
-          fileHits={suggestions.fileHits}
-          loadingFiles={suggestions.loadingFiles}
-          activeIndex={suggestions.activeIndex}
-          onSelectFile={insertMention}
-          onHighlight={suggestions.setHighlighted}
-        />
-        {home && (
-          <div className="composer-ctx">
-            <WorkspacePicker />
-            <Tooltip content={web ? "Runs in an isolated cloud sandbox" : "Runs on this computer with your local tools"}>
-              <span className="composer-env">
-                <Icon name={web ? "cloud" : "laptop"} />
-                {web ? "Cloud sandbox" : "Local"}
-              </span>
-            </Tooltip>
-            {connectedCount > 0 && (
-              <span className="composer-meta truncate">
-                {connectedCount} {connectedCount === 1 ? "integration" : "integrations"}
-              </span>
-            )}
-          </div>
-        )}
-        {attachments.length > 0 && (
+      {attachments.length > 0 && (
           <div className="composer-files">
             {attachments.map((a) => (
               <Attachment
@@ -284,7 +262,11 @@ export function Composer({ home }: { home: boolean }) {
             </div>
           )}
         </div>
+        {home && (
+          <div className="composer-ctx">
+            <WorkspacePicker />
+          </div>
+        )}
       </div>
-    </div>
   );
 }

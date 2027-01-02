@@ -2,12 +2,13 @@ import { useState } from "react";
 import type { ThreadSummaryDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsQuery } from "../../lib/connectors";
+import { runtime } from "../../lib/runtime";
 import { threadTone, useChatStore, type ThreadTone } from "../../lib/store";
 import { formatRelativeTime, formatUsd, useClockNow } from "../../lib/utils";
 import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Meter, meterLevel } from "../ui/Meter";
 import { Orbit, ShimmerText } from "../ui/Shimmer";
@@ -69,6 +70,7 @@ function ThreadRow({
 interface GroupProps {
   id: string;
   title: string;
+  icon?: IconName;
   tone?: ThreadTone;
   items: ThreadSummaryDto[];
   collapsed: Set<string>;
@@ -77,15 +79,15 @@ interface GroupProps {
   onDelete: (threadId: string) => void;
 }
 
-function Group({ id, title, tone = null, items, collapsed, onToggle, activeId, onDelete }: GroupProps) {
+function Group({ id, title, icon, tone = null, items, collapsed, onToggle, activeId, onDelete }: GroupProps) {
   if (items.length === 0) return null;
   const open = !collapsed.has(id);
   return (
     <section className="grp" data-tone={tone ?? undefined}>
       <button type="button" className="grp-head" aria-expanded={open} onClick={() => onToggle(id)}>
-        <Icon name="chev-d" className="chevron" />
+        {icon && <Icon name={icon} className="grp-icon" />}
         <span className="truncate">{title}</span>
-        <span className="grp-count">{items.length}</span>
+        <Icon name="chev-d" className="chevron" />
       </button>
       {open && (
         <div className="grp-body">
@@ -134,6 +136,7 @@ function ThreadList() {
     });
 
   const activeId = view === "chat" ? currentThreadId : null;
+  const workspaceIcon: IconName = runtime.target === "cloud" ? "cloud" : "folder";
 
   return (
     <div className="side-scroll">
@@ -141,7 +144,7 @@ function ThreadList() {
       <Group id="needs" title="Needs you" tone="needs" items={groups.needs} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
       <Group id="run" title="Running" tone="run" items={groups.running} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
       {groups.byWorkspace.map(([label, items]) => (
-        <Group key={label} id={`ws:${label}`} title={label} items={items} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
+        <Group key={label} id={`ws:${label}`} title={label} icon={workspaceIcon} items={items} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
       ))}
     </div>
   );

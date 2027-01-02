@@ -5,17 +5,9 @@ import { useCurrentWorkspace } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
-import { Orbit, ShimmerText } from "../ui/Shimmer";
+import { ShimmerText } from "../ui/Shimmer";
 import { MOD, useDeleteThread, usePalette, useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
-
-function Status() {
-  const running = useChatStore((s) => isRunActive(s.activeRun));
-  const needs = useChatStore((s) => s.pendingInteractions.length > 0);
-  if (needs) return <span className="pill" data-tone="needs"><Icon name="alert" />Needs you</span>;
-  if (running) return <span className="pill" data-tone="run"><Orbit />Running</span>;
-  return null;
-}
 
 function Crumb() {
   const view = useShell((s) => s.view);
@@ -51,7 +43,6 @@ function Crumb() {
           </MenuItem>
         </MenuContent>
       </Menu>
-      <Status />
     </>
   );
 }
@@ -121,6 +112,7 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
           <span className="titlebar-brand" data-tauri-drag-region="">
             <img src="/icon.png" alt="" />
             <span>Orch</span>
+            <span className="titlebar-badge">Preview</span>
           </span>
         )}
         {shell && (
