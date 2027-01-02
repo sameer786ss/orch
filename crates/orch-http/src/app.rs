@@ -20,8 +20,9 @@ use orch_harness::{
 };
 use orch_protocol::{
     AuthUserDto, BootstrapResponseDto, BudgetStatusDto, CreateThreadRequestDto,
-    FileContentResponseDto, FileListResponseDto, FileSearchResponseDto, HealthResponseDto,
-    HealthStatus, InteractionDto, MAX_DIR_ENTRIES, ORCH_VERSION, OkResponseDto, OrchError,
+    FileContentResponseDto, FileDiffResponseDto, FileListResponseDto, FileSearchResponseDto,
+    HealthResponseDto, HealthStatus, InteractionDto, MAX_DIR_ENTRIES, ORCH_VERSION, OkResponseDto,
+    OrchError,
     OrchResult, RegisterWorkspaceRequestDto, RespondInteractionRequestDto, STREAM_KEEPALIVE_SECS,
     SendPromptRequestDto, StartRunResponseDto, SteerRunRequestDto, ThreadSnapshotResponseDto,
     ThreadSummaryDto, ToolPolicyDto, UpdateThreadRequestDto, UserEventPayload,
@@ -135,6 +136,7 @@ pub fn create_orch_http_router<A: OrchHttpHost>(
                 .patch(update_thread::<A>)
                 .delete(delete_thread::<A>),
         )
+        .route("/v1/threads/{id}/diff", get(get_thread_file_diff::<A>))
         .route("/v1/threads/{id}/runs", post(start_run::<A>))
         .route("/v1/threads/{id}/steer", post(steer_run::<A>))
         .route("/v1/runs/{id}/cancel", post(cancel_run::<A>))
@@ -439,6 +441,25 @@ async fn delete_thread<A: OrchHttpHost>(
         return Err(OrchError::not_found(format!("Thread not found: {id}")));
     }
     Ok(Json(OkResponseDto::default()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadFileDiffQuery {
+    path: String,
+}
+
+async fn get_thread_file_diff<A: OrchHttpHost>(
+    State(app): State<Arc<A>>,
+    Extension(user): Extension<AuthUserDto>,
+    Path(id): Path<String>,
+    Query(query): Query<ThreadFileDiffQuery>,
+) -> OrchResult<Json<FileDiffResponseDto>> {
+    Ok(Json(
+        app.harness()
+            .get_thread_file_diff(&user.id, &id, &query.path)
+            .await?,
+    ))
 }
 
 async fn start_run<A: OrchHttpHost>(

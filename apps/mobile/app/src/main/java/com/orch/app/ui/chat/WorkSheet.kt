@@ -49,6 +49,7 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTextStyles
+import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.data.isWriteToolName
 import com.orch.app.model.ToolDisplayDto
 import com.orch.app.model.ToolIcon
@@ -369,6 +370,16 @@ private fun StepTarget(
             display.lineRange?.let {
                 Spacer(Modifier.width(2.dp))
                 Text(text = it, style = OrchTextStyles.MetaTabular, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            val added = display.linesAdded ?: 0
+            val removed = display.linesRemoved ?: 0
+            if (added > 0) {
+                Spacer(Modifier.width(2.dp))
+                Text(text = "+$added", style = OrchTextStyles.MetaTabular, color = OrchTheme.colors.success, maxLines = 1)
+            }
+            if (removed > 0) {
+                Spacer(Modifier.width(2.dp))
+                Text(text = "-$removed", style = OrchTextStyles.MetaTabular, color = MaterialTheme.colorScheme.error, maxLines = 1)
             }
         }
         return

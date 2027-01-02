@@ -9,12 +9,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dashmap::DashMap;
 use orch_protocol::{
-    AUDIO_EXTENSIONS, AttachmentModality, BINARY_EXTENSIONS, DirEntryDto, FileSearchMatchDto,
-    IMAGE_VIEWER_EXTENSIONS, MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_SOURCE_BYTES, MAX_SEARCH_RESULTS,
-    MAX_TEXT_FILE_BYTES, ModelModalitiesDto, OrchError, OrchResult, PDF_EXTENSIONS, SKIP_DIRS,
-    VIDEO_EXTENSIONS, canonical_mime_essence, classify_attachment_modality, classify_viewer_kind,
-    code_mime_type, file_ext, is_text_extension, new_id,
+    AUDIO_EXTENSIONS, AttachmentModality, BINARY_EXTENSIONS, DiffLineKind, DirEntryDto,
+    FileDiffLineDto, FileDiffResponseDto, FileSearchMatchDto, IMAGE_VIEWER_EXTENSIONS,
+    MARKDOWN_EXTENSIONS, MAX_ATTACHMENT_SOURCE_BYTES, MAX_SEARCH_RESULTS, MAX_TEXT_FILE_BYTES,
+    ModelModalitiesDto, OrchError, OrchResult, PDF_EXTENSIONS, SKIP_DIRS, VIDEO_EXTENSIONS,
+    canonical_mime_essence, classify_attachment_modality, classify_viewer_kind, code_mime_type,
+    file_ext, is_text_extension, new_id,
 };
+use similar::{ChangeTag, TextDiff};
 use tokio::sync::watch;
 use url::{Host, Url};
 
@@ -534,24 +536,8 @@ fn locate_unique(source: &str, target: &str, label: &str, file_path: &str) -> Or
     Ok(start)
 }
 
-pub fn apply_exact_replacement(
-    source: &str,
-    target: &str,
-    replacement: &str,
-    file_path: &str,
-) -> OrchResult<String> {
-    apply_multi_replacements(
-        source,
-        &[FileEditSpec {
-            target: target.to_string(),
-            replacement: replacement.to_string(),
-        }],
-        file_path,
-    )
-}
-
 /// Applies non-overlapping edits, each located uniquely in the original source.
-pub fn apply_multi_replacements(
+pub fn apply_file_edits(
     source: &str,
     edits: &[FileEditSpec],
     file_path: &str,
@@ -589,6 +575,59 @@ pub fn apply_multi_replacements(
     }
     out.push_str(&source[cursor..]);
     Ok(out)
+}
+
+#[must_use]
+pub fn compute_line_stats(before: &str, after: &str) -> (u32, u32) {
+    let diff = TextDiff::from_lines(before, after);
+    let mut added: u32 = 0;
+    let mut removed: u32 = 0;
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            ChangeTag::Insert => added = added.saturating_add(1),
+            ChangeTag::Delete => removed = removed.saturating_add(1),
+            ChangeTag::Equal => {}
+        }
+    }
+    (added, removed)
+}
+
+#[must_use]
+pub fn compute_inline_diff(path: &str, before: &str, after: &str) -> FileDiffResponseDto {
+    let diff = TextDiff::from_lines(before, after);
+    let mut lines_added: u32 = 0;
+    let mut lines_removed: u32 = 0;
+    let mut lines = Vec::new();
+
+    for change in diff.iter_all_changes() {
+        let kind = match change.tag() {
+            ChangeTag::Equal => DiffLineKind::Context,
+            ChangeTag::Insert => {
+                lines_added = lines_added.saturating_add(1);
+                DiffLineKind::Added
+            }
+            ChangeTag::Delete => {
+                lines_removed = lines_removed.saturating_add(1);
+                DiffLineKind::Removed
+            }
+        };
+        let old_line = change.old_index().and_then(|i| u32::try_from(i + 1).ok());
+        let new_line = change.new_index().and_then(|i| u32::try_from(i + 1).ok());
+        let content = change.value().trim_end_matches(['\r', '\n']).to_string();
+        lines.push(FileDiffLineDto {
+            kind,
+            old_line,
+            new_line,
+            content,
+        });
+    }
+
+    FileDiffResponseDto {
+        path: path.to_string(),
+        lines_added,
+        lines_removed,
+        lines,
+    }
 }
 
 /// `grep` arguments for a case-insensitive recursive search that skips build/VCS directories.

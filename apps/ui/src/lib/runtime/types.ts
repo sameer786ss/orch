@@ -5,6 +5,8 @@ export type TerminalEvent =
   | { type: "exit"; code: number | null }
   | { type: "error"; message: string };
 
+export type SessionTarget = "local" | "cloud";
+
 export type RuntimeAppView = "chat" | "integrations";
 
 export interface UpdaterStatusSnapshot {
@@ -45,7 +47,7 @@ export interface UpdaterRuntime {
 
 export interface AppRuntime {
   readonly kind: "web" | "desktop";
-  readonly target: "local" | "cloud";
+  readonly supportsLocal: boolean;
   readonly isMac: boolean;
   readonly isWin: boolean;
   readonly supportsUpdater: boolean;
@@ -65,6 +67,8 @@ export interface AppRuntime {
   readonly apiBaseUrl: string;
   readonly fetch: typeof globalThis.fetch;
   readonly api: OrchFetchClient;
+  readonly localApi: OrchFetchClient | null;
+  readonly cloudApi: OrchFetchClient;
   openTerminal: (
     termId: string,
     workspaceUri: string,

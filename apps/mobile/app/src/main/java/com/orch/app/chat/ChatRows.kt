@@ -13,23 +13,41 @@ import com.orch.app.model.WorkedItemDto
 import com.orch.app.model.WorkedToolCallStatus
 
 @Immutable
-data class ChangedFile(val path: String, val name: String)
+data class ChangedFile(
+    val path: String,
+    val name: String,
+    val added: Int = 0,
+    val removed: Int = 0,
+)
 
-fun changedFiles(items: List<WorkedItemDto>): List<ChangedFile> =
-    items.asSequence()
-        .filterIsInstance<WorkedItemDto.ToolCall>()
-        .map { it.v1 }
-        .filter { call ->
-            isWriteToolName(call.toolName) &&
-                call.status != WorkedToolCallStatus.ERROR &&
-                call.status != WorkedToolCallStatus.DENIED
+fun changedFiles(items: List<WorkedItemDto>): List<ChangedFile> {
+    val byPath = linkedMapOf<String, ChangedFile>()
+    for (item in items) {
+        val call = (item as? WorkedItemDto.ToolCall)?.v1 ?: continue
+        if (!isWriteToolName(call.toolName) ||
+            call.status == WorkedToolCallStatus.ERROR ||
+            call.status == WorkedToolCallStatus.DENIED
+        ) continue
+        val path = call.display.fullPath?.takeIf { it.isNotBlank() } ?: continue
+        val existing = byPath[path]
+        val added = call.display.linesAdded ?: 0
+        val removed = call.display.linesRemoved ?: 0
+        byPath[path] = if (existing == null) {
+            ChangedFile(
+                path = path,
+                name = call.display.filename ?: pathBasename(path).ifEmpty { path },
+                added = added,
+                removed = removed,
+            )
+        } else {
+            existing.copy(
+                added = existing.added + added,
+                removed = existing.removed + removed,
+            )
         }
-        .mapNotNull { call ->
-            val path = call.display.fullPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ChangedFile(path = path, name = call.display.filename ?: pathBasename(path).ifEmpty { path })
-        }
-        .distinctBy { it.path }
-        .toList()
+    }
+    return byPath.values.toList()
+}
 
 @Immutable
 sealed interface ChatRow {

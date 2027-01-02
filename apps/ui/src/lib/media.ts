@@ -1,6 +1,6 @@
 import { StreamingTranscriber } from "assemblyai";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
-import { api, errorMessage } from "./transport";
+import { cloudApi, errorMessage } from "./transport";
 
 export type DictationEvent =
   | { type: "partial"; text: string }
@@ -18,7 +18,7 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
   await stopDictation(false);
   if (dictationGen !== myGen) return;
 
-  const { data, error } = await api.POST("/v1/gateway/transcribe/token");
+  const { data, error } = await cloudApi.POST("/v1/gateway/transcribe/token");
   if (dictationGen !== myGen) return;
   if (error || !data?.token) {
     throw new Error(errorMessage(error ?? "Failed to acquire voice transcription token"));

@@ -20,13 +20,13 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::FileWrittenCallback;
 use crate::shared::{
-    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_exact_replacement, apply_multi_replacements,
-    build_view_file_result, detect_mime_type, exit_code_of, is_binary_buffer, is_binary_file, lock,
+    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_file_edits, build_view_file_result,
+    compute_line_stats, detect_mime_type, exit_code_of, is_binary_buffer, is_binary_file, lock,
     merge_file_and_content_search, resolve_command_status, sort_dir_entries,
 };
 use crate::types::{
-    CommandStatusResult, FileEditSpec, ListDirResult, ReadFileBytesResult, RunCommandResult,
-    SearchFilesResult, ViewFileResult, WriteFileResult,
+    CommandStatusResult, EditFileResult, FileEditSpec, ListDirResult, ReadFileBytesResult,
+    RunCommandResult, SearchFilesResult, ViewFileResult, WriteFileResult,
 };
 
 const LOCAL_OWNER_KEY: &str = "local";
@@ -259,12 +259,28 @@ impl LocalExecDriver {
         Ok(())
     }
 
+    async fn read_optional_text(full_path: &Path) -> Option<String> {
+        let meta = tokio::fs::metadata(full_path).await.ok()?;
+        if !meta.is_file() || usize::try_from(meta.len()).unwrap_or(usize::MAX) > MAX_TEXT_FILE_BYTES {
+            return None;
+        }
+        let bytes = tokio::fs::read(full_path).await.ok()?;
+        String::from_utf8(bytes).ok()
+    }
+
     pub async fn write_file(&self, file_path: &str, content: &str) -> OrchResult<WriteFileResult> {
         let (full_path, rel) = self.resolve(file_path).await?;
+        let previous_text = Self::read_optional_text(&full_path).await;
         self.persist(&full_path, &rel, content).await?;
+        let (lines_added, lines_removed) =
+            compute_line_stats(previous_text.as_deref().unwrap_or(""), content);
         Ok(WriteFileResult {
             path: rel.as_str().to_string(),
             bytes: content.len(),
+            lines_added,
+            lines_removed,
+            previous_text,
+            new_text: content.to_string(),
         })
     }
 
@@ -285,26 +301,20 @@ impl LocalExecDriver {
     pub async fn replace_file_content(
         &self,
         file_path: &str,
-        target: &str,
-        replacement: &str,
-    ) -> OrchResult<String> {
-        let (full_path, rel) = self.resolve(file_path).await?;
-        let current = Self::read_text(&full_path, file_path).await?;
-        let next = apply_exact_replacement(&current, target, replacement, rel.as_str())?;
-        self.persist(&full_path, &rel, &next).await?;
-        Ok(rel.as_str().to_string())
-    }
-
-    pub async fn multi_replace_file_content(
-        &self,
-        file_path: &str,
         edits: &[FileEditSpec],
-    ) -> OrchResult<String> {
+    ) -> OrchResult<EditFileResult> {
         let (full_path, rel) = self.resolve(file_path).await?;
         let current = Self::read_text(&full_path, file_path).await?;
-        let next = apply_multi_replacements(&current, edits, rel.as_str())?;
+        let next = apply_file_edits(&current, edits, rel.as_str())?;
         self.persist(&full_path, &rel, &next).await?;
-        Ok(rel.as_str().to_string())
+        let (lines_added, lines_removed) = compute_line_stats(&current, &next);
+        Ok(EditFileResult {
+            path: rel.as_str().to_string(),
+            lines_added,
+            lines_removed,
+            previous_text: current,
+            new_text: next,
+        })
     }
 
     pub async fn list_dir(

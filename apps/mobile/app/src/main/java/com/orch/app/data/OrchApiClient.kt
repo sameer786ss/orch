@@ -15,6 +15,7 @@ import com.orch.app.model.ComposioToolkitDto
 import com.orch.app.model.ComposioToolkitsResponseDto
 import com.orch.app.model.CreateThreadRequestDto
 import com.orch.app.model.FileContentResponseDto
+import com.orch.app.model.FileDiffResponseDto
 import com.orch.app.model.FileListResponseDto
 import com.orch.app.model.FileSearchResponseDto
 import com.orch.app.model.InteractionDto
@@ -366,6 +367,18 @@ class OrchApiClient(
             query = listOf("workspaceUri" to workspaceUri, "path" to path),
             serializer = FileContentResponseDto.serializer(),
         )
+
+    suspend fun getThreadFileDiff(threadId: String, path: String): FileDiffResponseDto? =
+        try {
+            requestJson(
+                method = "GET",
+                pathSegments = listOf("v1", "threads", threadId, "diff"),
+                query = listOf("path" to path),
+                serializer = FileDiffResponseDto.serializer(),
+            )
+        } catch (err: ClientException.Api) {
+            if (err.status == 404) null else throw err
+        }
 
     suspend fun downloadFile(workspaceUri: String, path: String): ByteArray = withContext(Dispatchers.IO) {
         val resp = sendAuthed(

@@ -111,6 +111,11 @@ async fn get_auth_state(state: State<'_, DesktopAppState>) -> Result<Option<Desk
 }
 
 #[tauri::command]
+async fn get_cloud_token(state: State<'_, DesktopAppState>) -> Result<Option<String>, String> {
+    Ok(state.vault.get_valid_id_token().await)
+}
+
+#[tauri::command]
 async fn open_sign_in(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<bool, String> {
     let url = state.vault.start_sign_in_url().await.map_err(|e| e.to_string())?;
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
@@ -574,6 +579,7 @@ fn main() {
             get_local_api,
             get_platform,
             get_auth_state,
+            get_cloud_token,
             open_sign_in,
             refresh_auth,
             clear_auth,

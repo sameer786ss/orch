@@ -19,10 +19,12 @@ export const queryKeys = {
   budget: ["budget"] as const,
   threads: ["threads"] as const,
   workspaces: ["workspaces"] as const,
-  policies: ["policies"] as const,
+  policies: (target?: "local" | "cloud") => (target ? (["policies", target] as const) : (["policies"] as const)),
   connectors: ["connectors"] as const,
   fileIndex: (workspaceUri: string) => ["files", workspaceUri, "index"] as const,
   fileDir: (workspaceUri: string, dir: string) => ["files", workspaceUri, "dir", dir] as const,
   fileContent: (workspaceUri: string, path: string) => ["files", workspaceUri, "content", path] as const,
   fileBinary: (workspaceUri: string, path: string) => ["files", workspaceUri, "binary", path] as const,
+  fileDiff: (workspaceUri: string, threadId: string, path: string) =>
+    ["files", workspaceUri, "diff", threadId, path] as const,
 };

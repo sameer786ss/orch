@@ -9,6 +9,7 @@ export interface TerminalConnectionOptions {
   cols: number;
   rows: number;
   token?: string;
+  ticket?: string;
 }
 
 export function createWebSocketTerminalTransport() {
@@ -24,6 +25,9 @@ export function createWebSocketTerminalTransport() {
       const url = new URL(`${wsBase}/v1/terminal/ws`);
       if (opts.token) {
         url.searchParams.set("token", opts.token);
+      }
+      if (opts.ticket) {
+        url.searchParams.set("ticket", opts.ticket);
       }
       url.searchParams.set("workspaceUri", opts.workspaceUri);
       url.searchParams.set("cols", String(opts.cols));

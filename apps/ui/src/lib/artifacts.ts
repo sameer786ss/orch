@@ -34,10 +34,11 @@ interface ArtifactsState {
   panelOpen: boolean;
   maximized: boolean;
   fileVersions: Record<string, number>;
+  preferredDiff: Record<string, boolean>;
 }
 
 interface ArtifactsActions {
-  openFile: (path: string) => void;
+  openFile: (path: string, opts?: { preferDiff?: boolean }) => void;
   openTerminal: () => void;
   filesWritten: (paths: readonly string[]) => void;
   dropWorkspaceTabs: () => void;
@@ -54,6 +55,7 @@ const INITIAL_STATE: ArtifactsState = {
   panelOpen: false,
   maximized: false,
   fileVersions: {},
+  preferredDiff: {},
 };
 
 export function activeTabId(state: ArtifactsState): string | null {
@@ -67,13 +69,16 @@ export const useArtifactsStore = create(
   immer<ArtifactsState & ArtifactsActions>((set) => ({
     ...INITIAL_STATE,
 
-    openFile: (rawPath: string) => {
+    openFile: (rawPath: string, opts?: { preferDiff?: boolean }) => {
       const cleanPath = normalizeWorkspacePath(rawPath).trim();
       if (!cleanPath || cleanPath === ".") return;
       const kind = resolveArtifactKind(cleanPath);
       const ext = fileExt(cleanPath) || "none";
       Sentry.addBreadcrumb({ category: "ui", message: `open artifact ${kind}`, data: { ext } });
       set((s) => {
+        if (opts?.preferDiff !== undefined) {
+          s.preferredDiff[cleanPath] = opts.preferDiff;
+        }
         const existing = s.tabs.find(
           (t) => t.kind === kind && t.path === cleanPath,
         );
@@ -121,6 +126,7 @@ export const useArtifactsStore = create(
         s.activeId = null;
         s.panelOpen = false;
         s.fileVersions = {};
+        s.preferredDiff = {};
       });
     },
 

@@ -163,3 +163,10 @@ pub struct UpsertPushEndpointInput {
     pub web_subscription: Option<Value>,
     pub device_label: Option<String>,
 }
+
+#[derive(Debug, Clone)]
+pub struct StoredFileBaseline {
+    pub path: String,
+    pub base_content: String,
+    pub latest_content: String,
+}

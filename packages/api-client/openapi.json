@@ -7,7 +7,7 @@
       "name": "Proprietary",
       "identifier": "LicenseRef-Proprietary"
     },
-    "version": "2.0.0"
+    "version": "2.0.2"
   },
   "paths": {
     "/health": {
@@ -709,76 +709,6 @@
         }
       }
     },
-    "/v1/gateway/composio/meta-execute": {
-      "post": {
-        "tags": [
-          "Gateway"
-        ],
-        "operationId": "composioMetaExecute",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComposioMetaExecuteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Composio meta-tool execution response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ComposioExecuteResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/gateway/composio/meta-tools": {
-      "post": {
-        "tags": [
-          "Gateway"
-        ],
-        "operationId": "composioMetaTools",
-        "responses": {
-          "200": {
-            "description": "Composio Tool Router session and native meta-tools",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ComposioMetaToolsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/gateway/composio/toolkits": {
       "get": {
         "tags": [
@@ -792,6 +722,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ComposioToolkitsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gateway/integrations/execute": {
+      "post": {
+        "tags": [
+          "Gateway"
+        ],
+        "operationId": "executeIntegrationTool",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Integration tool execution response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationExecuteResponse"
                 }
               }
             }
@@ -1223,6 +1193,36 @@
         }
       }
     },
+    "/v1/terminal/ticket": {
+      "post": {
+        "tags": [
+          "Terminal"
+        ],
+        "operationId": "createTerminalTicket",
+        "responses": {
+          "200": {
+            "description": "Short-lived single-use ticket for upgrading /v1/terminal/ws",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalTicketResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/terminal/ws": {
       "get": {
         "tags": [
@@ -1264,7 +1264,16 @@
           {
             "name": "token",
             "in": "query",
-            "description": "Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header",
+            "description": "Desktop local server only: the local API token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "Cloud only: short-lived single-use ticket from POST /v1/terminal/ticket",
             "required": false,
             "schema": {
               "type": "string"
@@ -1511,6 +1520,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{id}/diff": {
+      "get": {
+        "tags": [
+          "Threads"
+        ],
+        "operationId": "getThreadFileDiff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Thread ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Workspace-relative file path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Line-level inline diff for a file touched in this thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDiffResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -2207,78 +2286,6 @@
           }
         }
       },
-      "ComposioExecuteResponse": {
-        "type": "object",
-        "required": [
-          "successful",
-          "data"
-        ],
-        "properties": {
-          "data": {},
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "successful": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ComposioMetaExecuteRequest": {
-        "type": "object",
-        "required": [
-          "sessionId",
-          "toolName"
-        ],
-        "properties": {
-          "arguments": {
-            "type": "object",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "sessionId": {
-            "type": "string"
-          },
-          "toolName": {
-            "type": "string"
-          }
-        }
-      },
-      "ComposioMetaToolsResponse": {
-        "type": "object",
-        "description": "Composio Tool Router session. `session_id` is an opaque, user-bound signed handle.",
-        "required": [
-          "sessionId",
-          "tools",
-          "connectedToolkits"
-        ],
-        "properties": {
-          "connectedToolkits": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Display names of the toolkits the user has connected."
-          },
-          "sessionId": {
-            "type": "string"
-          },
-          "tools": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": {},
-              "propertyNames": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      },
       "ComposioToolkit": {
         "type": "object",
         "required": [
@@ -2367,6 +2374,14 @@
           }
         }
       },
+      "DiffLineKind": {
+        "type": "string",
+        "enum": [
+          "context",
+          "added",
+          "removed"
+        ]
+      },
       "DirEntry": {
         "type": "object",
         "required": [
@@ -2434,6 +2449,67 @@
           },
           "viewerKind": {
             "$ref": "#/components/schemas/ViewerKind"
+          }
+        }
+      },
+      "FileDiffLine": {
+        "type": "object",
+        "required": [
+          "kind",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DiffLineKind"
+          },
+          "newLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "oldLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "FileDiffResponse": {
+        "type": "object",
+        "required": [
+          "path",
+          "linesAdded",
+          "linesRemoved",
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileDiffLine"
+            }
+          },
+          "linesAdded": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "linesRemoved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
           }
         }
       },
@@ -2552,6 +2628,43 @@
           "ok",
           "draining"
         ]
+      },
+      "IntegrationExecuteRequest": {
+        "type": "object",
+        "required": [
+          "toolName"
+        ],
+        "properties": {
+          "arguments": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "toolName": {
+            "type": "string"
+          }
+        }
+      },
+      "IntegrationExecuteResponse": {
+        "type": "object",
+        "required": [
+          "successful",
+          "data"
+        ],
+        "properties": {
+          "data": {},
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "successful": {
+            "type": "boolean"
+          }
+        }
       },
       "Interaction": {
         "allOf": [
@@ -3068,6 +3181,17 @@
           }
         ]
       },
+      "TerminalTicketResponse": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
       "ThinkingLevel": {
         "type": "string",
         "enum": [
@@ -3431,6 +3555,22 @@
               "string",
               "null"
             ]
+          },
+          "linesAdded": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "linesRemoved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           },
           "opensArtifact": {
             "type": "boolean"

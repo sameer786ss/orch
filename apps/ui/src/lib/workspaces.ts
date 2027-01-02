@@ -13,22 +13,86 @@ import { registerAuthResetHandler } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import * as Sentry from "@sentry/react";
-import { api, errorMessage } from "./transport";
+import { apiForWorkspace, cloudApi, errorMessage, isCloudWorkspaceUri } from "./transport";
 
 export function isDefaultWorkspace(workspaceUri?: string | null): boolean {
-  return !workspaceUri || workspaceUri === runtime.defaultScratchPath;
+  if (!workspaceUri) return true;
+  const c = getClientConstants();
+  return workspaceUri === c.localDefaultWorkspace || workspaceUri === c.cloudDefaultWorkspace;
+}
+
+export function defaultWorkspaceLabelFor(workspaceUri?: string | null): string {
+  const c = getClientConstants();
+  if (!runtime.supportsLocal) return c.defaultWorkspaceLabel;
+  return isCloudWorkspaceUri(workspaceUri) ? "Default (Cloud)" : "Default (Local)";
 }
 
 export function workspaceDisplayName(
   workspaceUri?: string | null,
   workspaceLabel?: string | null,
 ): string {
-  if (workspaceLabel?.trim()) return workspaceLabel.trim();
-  if (!workspaceUri || workspaceUri === runtime.defaultScratchPath) {
-    return getClientConstants().defaultWorkspaceLabel;
+  if (isDefaultWorkspace(workspaceUri)) {
+    return defaultWorkspaceLabelFor(workspaceUri);
   }
-  const clean = workspaceUri.replace(/\/+$/, "");
+  if (workspaceLabel?.trim()) return workspaceLabel.trim();
+  const clean = (workspaceUri ?? "").replace(/\/+$/, "");
   return clean.split("/").pop() || clean;
+}
+
+function mergeThreads(lists: ThreadSummaryDto[][]): ThreadSummaryDto[] {
+  const byId = new Map<string, ThreadSummaryDto>();
+  for (const list of lists) {
+    for (const thread of list) {
+      byId.set(thread.id, thread);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+function mergeWorkspaces(lists: WorkspaceRefDto[][]): WorkspaceRefDto[] {
+  const byUri = new Map<string, WorkspaceRefDto>();
+  for (const list of lists) {
+    for (const ws of list) {
+      byUri.set(ws.workspaceUri, ws);
+    }
+  }
+  return Array.from(byUri.values()).sort((a, b) => Date.parse(b.lastUsedAt) - Date.parse(a.lastUsedAt));
+}
+
+export async function fetchMergedBootstrap(): Promise<BootstrapResponseDto> {
+  if (!runtime.localApi) {
+    const { data, error } = await cloudApi.GET("/v1/bootstrap");
+    if (error || !data) {
+      throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
+    }
+    return data;
+  }
+
+  const [localRes, cloudRes] = await Promise.allSettled([
+    runtime.localApi.GET("/v1/bootstrap"),
+    cloudApi.GET("/v1/bootstrap"),
+  ]);
+
+  const localData =
+    localRes.status === "fulfilled" && !localRes.value.error ? localRes.value.data : undefined;
+  const cloudData =
+    cloudRes.status === "fulfilled" && !cloudRes.value.error ? cloudRes.value.data : undefined;
+
+  if (!localData && !cloudData) {
+    const err =
+      (localRes.status === "fulfilled" ? localRes.value.error : localRes.reason) ??
+      (cloudRes.status === "fulfilled" ? cloudRes.value.error : cloudRes.reason) ??
+      "Failed to bootstrap workspace";
+    throw new Error(errorMessage(err));
+  }
+
+  const primary = (localData ?? cloudData)!;
+  return {
+    ...primary,
+    vapidPublicKey: cloudData?.vapidPublicKey ?? localData?.vapidPublicKey ?? null,
+    threads: mergeThreads([localData?.threads ?? [], cloudData?.threads ?? []]),
+    workspaces: mergeWorkspaces([localData?.workspaces ?? [], cloudData?.workspaces ?? []]),
+  };
 }
 
 interface WorkspaceSelectionState {
@@ -48,7 +112,7 @@ export const useWorkspaceSelection = create(
 
     setSelectedWorkspace: (ws) => {
       set((s) => {
-        if (!ws || isDefaultWorkspace(ws.workspaceUri)) {
+        if (!ws) {
           s.selectedWorkspaceUri = null;
           s.selectedWorkspaceLabel = null;
         } else {
@@ -92,10 +156,7 @@ export function useBootstrapQuery() {
   return useQuery<BootstrapResponseDto>({
     queryKey: queryKeys.bootstrap,
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/bootstrap");
-      if (error || !data) {
-        throw new Error(errorMessage(error ?? "Failed to bootstrap workspace"));
-      }
+      const data = await fetchMergedBootstrap();
       queryClient.setQueryData(queryKeys.threads, data.threads);
       queryClient.setQueryData(queryKeys.workspaces, data.workspaces);
       return data;
@@ -110,7 +171,7 @@ export function useBudgetQuery() {
   return useQuery<BudgetStatusDto>({
     queryKey: queryKeys.budget,
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/budget");
+      const { data, error } = await cloudApi.GET("/v1/budget");
       if (error || !data) {
         throw new Error(errorMessage(error ?? "Failed to load budget"));
       }
@@ -126,11 +187,25 @@ export function useThreadsQuery() {
   return useQuery<ThreadSummaryDto[]>({
     queryKey: queryKeys.threads,
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/threads");
-      if (error || !data) {
-        throw new Error(errorMessage(error ?? "Failed to load threads"));
+      if (!runtime.localApi) {
+        const { data, error } = await cloudApi.GET("/v1/threads");
+        if (error || !data) {
+          throw new Error(errorMessage(error ?? "Failed to load threads"));
+        }
+        return data;
       }
-      return data;
+      const [localRes, cloudRes] = await Promise.allSettled([
+        runtime.localApi.GET("/v1/threads"),
+        cloudApi.GET("/v1/threads"),
+      ]);
+      const localThreads =
+        localRes.status === "fulfilled" && !localRes.value.error ? localRes.value.data : undefined;
+      const cloudThreads =
+        cloudRes.status === "fulfilled" && !cloudRes.value.error ? cloudRes.value.data : undefined;
+      if (!localThreads && !cloudThreads) {
+        throw new Error("Failed to load threads");
+      }
+      return mergeThreads([localThreads ?? [], cloudThreads ?? []]);
     },
     enabled: authStatus === "signedIn",
     staleTime: 15_000,
@@ -142,11 +217,25 @@ export function useWorkspacesQuery() {
   return useQuery<WorkspaceRefDto[]>({
     queryKey: queryKeys.workspaces,
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/workspaces");
-      if (error || !data) {
-        throw new Error(errorMessage(error ?? "Failed to load workspaces"));
+      if (!runtime.localApi) {
+        const { data, error } = await cloudApi.GET("/v1/workspaces");
+        if (error || !data) {
+          throw new Error(errorMessage(error ?? "Failed to load workspaces"));
+        }
+        return data;
       }
-      return data;
+      const [localRes, cloudRes] = await Promise.allSettled([
+        runtime.localApi.GET("/v1/workspaces"),
+        cloudApi.GET("/v1/workspaces"),
+      ]);
+      const localWs =
+        localRes.status === "fulfilled" && !localRes.value.error ? localRes.value.data : undefined;
+      const cloudWs =
+        cloudRes.status === "fulfilled" && !cloudRes.value.error ? cloudRes.value.data : undefined;
+      if (!localWs && !cloudWs) {
+        throw new Error("Failed to load workspaces");
+      }
+      return mergeWorkspaces([localWs ?? [], cloudWs ?? []]);
     },
     enabled: authStatus === "signedIn",
     staleTime: 30_000,
@@ -160,7 +249,9 @@ export function useCurrentWorkspace() {
 
   const workspacePath = selectedUri ?? runtime.defaultScratchPath;
   const matched = workspaces.find((w) => w.workspaceUri === workspacePath) ?? null;
-  const label = matched?.label ?? selectedLabel ?? workspaceDisplayName(workspacePath);
+  const label = isDefaultWorkspace(workspacePath)
+    ? defaultWorkspaceLabelFor(workspacePath)
+    : (matched?.label ?? selectedLabel ?? workspaceDisplayName(workspacePath));
   const current: WorkspaceRefDto = matched ?? {
     workspaceUri: workspacePath,
     label,
@@ -181,7 +272,7 @@ export async function warmWorkspace(workspaceUri: string): Promise<void> {
   if (!workspaceUri) return;
   try {
     Sentry.addBreadcrumb({ category: "workspace", message: "warm workspace", data: { workspaceUri } });
-    await api.POST("/v1/workspaces/warm", { body: { workspaceUri } });
+    await apiForWorkspace(workspaceUri).POST("/v1/workspaces/warm", { body: { workspaceUri } });
   } catch (e) {
     Sentry.captureException(e, {
       level: "warning",
@@ -199,10 +290,11 @@ export async function selectWorkspace(
 }
 
 export async function pickAndOpenLocalWorkspace(): Promise<WorkspaceRefDto | null> {
+  if (!runtime.localApi) return null;
   const dir = await runtime.pickDirectory();
   if (!dir) return null;
   const label = workspaceDisplayName(dir);
-  const { data, error } = await api.POST("/v1/workspaces", {
+  const { data, error } = await runtime.localApi.POST("/v1/workspaces", {
     body: { label, workspaceUri: dir },
   });
   if (error || !data) {
@@ -229,7 +321,7 @@ export async function createCloudWorkspace(input: {
   repoUrl?: string;
   initGit?: boolean;
 }): Promise<WorkspaceRefDto> {
-  const { data, error } = await api.POST("/v1/workspaces", {
+  const { data, error } = await cloudApi.POST("/v1/workspaces", {
     body: {
       label: input.label.trim(),
       repoUrl: input.repoUrl?.trim() || undefined,
@@ -255,7 +347,7 @@ export function applyWorkspaceDeleted(workspaceUri: string): void {
     (prev ?? []).filter((t) => t.workspaceUri !== workspaceUri),
   );
   queryClient.removeQueries({ queryKey: ["files", workspaceUri] });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.policies() });
   useWorkspaceSelection.setState((s) => {
     if (s.selectedWorkspaceUri === workspaceUri) {
       s.selectedWorkspaceUri = null;
@@ -265,7 +357,7 @@ export function applyWorkspaceDeleted(workspaceUri: string): void {
 }
 
 export async function deleteWorkspace(workspaceUri: string): Promise<void> {
-  const { error } = await api.DELETE("/v1/workspaces", {
+  const { error } = await apiForWorkspace(workspaceUri).DELETE("/v1/workspaces", {
     params: { query: { workspaceUri } },
   });
   if (error) {

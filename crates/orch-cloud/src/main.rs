@@ -1,11 +1,12 @@
 mod config;
 mod notify;
 
+use std::collections::HashMap;
 use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -13,8 +14,10 @@ use axum::extract::{Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
 use axum::response::Response;
-use axum::routing::get;
-use axum::{Extension, Router};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use orch_exec::{
@@ -30,11 +33,12 @@ use orch_protocol::{
     ALLOWED_CORS_ORIGINS, AuthUserDto, BudgetStatusDto, CLOUD_DEFAULT_WORKSPACE, CLOUD_WORKSPACE_PREFIX,
     CLOUD_WORKSPACE_ROOT, InteractionDto, OPENROUTER_BASE_URL, ORCH_VERSION, OrchError, OrchResult,
     RegisterWorkspaceRequestDto, RunInfoDto, TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS,
-    TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, ThreadStatusDto, UserEventPayload,
-    WorkspaceRefDto, error_codes, new_id,
+    TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto, TerminalTicketResponseDto,
+    ThreadStatusDto, UserEventPayload, WorkspaceRefDto, error_codes, new_id,
 };
 use orch_storage::{Storage, StoredThreadRecord, UpsertWorkspaceInput};
 use serde::Deserialize;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{CloudConfig, SENTRY_ENVIRONMENT, load_cloud_config};
@@ -42,6 +46,7 @@ use crate::notify::{notify_systemd, spawn_watchdog};
 
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 const WS_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+const WS_TICKET_TTL: Duration = Duration::from_secs(30);
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const RUN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -141,6 +146,7 @@ struct CloudHost {
     harness: Arc<CloudHarness>,
     services: CloudServices,
     auth: CloudAuthService,
+    terminal_tickets: Mutex<HashMap<String, (AuthUserDto, Instant)>>,
     shutdown: CancellationToken,
 }
 
@@ -175,10 +181,22 @@ impl OrchHttpHost for CloudHost {
                 .map_err(|_| OrchError::unauthenticated("Malformed Authorization header"))?;
             return self.auth.verify_bearer_token(raw).await;
         }
-        match session_cookie(&parts.headers) {
-            Some(cookie) => self.auth.verify_session_cookie(cookie).await,
-            None => Err(OrchError::unauthenticated("Sign in required")),
+        if let Some(cookie) = session_cookie(&parts.headers) {
+            return self.auth.verify_session_cookie(cookie).await;
         }
+        if parts.uri.path() == "/v1/terminal/ws"
+            && let Some(query) = parts.uri.query()
+            && let Some((_, ticket)) =
+                url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "ticket")
+        {
+            let now = Instant::now();
+            let mut map = self.terminal_tickets.lock().await;
+            map.retain(|_, (_, exp)| *exp > now);
+            if let Some((user, _)) = map.remove(ticket.as_ref()) {
+                return Ok(user);
+            }
+        }
+        Err(OrchError::unauthenticated("Sign in required"))
     }
 
     fn verify_action_token(&self, interaction_id: &str, token: &str) -> Option<String> {
@@ -259,6 +277,21 @@ struct TerminalQuery {
     rows: Option<u16>,
 }
 
+async fn create_terminal_ticket(
+    State(host): State<Arc<CloudHost>>,
+    Extension(user): Extension<AuthUserDto>,
+) -> OrchResult<Json<TerminalTicketResponseDto>> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| OrchError::internal(format!("Failed to generate terminal ticket: {e}")))?;
+    let ticket = URL_SAFE_NO_PAD.encode(bytes);
+    let now = Instant::now();
+    let mut map = host.terminal_tickets.lock().await;
+    map.retain(|_, (_, exp)| *exp > now);
+    map.insert(ticket.clone(), (user, now + WS_TICKET_TTL));
+    Ok(Json(TerminalTicketResponseDto { ticket }))
+}
+
 async fn terminal_ws(
     State(host): State<Arc<CloudHost>>,
     Extension(user): Extension<AuthUserDto>,
@@ -267,7 +300,10 @@ async fn terminal_ws(
     ws: WebSocketUpgrade,
 ) -> OrchResult<Response> {
     if let Some(origin) = headers.get(header::ORIGIN)
-        && !origin.to_str().is_ok_and(|o| ALLOWED_CORS_ORIGINS.contains(&o))
+        && !origin.to_str().is_ok_and(|o| {
+            ALLOWED_CORS_ORIGINS.contains(&o)
+                || (cfg!(debug_assertions) && o == "http://localhost:1420")
+        })
     {
         return Err(OrchError::forbidden("Origin not allowed", error_codes::FORBIDDEN));
     }
@@ -438,15 +474,21 @@ async fn run(config: CloudConfig) -> OrchResult<()> {
         harness: Arc::clone(&harness),
         services,
         auth: auth.clone(),
+        terminal_tickets: Mutex::new(HashMap::new()),
         shutdown: shutdown.clone(),
     });
     let gateway_state = GatewayModuleState { auth, gateways, push };
     let terminal = Router::new()
+        .route("/v1/terminal/ticket", post(create_terminal_ticket))
         .route("/v1/terminal/ws", get(terminal_ws))
         .with_state(Arc::clone(&host));
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    let mut origins: Vec<&str> = ALLOWED_CORS_ORIGINS.to_vec();
+    #[cfg(debug_assertions)]
+    origins.push("http://localhost:1420");
     let app = create_orch_http_router(
         host,
-        ALLOWED_CORS_ORIGINS,
+        &origins,
         gateway_public_router(gateway_state.clone()),
         gateway_authed_router(gateway_state).merge(terminal),
     );

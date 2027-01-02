@@ -3,6 +3,7 @@ import {
   type AttachmentInputDto,
   type DirEntryDto,
   type FileContentResponseDto,
+  type FileDiffResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@orch/api-client/core";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
-import { api, errorMessage } from "./transport";
+import { apiForWorkspace, errorMessage } from "./transport";
 import { getActiveWorkspacePath, useCurrentWorkspace } from "./workspaces";
 
 async function fetchWorkspaceFileIndex(
@@ -23,7 +24,7 @@ async function fetchWorkspaceFileIndex(
   return queryClient.fetchQuery({
     queryKey: queryKeys.fileIndex(workspaceUri),
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/files", {
+      const { data, error } = await apiForWorkspace(workspaceUri).GET("/v1/files", {
         params: { query: { workspaceUri } },
       });
       if (error || !data) {
@@ -57,7 +58,7 @@ export async function listWorkspaceFiles(
     return localHits;
   }
 
-  const { data, error } = await api.GET("/v1/files/search", {
+  const { data, error } = await apiForWorkspace(workspaceUri).GET("/v1/files/search", {
     params: { query: { workspaceUri, query: rawQuery } },
   });
   if (error || !data?.matches.length) return localHits;
@@ -81,7 +82,7 @@ export async function listWorkspaceDir(dir = ""): Promise<FileListResponseDto> {
   return queryClient.fetchQuery({
     queryKey: queryKeys.fileDir(workspaceUri, reqDir),
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/files", {
+      const { data, error } = await apiForWorkspace(workspaceUri).GET("/v1/files", {
         params: { query: { workspaceUri, dir: reqDir } },
       });
       if (error || !data) {
@@ -97,7 +98,7 @@ async function fetchTextFile(
   workspaceUri: string,
   path: string,
 ): Promise<FileContentResponseDto> {
-  const { data, error } = await api.GET("/v1/files/content", {
+  const { data, error } = await apiForWorkspace(workspaceUri).GET("/v1/files/content", {
     params: { query: { workspaceUri, path } },
   });
   if (error || !data || typeof data === "string") {
@@ -112,6 +113,37 @@ export function useFileContentQuery(path: string, enabled = true) {
     queryKey: queryKeys.fileContent(workspacePath, path),
     queryFn: () => fetchTextFile(workspacePath, path),
     enabled: enabled && Boolean(path),
+  });
+}
+
+async function fetchThreadFileDiff(
+  workspaceUri: string,
+  threadId: string,
+  path: string,
+): Promise<FileDiffResponseDto | null> {
+  const { data, error, response } = await apiForWorkspace(workspaceUri).GET("/v1/threads/{id}/diff", {
+    params: { path: { id: threadId }, query: { path } },
+  });
+  if (response.status === 404) {
+    return null;
+  }
+  if (error || !data) {
+    throw new Error(errorMessage(error ?? "Failed to load file diff"));
+  }
+  return data;
+}
+
+export function useFileDiffQuery(
+  threadId: string | null,
+  path: string,
+  enabled = true,
+) {
+  const { workspacePath } = useCurrentWorkspace();
+  return useQuery({
+    queryKey: queryKeys.fileDiff(workspacePath, threadId ?? "", path),
+    queryFn: () => fetchThreadFileDiff(workspacePath, threadId!, path),
+    enabled: enabled && Boolean(threadId) && Boolean(path),
+    retry: false,
   });
 }
 
@@ -239,7 +271,7 @@ export async function readBinaryFile(path: string): Promise<ArrayBuffer> {
   return queryClient.fetchQuery({
     queryKey: queryKeys.fileBinary(workspaceUri, path),
     queryFn: async () => {
-      const blob = await readRawFileBlob(api, { workspaceUri, path });
+      const blob = await readRawFileBlob(apiForWorkspace(workspaceUri), { workspaceUri, path });
       return blob.arrayBuffer();
     },
     staleTime: 30_000,

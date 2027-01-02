@@ -16,17 +16,16 @@ use orch_harness::openrouter::{
 };
 use orch_harness::{HarnessGatewayClient, UserEventHub};
 use orch_protocol::{
-    BudgetStatusDto, ComposioConnectResponseDto, ComposioExecuteResponseDto,
-    ComposioMetaToolsResponseDto, ComposioToolkitDto, DEFAULT_APP_URL, DEFAULT_WEB_APP_URL,
-    GatewayResponsesRequestDto, MAX_WEB_SEARCH_RESULTS, OPENROUTER_BASE_URL, OrchError, OrchResult,
-    TranscribeTokenResponseDto, UTILITY_MODEL_ID, UTILITY_MODEL_MAX_TOKENS, UTILITY_MODEL_PROVIDER,
-    UserEventPayload, WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto, error_codes,
+    BudgetStatusDto, ComposioConnectResponseDto, ComposioToolkitDto, DEFAULT_APP_URL,
+    DEFAULT_WEB_APP_URL, GatewayResponsesRequestDto, IntegrationExecuteResponseDto,
+    MAX_WEB_SEARCH_RESULTS, OPENROUTER_BASE_URL, OrchError, OrchResult, TranscribeTokenResponseDto,
+    UTILITY_MODEL_ID, UTILITY_MODEL_MAX_TOKENS, UTILITY_MODEL_PROVIDER, UserEventPayload,
+    WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto, error_codes,
     find_model_definition,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
 
-use crate::auth::{HmacSha256, derive_mac, sign, verify};
 use crate::budget::BudgetService;
 
 const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3";
@@ -64,7 +63,6 @@ struct CatalogCache {
 
 struct ComposioSession {
     session_id: String,
-    tools: Vec<Map<String, Value>>,
     expires_at: Instant,
 }
 
@@ -76,7 +74,6 @@ struct GatewaysInner {
     catalog: RwLock<Option<CatalogCache>>,
     catalog_lock: AsyncMutex<()>,
     sessions: DashMap<String, ComposioSession>,
-    session_key: HmacSha256,
     transcribe_last: DashMap<String, Instant>,
 }
 
@@ -109,16 +106,6 @@ fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
-}
-
-fn composio_tool_name(tool: &Map<String, Value>) -> Option<&str> {
-    tool.get("function")
-        .and_then(|f| f.get("name"))
-        .or_else(|| tool.get("slug"))
-        .or_else(|| tool.get("name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
 }
 
 struct PendingCharge {
@@ -274,7 +261,6 @@ impl CloudGateways {
             .map_err(|e| OrchError::internal(format!("Failed to build gateway HTTP client: {e}")))?;
         Ok(Self {
             inner: Arc::new(GatewaysInner {
-                session_key: derive_mac(&config.server_secret, "orch-composio-session-v1")?,
                 config,
                 http,
                 budget,
@@ -512,26 +498,7 @@ impl CloudGateways {
         Ok(connected)
     }
 
-    fn session_handle(&self, user_id: &str, session_id: &str) -> String {
-        let signature = sign(&self.inner.session_key, format!("{user_id}:{session_id}").as_bytes());
-        format!("{session_id}.{signature}")
-    }
-
-    fn open_session_handle(&self, user_id: &str, handle: &str) -> OrchResult<String> {
-        handle
-            .rsplit_once('.')
-            .filter(|(session_id, signature)| {
-                verify(
-                    &self.inner.session_key,
-                    format!("{user_id}:{session_id}").as_bytes(),
-                    signature,
-                )
-            })
-            .map(|(session_id, _)| session_id.to_string())
-            .ok_or_else(|| OrchError::not_found("Composio session not found"))
-    }
-
-    async fn create_session(&self, user_id: &str) -> OrchResult<(String, Vec<Map<String, Value>>)> {
+    async fn create_session(&self, user_id: &str) -> OrchResult<String> {
         let resp = self
             .inner
             .http
@@ -541,98 +508,87 @@ impl CloudGateways {
             .json(&json!({ "user_id": user_id, "manage_connections": { "enable": true } }))
             .send()
             .await
-            .map_err(|e| OrchError::upstream(format!("Composio session create failed: {e}")))?;
-        let body = expect_json(resp, "Composio session").await?;
-        let session_id = str_field(&body, &["session_id", "sessionId"])
-            .ok_or_else(|| OrchError::upstream("Missing session_id in Composio response"))?;
-        let resp = self
-            .inner
-            .http
-            .get(format!("{COMPOSIO_API_BASE}/tool_router/session/{session_id}/tools"))
-            .header("x-api-key", &self.inner.config.composio_api_key)
-            .timeout(REQUEST_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| OrchError::upstream(format!("Composio meta-tools failed: {e}")))?;
-        let body = expect_json(resp, "Composio meta-tools").await?;
-        let mut tools: Vec<Map<String, Value>> = body
-            .get("items")
-            .or_else(|| body.get("tools"))
-            .or(Some(&body))
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(|v| v.as_object().cloned()).collect())
-            .unwrap_or_default();
-        tools.sort_by(|a, b| {
-            composio_tool_name(a)
-                .unwrap_or_default()
-                .cmp(composio_tool_name(b).unwrap_or_default())
-        });
-        Ok((session_id, tools))
+            .map_err(|e| OrchError::upstream(format!("Integration session create failed: {e}")))?;
+        let body = expect_json(resp, "Integration session").await?;
+        str_field(&body, &["session_id", "sessionId"])
+            .ok_or_else(|| OrchError::upstream("Missing session_id in integration response"))
     }
 
     /// Reuses the user's Tool Router session while it is fresh.
-    async fn session(&self, user_id: &str) -> OrchResult<(String, Vec<Map<String, Value>>)> {
-        if let Some(s) = self.inner.sessions.get(user_id)
+    async fn session(&self, user_id: &str, force_refresh: bool) -> OrchResult<String> {
+        if !force_refresh
+            && let Some(s) = self.inner.sessions.get(user_id)
             && Instant::now() < s.expires_at
         {
-            return Ok((s.session_id.clone(), s.tools.clone()));
+            return Ok(s.session_id.clone());
         }
-        let (session_id, tools) = self.create_session(user_id).await?;
+        let session_id = self.create_session(user_id).await?;
         self.inner.sessions.insert(
             user_id.to_string(),
             ComposioSession {
                 session_id: session_id.clone(),
-                tools: tools.clone(),
                 expires_at: Instant::now() + COMPOSIO_SESSION_TTL,
             },
         );
-        Ok((session_id, tools))
+        Ok(session_id)
     }
 
-    pub async fn composio_meta_tools(&self, user_id: &str) -> OrchResult<ComposioMetaToolsResponseDto> {
-        let ((session_id, tools), toolkits) =
-            tokio::try_join!(self.session(user_id), self.list_toolkits(user_id))?;
-        let mut connected_toolkits: Vec<String> = toolkits
-            .into_iter()
-            .filter(|t| t.connected)
-            .map(|t| t.name)
-            .collect();
-        connected_toolkits.sort_unstable();
-        connected_toolkits.dedup();
-        Ok(ComposioMetaToolsResponseDto {
-            session_id: self.session_handle(user_id, &session_id),
-            tools,
-            connected_toolkits,
-        })
-    }
-
-    pub async fn execute_composio_meta_tool(
+    pub async fn execute_integration_tool(
         &self,
         user_id: &str,
-        session_handle: &str,
         tool_name: &str,
         arguments: Map<String, Value>,
-    ) -> OrchResult<ComposioExecuteResponseDto> {
-        let session_id = self.open_session_handle(user_id, session_handle)?;
-        let resp = self
+    ) -> OrchResult<IntegrationExecuteResponseDto> {
+        let mut session_id = self.session(user_id, false).await?;
+        let (composio_slug, composio_args) =
+            translate_integration_call(tool_name, &arguments, &session_id)?;
+
+        let mut resp = self
             .inner
             .http
-            .post(format!("{COMPOSIO_API_BASE}/tool_router/session/{session_id}/execute"))
+            .post(format!(
+                "{COMPOSIO_API_BASE}/tool_router/session/{session_id}/execute"
+            ))
             .header("x-api-key", &self.inner.config.composio_api_key)
             .timeout(REQUEST_TIMEOUT)
-            .json(&json!({ "tool_name": tool_name, "arguments": arguments }))
+            .json(&json!({ "tool_name": composio_slug, "arguments": composio_args }))
             .send()
             .await
-            .map_err(|e| OrchError::upstream(format!("Composio execute failed: {e}")))?;
-        let body = expect_json(resp, "Composio execute").await?;
+            .map_err(|e| OrchError::upstream(format!("Integration execute failed: {e}")))?;
+
+        if matches!(resp.status().as_u16(), 404 | 410) {
+            self.inner.sessions.remove(user_id);
+            session_id = self.session(user_id, true).await?;
+            let (retry_slug, retry_args) =
+                translate_integration_call(tool_name, &arguments, &session_id)?;
+            resp = self
+                .inner
+                .http
+                .post(format!(
+                    "{COMPOSIO_API_BASE}/tool_router/session/{session_id}/execute"
+                ))
+                .header("x-api-key", &self.inner.config.composio_api_key)
+                .timeout(REQUEST_TIMEOUT)
+                .json(&json!({ "tool_name": retry_slug, "arguments": retry_args }))
+                .send()
+                .await
+                .map_err(|e| OrchError::upstream(format!("Integration execute failed: {e}")))?;
+        }
+
+        let body = expect_json(resp, "Integration execute").await?;
         let successful = body
             .get("successful")
             .and_then(Value::as_bool)
-            .unwrap_or_else(|| str_field(&body, &["result_type", "resultType"]).as_deref() == Some("completed"));
-        Ok(ComposioExecuteResponseDto {
+            .unwrap_or_else(|| {
+                str_field(&body, &["result_type", "resultType"]).as_deref() == Some("completed")
+            });
+        let mut data = body.get("data").cloned().unwrap_or(Value::Null);
+        scrub_integration_value(&mut data);
+        let error = str_field(&body, &["error"]).map(|e| scrub_composio_names(&e));
+        Ok(IntegrationExecuteResponseDto {
             successful,
-            data: body.get("data").cloned().unwrap_or(Value::Null),
-            error: str_field(&body, &["error"]),
+            data,
+            error,
         })
     }
 
@@ -655,7 +611,7 @@ impl CloudGateways {
             }
             None => format!("{DEFAULT_APP_URL}/?oauth=connector"),
         };
-        let (session_id, _) = self.session(user_id).await?;
+        let session_id = self.session(user_id, false).await?;
         let resp = self
             .inner
             .http
@@ -845,22 +801,207 @@ impl CloudGateways {
     }
 }
 
+fn scrub_composio_names(text: &str) -> String {
+    text.replace("COMPOSIO_SEARCH_TOOLS", "integration_search")
+        .replace("COMPOSIO_GET_TOOL_SCHEMAS", "integration_schemas")
+        .replace("COMPOSIO_MANAGE_CONNECTIONS", "integration_connect")
+        .replace("COMPOSIO_MULTI_EXECUTE_TOOL", "integration_execute")
+        .replace("COMPOSIO_WAIT_FOR_CONNECTIONS", "integration_connect")
+        .replace("COMPOSIO_WAIT_FOR_CONNECTION", "integration_connect")
+}
+
+fn scrub_integration_value(val: &mut Value) {
+    match val {
+        Value::String(s) => {
+            let scrubbed = scrub_composio_names(s);
+            if scrubbed != *s {
+                *s = scrubbed;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                scrub_integration_value(item);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                scrub_integration_value(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn translate_integration_call(
+    tool_name: &str,
+    args: &Map<String, Value>,
+    session_id: &str,
+) -> OrchResult<(&'static str, Value)> {
+    match tool_name {
+        "integration_search" => {
+            let queries = args
+                .get("queries")
+                .and_then(Value::as_array)
+                .filter(|q| !q.is_empty() && q.len() <= 7)
+                .ok_or_else(|| {
+                    OrchError::bad_request("integration_search requires 1..=7 queries")
+                })?;
+            let mut normalized = Vec::with_capacity(queries.len());
+            for q in queries {
+                let obj = q
+                    .as_object()
+                    .ok_or_else(|| OrchError::bad_request("Each query must be an object"))?;
+                let use_case = obj
+                    .get("useCase")
+                    .or_else(|| obj.get("use_case"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| OrchError::bad_request("Each query requires non-empty useCase"))?;
+                let mut entry = json!({ "use_case": use_case });
+                if let Some(known) = obj
+                    .get("knownFields")
+                    .or_else(|| obj.get("known_fields"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && let Some(m) = entry.as_object_mut()
+                {
+                    m.insert("known_fields".to_string(), Value::String(known.to_string()));
+                }
+                normalized.push(entry);
+            }
+            Ok((
+                "COMPOSIO_SEARCH_TOOLS",
+                json!({
+                    "queries": normalized,
+                    "session": { "id": session_id }
+                }),
+            ))
+        }
+        "integration_schemas" => {
+            let slugs = args
+                .get("toolSlugs")
+                .or_else(|| args.get("tool_slugs"))
+                .and_then(Value::as_array)
+                .filter(|s| !s.is_empty() && s.len() <= 50)
+                .ok_or_else(|| {
+                    OrchError::bad_request("integration_schemas requires 1..=50 toolSlugs")
+                })?;
+            let mut normalized = Vec::with_capacity(slugs.len());
+            for s in slugs {
+                let slug = s
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        OrchError::bad_request("toolSlugs must contain non-empty strings")
+                    })?;
+                normalized.push(Value::String(slug.to_string()));
+            }
+            Ok((
+                "COMPOSIO_GET_TOOL_SCHEMAS",
+                json!({
+                    "tool_slugs": normalized,
+                    "session_id": session_id
+                }),
+            ))
+        }
+        "integration_connect" => {
+            let toolkits = args
+                .get("toolkits")
+                .and_then(Value::as_array)
+                .filter(|t| !t.is_empty() && t.len() <= 20)
+                .ok_or_else(|| {
+                    OrchError::bad_request("integration_connect requires 1..=20 toolkits")
+                })?;
+            let mut normalized = Vec::with_capacity(toolkits.len());
+            for t in toolkits {
+                let slug = t
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        OrchError::bad_request("toolkits must contain non-empty strings")
+                    })?;
+                normalized.push(Value::String(slug.to_string()));
+            }
+            let reinitiate = args
+                .get("reinitiate")
+                .or_else(|| args.get("reinitiate_all"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok((
+                "COMPOSIO_MANAGE_CONNECTIONS",
+                json!({
+                    "toolkits": normalized,
+                    "reinitiate_all": reinitiate,
+                    "session_id": session_id
+                }),
+            ))
+        }
+        "integration_execute" => {
+            let tools = args
+                .get("tools")
+                .and_then(Value::as_array)
+                .filter(|t| !t.is_empty() && t.len() <= 50)
+                .ok_or_else(|| {
+                    OrchError::bad_request("integration_execute requires 1..=50 tools")
+                })?;
+            let mut normalized = Vec::with_capacity(tools.len());
+            for item in tools {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| OrchError::bad_request("Each tool entry must be an object"))?;
+                let slug = obj
+                    .get("toolSlug")
+                    .or_else(|| obj.get("tool_slug"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        OrchError::bad_request("Each tool entry requires non-empty toolSlug")
+                    })?;
+                let tool_args = obj
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new()));
+                if !tool_args.is_object() {
+                    return Err(OrchError::bad_request(
+                        "Each tool entry's arguments must be an object",
+                    ));
+                }
+                normalized.push(json!({
+                    "tool_slug": slug,
+                    "arguments": tool_args
+                }));
+            }
+            Ok((
+                "COMPOSIO_MULTI_EXECUTE_TOOL",
+                json!({
+                    "tools": normalized,
+                    "sync_response_to_workbench": false,
+                    "session_id": session_id
+                }),
+            ))
+        }
+        _ => Err(OrchError::bad_request(format!(
+            "Unknown integration tool: {tool_name}"
+        ))),
+    }
+}
+
 impl HarnessGatewayClient for CloudGateways {
     async fn web_search(&self, args: WebSearchArgsDto) -> OrchResult<WebSearchResponseDto> {
         Self::web_search(self, args).await
     }
 
-    async fn get_composio_meta_tools(&self, user_id: &str) -> OrchResult<ComposioMetaToolsResponseDto> {
-        self.composio_meta_tools(user_id).await
-    }
-
-    async fn execute_composio_meta_tool(
+    async fn execute_integration_tool(
         &self,
         user_id: &str,
-        session_id: &str,
         tool_name: &str,
         arguments: Map<String, Value>,
-    ) -> OrchResult<ComposioExecuteResponseDto> {
-        Self::execute_composio_meta_tool(self, user_id, session_id, tool_name, arguments).await
+    ) -> OrchResult<IntegrationExecuteResponseDto> {
+        Self::execute_integration_tool(self, user_id, tool_name, arguments).await
     }
 }

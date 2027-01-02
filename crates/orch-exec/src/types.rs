@@ -88,6 +88,19 @@ pub struct ReadFileBytesResult {
 pub struct WriteFileResult {
     pub path: String,
     pub bytes: usize,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+    pub previous_text: Option<String>,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EditFileResult {
+    pub path: String,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+    pub previous_text: String,
+    pub new_text: String,
 }
 
 /// Line-numbered excerpt of a text file.

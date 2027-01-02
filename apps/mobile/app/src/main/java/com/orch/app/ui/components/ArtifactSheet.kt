@@ -89,7 +89,11 @@ import kotlin.math.roundToInt
 private const val DefaultMime = "application/octet-stream"
 private const val CodeChunkLines = 40
 
-private enum class MarkdownMode(val label: String) { Preview("Preview"), Source("Source") }
+private enum class ArtifactViewMode(val label: String) {
+    Diff("Diff"),
+    Preview("Preview"),
+    Source("Source"),
+}
 
 private data class CodeChunk(
     val startLineNumber: Int,
@@ -152,7 +156,23 @@ fun ArtifactPanelContent(
         listOfNotNull(dir.ifEmpty { null }, sizeLabel).joinToString(" · ")
     }
     val textContent = ready?.content as? ArtifactContent.Text
-    var markdownMode by rememberSaveable(sourceKey) { mutableStateOf(MarkdownMode.Preview) }
+    val hasDiff = textContent?.diff != null
+    val modes = remember(hasDiff, textContent?.markdown) {
+        buildList {
+            if (hasDiff) add(ArtifactViewMode.Diff)
+            if (textContent?.markdown == true) add(ArtifactViewMode.Preview)
+            add(ArtifactViewMode.Source)
+        }
+    }
+    val defaultMode = when {
+        textContent?.preferDiff == true && hasDiff -> ArtifactViewMode.Diff
+        textContent?.markdown == true -> ArtifactViewMode.Preview
+        else -> ArtifactViewMode.Source
+    }
+    var viewMode by rememberSaveable(sourceKey, textContent?.preferDiff, hasDiff) {
+        mutableStateOf(defaultMode)
+    }
+    val activeMode = if (viewMode in modes) viewMode else defaultMode
     val mention = onMention?.takeIf { ready != null && isRemote }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -225,14 +245,40 @@ fun ArtifactPanelContent(
                 modifier = Modifier.padding(horizontal = OrchDimens.PageGutter, vertical = 4.dp)
             )
         }
-        if (textContent != null && textContent.markdown) {
-            OrchSegmentedControl(
-                options = MarkdownMode.entries,
-                selected = markdownMode,
-                label = { it.label },
-                onSelect = { markdownMode = it },
-                modifier = Modifier.padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 8.dp)
-            )
+        if (textContent != null && modes.size > 1) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = OrchDimens.PageGutter, end = OrchDimens.PageGutter, top = 2.dp, bottom = 8.dp),
+            ) {
+                OrchSegmentedControl(
+                    options = modes,
+                    selected = activeMode,
+                    label = { it.label },
+                    onSelect = { viewMode = it },
+                )
+                textContent.diff?.let { diff ->
+                    Spacer(Modifier.weight(1f))
+                    if (diff.linesAdded > 0) {
+                        Text(
+                            text = "+${diff.linesAdded}",
+                            style = OrchTextStyles.MetaTabular,
+                            color = OrchTheme.colors.success,
+                            maxLines = 1,
+                        )
+                    }
+                    if (diff.linesRemoved > 0) {
+                        Text(
+                            text = "-${diff.linesRemoved}",
+                            style = OrchTextStyles.MetaTabular,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
         if (textContent?.truncated == true) {
             OrchNotice(
@@ -266,8 +312,10 @@ fun ArtifactPanelContent(
                         onDownload = download
                     )
                     is ArtifactContent.Text -> when {
+                        activeMode == ArtifactViewMode.Diff && content.diff != null ->
+                            InlineDiffView(diff = content.diff, fileName = name, sourceKey = state.sourceKey)
                         content.text.isEmpty() -> OrchEmptyState(title = "This file is empty", glyph = Symbols.Description)
-                        content.markdown && markdownMode == MarkdownMode.Preview -> MarkdownPreview(content.text)
+                        content.markdown && activeMode == ArtifactViewMode.Preview -> MarkdownPreview(content.text)
                         else -> CodeView(content.text, name, state.sourceKey)
                     }
                     ArtifactContent.DownloadOnly -> DownloadPanel(fileName = name, saving = saving, onDownload = download)

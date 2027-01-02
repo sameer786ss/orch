@@ -6,9 +6,9 @@ use axum::{Json, Router};
 use orch_protocol::{
     AuthExchangeRequest, AuthExchangeResponseDto, AuthHandoffRequest, AuthHandoffResponse,
     AuthSessionResponseDto, AuthUserDto, ComposioConnectRequestDto, ComposioConnectResponseDto,
-    ComposioExecuteResponseDto, ComposioMetaExecuteRequestDto, ComposioMetaToolsResponseDto,
-    ComposioToolkitsResponseDto, GatewayResponsesRequestDto, OkResponseDto, OrchError, OrchResult,
-    PushRegisterRequestDto, TranscribeTokenResponseDto, WebSearchArgsDto, WebSearchResponseDto,
+    ComposioToolkitsResponseDto, GatewayResponsesRequestDto, IntegrationExecuteRequestDto,
+    IntegrationExecuteResponseDto, OkResponseDto, OrchError, OrchResult, PushRegisterRequestDto,
+    TranscribeTokenResponseDto, WebSearchArgsDto, WebSearchResponseDto,
 };
 
 use crate::auth::{CloudAuthService, SESSION_COOKIE_DOMAIN, SESSION_COOKIE_MAX_AGE_SECS, SESSION_COOKIE_NAME};
@@ -40,8 +40,7 @@ pub fn gateway_authed_router(state: GatewayModuleState) -> Router {
         .route("/v1/gateway/transcribe/token", post(transcribe_token))
         .route("/v1/gateway/web-search", post(web_search))
         .route("/v1/gateway/composio/toolkits", get(composio_toolkits))
-        .route("/v1/gateway/composio/meta-tools", post(composio_meta_tools))
-        .route("/v1/gateway/composio/meta-execute", post(composio_meta_execute))
+        .route("/v1/gateway/integrations/execute", post(integration_execute))
         .route("/v1/gateway/composio/connect", post(composio_connect))
         .route("/v1/gateway/composio/connections/{id}", delete(composio_disconnect))
         .route("/v1/gateway/responses", post(responses))
@@ -149,22 +148,15 @@ async fn composio_toolkits(
     Ok(Json(ComposioToolkitsResponseDto { toolkits }))
 }
 
-async fn composio_meta_tools(
+async fn integration_execute(
     State(state): State<GatewayModuleState>,
     Extension(user): Extension<AuthUserDto>,
-) -> OrchResult<Json<ComposioMetaToolsResponseDto>> {
-    Ok(Json(state.gateways.composio_meta_tools(&user.id).await?))
-}
-
-async fn composio_meta_execute(
-    State(state): State<GatewayModuleState>,
-    Extension(user): Extension<AuthUserDto>,
-    Json(body): Json<ComposioMetaExecuteRequestDto>,
-) -> OrchResult<Json<ComposioExecuteResponseDto>> {
+    Json(body): Json<IntegrationExecuteRequestDto>,
+) -> OrchResult<Json<IntegrationExecuteResponseDto>> {
     Ok(Json(
         state
             .gateways
-            .execute_composio_meta_tool(&user.id, &body.session_id, &body.tool_name, body.arguments)
+            .execute_integration_tool(&user.id, &body.tool_name, body.arguments)
             .await?,
     ))
 }

@@ -82,6 +82,8 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
         path={info.fullPath ?? ""}
         name={info.filename}
         lineRange={info.lineRange ?? undefined}
+        added={info.linesAdded ?? undefined}
+        removed={info.linesRemoved ?? undefined}
         interactive={info.opensArtifact}
       />
     );

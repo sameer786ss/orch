@@ -18,10 +18,12 @@ export function createWebRuntime(): AppRuntime {
 
   return {
     kind: "web",
-    target: "cloud",
+    supportsLocal: false,
     apiBaseUrl: DEFAULT_CLOUD_API_URL,
     fetch: (input, init) => globalThis.fetch(input, init),
     api: webSessionCloudApi,
+    localApi: null,
+    cloudApi: webSessionCloudApi,
     isMac:
       typeof navigator !== "undefined" &&
       /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent),

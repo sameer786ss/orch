@@ -12,7 +12,7 @@ pub use e2b::{
     CloudE2bConfig, CloudE2bManager, E2bExecDriver, E2bPtySession, E2bSandboxHandle, SandboxPin,
 };
 pub use local::{LocalExecDriver, LocalExecRegistry, init_local_git_repo, local_shell_description, user_shell};
-pub use shared::{format_dir_listing, validate_git_repo_url};
+pub use shared::{compute_inline_diff, compute_line_stats, format_dir_listing, validate_git_repo_url};
 pub use types::*;
 pub use watcher::{FilesChangedEmitFn, WatcherGuard, WorkspaceWatcherHub};
 
@@ -67,18 +67,9 @@ impl ExecBackend {
     pub async fn replace_file_content(
         &self,
         file_path: &str,
-        target: &str,
-        replacement: &str,
-    ) -> OrchResult<String> {
-        dispatch!(self, d => d.replace_file_content(file_path, target, replacement))
-    }
-
-    pub async fn multi_replace_file_content(
-        &self,
-        file_path: &str,
         edits: &[FileEditSpec],
-    ) -> OrchResult<String> {
-        dispatch!(self, d => d.multi_replace_file_content(file_path, edits))
+    ) -> OrchResult<EditFileResult> {
+        dispatch!(self, d => d.replace_file_content(file_path, edits))
     }
 
     pub async fn list_dir(

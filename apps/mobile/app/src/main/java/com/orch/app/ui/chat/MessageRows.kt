@@ -328,7 +328,12 @@ private fun WorkLine(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 files.take(MAX_FILE_CHIPS).forEach { file ->
-                    FileChip(name = file.name, onClick = { onOpenFile(file.path) })
+                    FileChip(
+                        name = file.name,
+                        added = file.added,
+                        removed = file.removed,
+                        onClick = { onOpenFile(file.path) }
+                    )
                 }
                 if (files.size > MAX_FILE_CHIPS) {
                     FileChip(name = "+${files.size - MAX_FILE_CHIPS}", showIcon = false, onClick = { onOpenWork(row) })
@@ -342,7 +347,9 @@ private fun WorkLine(
 internal fun FileChip(
     name: String,
     onClick: () -> Unit,
-    showIcon: Boolean = true
+    showIcon: Boolean = true,
+    added: Int = 0,
+    removed: Int = 0,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
@@ -366,6 +373,22 @@ internal fun FileChip(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 180.dp)
             )
+            if (added > 0) {
+                Text(
+                    text = "+$added",
+                    style = com.orch.app.ui.theme.OrchTextStyles.MetaTabular,
+                    color = com.orch.app.ui.theme.OrchTheme.colors.success,
+                    maxLines = 1,
+                )
+            }
+            if (removed > 0) {
+                Text(
+                    text = "-$removed",
+                    style = com.orch.app.ui.theme.OrchTextStyles.MetaTabular,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

@@ -2,7 +2,7 @@
 package com.orch.app.model
 
 val clientConstants = ClientConstants(
-    orchVersion = "2.0.0",
+    orchVersion = "2.0.2",
     compactionThresholdPct = 80L,
     attachmentLimits = ClientLimitsDto(
         maxAttachmentTotalBytes = 15728640L,

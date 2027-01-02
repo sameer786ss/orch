@@ -98,7 +98,6 @@ private val STATIC_EXT_MIMES = mapOf(
 private val WRITE_TOOL_NAMES = setOf(
     "write_file",
     "replace_file_content",
-    "multi_replace_file_content",
 )
 
 private val BUDGET_MONTH_FORMATTER = DateTimeFormatter.ofPattern("MMM d", Locale.US)

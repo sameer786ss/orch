@@ -1,7 +1,8 @@
 import { useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
 import { isRunActive, selectIsHome, useChatStore } from "../../lib/store";
-import { useCurrentWorkspace } from "../../lib/workspaces";
+import { isCloudWorkspaceUri } from "../../lib/transport";
+import { useCurrentWorkspace, workspaceDisplayName } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
@@ -16,17 +17,21 @@ function Crumb() {
   const threadId = useChatStore((s) => s.currentThreadId);
   const running = useChatStore((s) => isRunActive(s.activeRun));
   const requestDelete = useDeleteThread((s) => s.request);
-  const { label } = useCurrentWorkspace();
+  const { workspacePath, label } = useCurrentWorkspace();
 
   if (view === "integrations") return <span className="crumb-title" data-tauri-drag-region="">Integrations</span>;
   if (isHome) return <span className="crumb-title" data-tauri-drag-region="">New thread</span>;
   const title = thread?.title || "New conversation";
+  const activeUri = thread?.workspaceUri ?? workspacePath;
+  const activeLabel = thread
+    ? workspaceDisplayName(thread.workspaceUri, thread.workspaceLabel)
+    : label;
 
   return (
     <>
       <span className="crumb-ws" data-tauri-drag-region="">
-        <Icon name={runtime.target === "cloud" ? "cloud" : "folder"} />
-        <span className="truncate" data-tauri-drag-region="">{thread?.workspaceLabel ?? label}</span>
+        <Icon name={isCloudWorkspaceUri(activeUri) ? "cloud" : "folder"} />
+        <span className="truncate" data-tauri-drag-region="">{activeLabel}</span>
       </span>
       <span className="crumb-sep" data-tauri-drag-region="">/</span>
       <Menu>

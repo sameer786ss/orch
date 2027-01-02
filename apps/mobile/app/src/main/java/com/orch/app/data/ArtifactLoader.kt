@@ -1,5 +1,9 @@
 package com.orch.app.data
 
+import com.orch.app.model.FileDiffResponseDto
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.core.net.toUri
@@ -20,7 +24,13 @@ import java.util.UUID
 sealed interface ArtifactContent {
     data class Image(val file: File, val modifiedAt: Long = file.lastModified()) : ArtifactContent
     data class Pdf(val file: File, val modifiedAt: Long = file.lastModified()) : ArtifactContent
-    data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
+    data class Text(
+        val text: String,
+        val truncated: Boolean,
+        val markdown: Boolean,
+        val diff: FileDiffResponseDto? = null,
+        val preferDiff: Boolean = false,
+    ) : ArtifactContent
     data object DownloadOnly : ArtifactContent
 }
 
@@ -96,7 +106,12 @@ class ArtifactLoader(
         }
     }
 
-    suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
+    suspend fun load(
+        workspace: String,
+        path: String,
+        threadId: String? = null,
+        preferDiff: Boolean = false,
+    ): ArtifactState.Ready = withContext(Dispatchers.IO) {
         val name = artifactDisplayName(path)
         if (path.startsWith("content://")) {
             val rawUri = path.substringBefore("#name=").toUri()
@@ -120,7 +135,21 @@ class ArtifactLoader(
             )
         }
 
-        val textResp = core.api.readFileContent(normWorkspace, path)
+        val (textResp, diffResp) = coroutineScope {
+            val textDeferred = async { core.api.readFileContent(normWorkspace, path) }
+            val diffDeferred = threadId?.takeIf { it.isNotBlank() }?.let { tid ->
+                async {
+                    try {
+                        core.api.getThreadFileDiff(tid, path)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }
+            textDeferred.await() to diffDeferred?.await()
+        }
         val displayPath = textResp.path.ifBlank { path }
         val resolvedMime = textResp.mime.ifBlank { mime }
         if (textResp.viewerKind != ViewerKind.TEXT && textResp.viewerKind != ViewerKind.MARKDOWN) {
@@ -155,7 +184,9 @@ class ArtifactLoader(
             content = ArtifactContent.Text(
                 text = contentText,
                 truncated = textResp.truncated,
-                markdown = textResp.viewerKind == ViewerKind.MARKDOWN
+                markdown = textResp.viewerKind == ViewerKind.MARKDOWN,
+                diff = diffResp,
+                preferDiff = preferDiff && diffResp != null,
             ),
             sourceKey = path,
             workspace = normWorkspace

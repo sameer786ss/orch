@@ -232,6 +232,23 @@ impl From<ToolPolicyRow> for ToolPolicyDto {
     }
 }
 
+#[derive(FromRow)]
+struct FileBaselineRow {
+    path: String,
+    base_content: String,
+    latest_content: String,
+}
+
+impl From<FileBaselineRow> for StoredFileBaseline {
+    fn from(r: FileBaselineRow) -> Self {
+        Self {
+            path: r.path,
+            base_content: r.base_content,
+            latest_content: r.latest_content,
+        }
+    }
+}
+
 /// Persistent store shared by the cloud (PostgreSQL) and the desktop (SQLite WAL).
 #[derive(Debug, Clone)]
 pub struct Storage {
@@ -1035,5 +1052,55 @@ impl Storage {
         })
         .map_err(db_err)?;
         Ok(count > 0)
+    }
+
+    // Thread file baselines
+
+    pub async fn record_file_baseline(
+        &self,
+        thread_id: &str,
+        path: &str,
+        base_content: &str,
+        latest_content: &str,
+    ) -> OrchResult<()> {
+        let now = now_iso();
+        with_db!(&self.db, |pool, sql| {
+            sqlx::query(sql(
+                "INSERT INTO thread_file_baselines (thread_id, path, base_content, latest_content, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $5)
+                 ON CONFLICT (thread_id, path) DO UPDATE SET
+                     latest_content = excluded.latest_content,
+                     updated_at = excluded.updated_at",
+            ))
+            .bind(thread_id)
+            .bind(path)
+            .bind(base_content)
+            .bind(latest_content)
+            .bind(&now)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        })
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub async fn get_file_baseline(
+        &self,
+        thread_id: &str,
+        path: &str,
+    ) -> OrchResult<Option<StoredFileBaseline>> {
+        let row: Option<FileBaselineRow> = with_db!(&self.db, |pool, sql| {
+            sqlx::query_as(sql(
+                "SELECT path, base_content, latest_content FROM thread_file_baselines
+                 WHERE thread_id = $1 AND path = $2",
+            ))
+            .bind(thread_id)
+            .bind(path)
+            .fetch_optional(pool)
+            .await
+        })
+        .map_err(db_err)?;
+        Ok(row.map(Into::into))
     }
 }

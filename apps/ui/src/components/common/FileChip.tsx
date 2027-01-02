@@ -32,9 +32,11 @@ export function FileChip({
   const formattedRange = formatLineRange(lineRange);
   const clickable = interactive && Boolean(path);
 
+  const hasDiffStats = Boolean(added) || Boolean(removed);
+
   const activate = (event: SyntheticEvent) => {
     event.stopPropagation();
-    useArtifactsStore.getState().openFile(path);
+    useArtifactsStore.getState().openFile(path, hasDiffStats ? { preferDiff: true } : undefined);
   };
 
   const inner = (

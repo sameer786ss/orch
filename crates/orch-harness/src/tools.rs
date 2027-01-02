@@ -2,9 +2,9 @@ use std::future::Future;
 
 use orch_exec::{ExecBackend, FileEditSpec, ViewFileResult, format_dir_listing};
 use orch_protocol::{
-    AttachmentModality, ComposioExecuteResponseDto, ComposioMetaToolsResponseDto,
-    MAX_TOOL_DIR_ENTRIES, ModelModalitiesDto, OrchError, OrchResult, TaskStepDto, TaskStepStatus,
-    ThreadStatusDto, WebSearchArgsDto, WebSearchResponseDto,
+    AttachmentModality, IntegrationExecuteResponseDto, MAX_TOOL_DIR_ENTRIES, ModelModalitiesDto,
+    OrchError, OrchResult, TaskStepDto, TaskStepStatus, ThreadStatusDto, WebSearchArgsDto,
+    WebSearchResponseDto,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -20,19 +20,12 @@ pub trait HarnessGatewayClient: Send + Sync + 'static {
         args: WebSearchArgsDto,
     ) -> impl Future<Output = OrchResult<WebSearchResponseDto>> + Send;
 
-    /// Composio Tool Router session for the user, its meta-tools and connected toolkits.
-    fn get_composio_meta_tools(
+    fn execute_integration_tool(
         &self,
         user_id: &str,
-    ) -> impl Future<Output = OrchResult<ComposioMetaToolsResponseDto>> + Send;
-
-    fn execute_composio_meta_tool(
-        &self,
-        user_id: &str,
-        session_id: &str,
         tool_name: &str,
         arguments: Map<String, Value>,
-    ) -> impl Future<Output = OrchResult<ComposioExecuteResponseDto>> + Send;
+    ) -> impl Future<Output = OrchResult<IntegrationExecuteResponseDto>> + Send;
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,14 +48,6 @@ pub struct WriteFileArgs {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplaceFileContentArgs {
-    pub path: String,
-    pub target: String,
-    pub replacement: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MultiReplaceFileContentArgs {
     pub path: String,
     pub edits: Vec<FileEditSpec>,
 }
@@ -317,7 +302,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "write_file",
-            "Create a new file or completely overwrite an existing file atomically (automatically creates missing parent directories). Use this for brand-new files or full rewrites of small files. Never use write_file to make small edits to a large existing file—use replace_file_content or multi_replace_file_content instead so unrelated code and comments stay intact. Always inspect an existing path with view_file before overwriting it.",
+            "Create a new file or completely overwrite an existing file atomically (automatically creates missing parent directories). Use this for brand-new files or full rewrites of small files. Never use write_file to make small edits to a large existing file—use replace_file_content instead so unrelated code and comments stay intact. Always inspect an existing path with view_file before overwriting it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -336,30 +321,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
         ),
         fn_tool(
             "replace_file_content",
-            "Apply a single targeted, exact-match string replacement in an existing file. Preferred for localized edits. First inspect the file with view_file so target matches exact characters, indentation, newlines, and surrounding context verbatim. The target string must appear exactly once in the file; if zero or multiple matches exist, the edit fails—include more surrounding lines to make target unique, or use multi_replace_file_content for several disjoint regions.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Existing file path relative to the workspace root."
-                    },
-                    "target": {
-                        "type": "string",
-                        "description": "Exact, contiguous character sequence to replace; must occur exactly once in the file."
-                    },
-                    "replacement": {
-                        "type": "string",
-                        "description": "Complete drop-in replacement text preserving indentation and unrelated lines."
-                    }
-                },
-                "required": ["path", "target", "replacement"],
-                "additionalProperties": false
-            }),
-        ),
-        fn_tool(
-            "multi_replace_file_content",
-            "Atomically apply two or more non-overlapping exact-match edits to different regions of a single existing file in one operation. Prefer this over multiple sequential replace_file_content calls when updating imports and body sections or multiple functions in the same file. Every edit's target must match verbatim (whitespace included), occur uniquely once, and never overlap another edit's span; all edits are validated before writing.",
+            "Atomically apply one or more non-overlapping exact-match edits to an existing file in a single operation. Preferred for all localized or multi-region edits. First inspect the file with view_file so every target matches exact characters, indentation, newlines, and surrounding context verbatim. Each edit's target must occur uniquely once in the file and never overlap another edit's span; all edits are validated before writing.",
             json!({
                 "type": "object",
                 "properties": {
@@ -370,7 +332,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
                     "edits": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "Ordered list of non-overlapping exact replacements.",
+                        "description": "List of one or more non-overlapping exact replacements.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -380,7 +342,7 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
                                 },
                                 "replacement": {
                                     "type": "string",
-                                    "description": "Exact replacement text for this block."
+                                    "description": "Complete drop-in replacement text preserving indentation and unrelated lines."
                                 }
                             },
                             "required": ["target", "replacement"],
@@ -615,53 +577,124 @@ pub fn build_core_tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
+        fn_tool(
+            "integration_search",
+            "Discover available external app and SaaS integration actions (e.g. Gmail, Slack, GitHub, Notion, Google Workspace, Linear, Figma) and inspect live connection status and input schemas. Always call this before running an external integration action; split multi-step workflows into focused single-action queries.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "queries": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "description": "1 to 7 focused action discovery queries.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "useCase": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "Concise English description of the task including the app name when known (e.g. 'send an email via gmail')."
+                                },
+                                "knownFields": {
+                                    "type": "string",
+                                    "description": "Optional comma-separated key:value hints for known inputs (e.g. 'channel_name: general')."
+                                }
+                            },
+                            "required": ["useCase"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["queries"],
+                "additionalProperties": false
+            }),
+        ),
+        fn_tool(
+            "integration_schemas",
+            "Fetch complete input parameter schemas for specific integration action slugs returned by integration_search when full schemas were omitted.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "toolSlugs": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "items": { "type": "string", "minLength": 1 },
+                        "description": "Exact action slugs returned by integration_search (e.g. ['GMAIL_SEND_EMAIL'])."
+                    }
+                },
+                "required": ["toolSlugs"],
+                "additionalProperties": false
+            }),
+        ),
+        fn_tool(
+            "integration_connect",
+            "Check connection status or create an authentication link for one or more external app toolkits returned by integration_search. Present any returned redirect_url to the user to authorize, and wait until the connection is active before executing actions.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "toolkits": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "items": { "type": "string", "minLength": 1 },
+                        "description": "Exact lowercase toolkit slugs from integration_search (e.g. ['gmail', 'github'])."
+                    },
+                    "reinitiate": {
+                        "type": "boolean",
+                        "description": "Force generating a fresh authentication link even if already connected (default false)."
+                    }
+                },
+                "required": ["toolkits"],
+                "additionalProperties": false
+            }),
+        ),
+        fn_tool(
+            "integration_execute",
+            "Execute one or more independent external app integration actions in parallel using exact action slugs and schema-compliant arguments obtained from integration_search or integration_schemas. Confirm an active connection exists before calling.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tools": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "description": "Independent integration actions to execute in parallel.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "toolSlug": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "Exact action slug from integration_search (e.g. 'GMAIL_SEND_EMAIL')."
+                                },
+                                "arguments": {
+                                    "type": "object",
+                                    "description": "Arguments matching the action's input schema."
+                                }
+                            },
+                            "required": ["toolSlug", "arguments"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["tools"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
-/// Converts Composio meta-tools to OpenRouter Responses API function tools; returns `(name, definition)` pairs sorted deterministically.
 #[must_use]
-pub fn normalize_composio_tools(raw_tools: &[Map<String, Value>]) -> Vec<(String, Value)> {
-    let mut normalized: Vec<(String, Value)> = raw_tools
-        .iter()
-        .filter_map(|t| {
-            if t.get("type").and_then(Value::as_str) == Some("function")
-                && let Some(func) = t.get("function").and_then(Value::as_object)
-                && let Some(name) = func
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            {
-                let description = func
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or(name);
-                let params = func
-                    .get("parameters")
-                    .cloned()
-                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-                return Some((name.to_string(), fn_tool(name, description, params)));
-            }
-            let name = t
-                .get("slug")
-                .or_else(|| t.get("name"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())?;
-            let description = t
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or(name);
-            let params = t
-                .get("parameters")
-                .or_else(|| t.get("inputParameters"))
-                .cloned()
-                .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-            Some((name.to_string(), fn_tool(name, description, params)))
-        })
-        .collect();
-    normalized.sort_by(|a, b| a.0.cmp(&b.0));
-    normalized
+pub fn is_integration_tool_name(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "integration_search"
+            | "integration_schemas"
+            | "integration_connect"
+            | "integration_execute"
+    )
 }
 
 /// Parses a tool call's JSON arguments; the model must send a JSON object.
@@ -684,13 +717,37 @@ pub struct MediaAttachment {
     pub data_url: String,
 }
 
-/// Runs a workspace tool. Returns the tool result content and optional multimodal media for the model.
+pub struct FileChangeRecord {
+    pub path: String,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+    pub base_content: String,
+    pub new_content: String,
+}
+
+pub struct WorkspaceToolOutput {
+    pub content: Value,
+    pub media: Option<MediaAttachment>,
+    pub file_change: Option<FileChangeRecord>,
+}
+
+impl WorkspaceToolOutput {
+    fn plain(content: Value) -> Self {
+        Self {
+            content,
+            media: None,
+            file_change: None,
+        }
+    }
+}
+
+/// Runs a workspace tool. Returns the tool result content, optional multimodal media, and optional file diff record.
 pub async fn execute_workspace_tool(
     exec: &ExecBackend,
     tool_name: &str,
     args: &Map<String, Value>,
     modalities: ModelModalitiesDto,
-) -> OrchResult<(Value, Option<MediaAttachment>)> {
+) -> OrchResult<WorkspaceToolOutput> {
     match tool_name {
         "view_file" => {
             let a: ViewFileArgs = parse_args(tool_name, args)?;
@@ -712,24 +769,51 @@ pub async fn execute_workspace_tool(
                 }),
                 _ => None,
             };
-            Ok((serialize(&res)?, media))
+            Ok(WorkspaceToolOutput {
+                content: serialize(&res)?,
+                media,
+                file_change: None,
+            })
         }
         "write_file" => {
             let a: WriteFileArgs = parse_args(tool_name, args)?;
             let res = exec.write_file(&a.path, &a.content).await?;
-            Ok((json!({ "path": res.path, "bytes": res.bytes }), None))
+            Ok(WorkspaceToolOutput {
+                content: json!({
+                    "path": res.path,
+                    "bytes": res.bytes,
+                    "linesAdded": res.lines_added,
+                    "linesRemoved": res.lines_removed,
+                }),
+                media: None,
+                file_change: Some(FileChangeRecord {
+                    path: res.path,
+                    lines_added: res.lines_added,
+                    lines_removed: res.lines_removed,
+                    base_content: res.previous_text.unwrap_or_default(),
+                    new_content: res.new_text,
+                }),
+            })
         }
         "replace_file_content" => {
             let a: ReplaceFileContentArgs = parse_args(tool_name, args)?;
-            let path = exec
-                .replace_file_content(&a.path, &a.target, &a.replacement)
-                .await?;
-            Ok((json!({ "path": path }), None))
-        }
-        "multi_replace_file_content" => {
-            let a: MultiReplaceFileContentArgs = parse_args(tool_name, args)?;
-            let path = exec.multi_replace_file_content(&a.path, &a.edits).await?;
-            Ok((json!({ "path": path, "edits": a.edits.len() }), None))
+            let res = exec.replace_file_content(&a.path, &a.edits).await?;
+            Ok(WorkspaceToolOutput {
+                content: json!({
+                    "path": res.path,
+                    "edits": a.edits.len(),
+                    "linesAdded": res.lines_added,
+                    "linesRemoved": res.lines_removed,
+                }),
+                media: None,
+                file_change: Some(FileChangeRecord {
+                    path: res.path,
+                    lines_added: res.lines_added,
+                    lines_removed: res.lines_removed,
+                    base_content: res.previous_text,
+                    new_content: res.new_text,
+                }),
+            })
         }
         "list_dir" => {
             let a: ListDirArgs = parse_args(tool_name, args)?;
@@ -737,7 +821,10 @@ pub async fn execute_workspace_tool(
             let res = exec
                 .list_dir(a.path.as_deref(), depth, MAX_TOOL_DIR_ENTRIES)
                 .await?;
-            Ok((Value::String(format_dir_listing(&res.entries, res.truncated)), None))
+            Ok(WorkspaceToolOutput::plain(Value::String(format_dir_listing(
+                &res.entries,
+                res.truncated,
+            ))))
         }
         "search" => {
             let a: SearchArgs = parse_args(tool_name, args)?;
@@ -762,22 +849,22 @@ pub async fn execute_workspace_tool(
             if out.is_empty() {
                 out.push_str("No matches.\n");
             }
-            Ok((Value::String(out), None))
+            Ok(WorkspaceToolOutput::plain(Value::String(out)))
         }
         "command_status" => {
             let a: CommandStatusArgs = parse_args(tool_name, args)?;
             let res = exec.get_command_status(&a.command_id, a.wait_secs).await?;
-            Ok((serialize(&res)?, None))
+            Ok(WorkspaceToolOutput::plain(serialize(&res)?))
         }
         "send_command_input" => {
             let a: SendCommandInputArgs = parse_args(tool_name, args)?;
             exec.send_command_input(&a.command_id, &a.input, a.eof).await?;
-            Ok((json!({ "ok": true }), None))
+            Ok(WorkspaceToolOutput::plain(json!({ "ok": true })))
         }
         "kill_command" => {
             let a: KillCommandArgs = parse_args(tool_name, args)?;
             exec.kill_command(&a.command_id).await?;
-            Ok((json!({ "ok": true }), None))
+            Ok(WorkspaceToolOutput::plain(json!({ "ok": true })))
         }
         _ => Err(OrchError::bad_request(format!("Unknown tool: {tool_name}"))),
     }

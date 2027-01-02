@@ -42,7 +42,13 @@ pub const DEFAULT_THREAD_TITLE: &str = "New conversation";
 pub const DEFAULT_CLOUD_API_URL: &str = "https://api.orch.live";
 pub const DEFAULT_WEB_APP_URL: &str = "https://orch.live";
 pub const DEFAULT_APP_URL: &str = "https://code.orch.live";
-pub const ALLOWED_CORS_ORIGINS: &[&str] = &[DEFAULT_APP_URL, DEFAULT_WEB_APP_URL];
+pub const ALLOWED_CORS_ORIGINS: &[&str] = &[
+    DEFAULT_APP_URL,
+    DEFAULT_WEB_APP_URL,
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
 pub const DESKTOP_WEBVIEW_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://tauri.localhost",

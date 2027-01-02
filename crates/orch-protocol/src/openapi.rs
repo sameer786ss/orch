@@ -9,21 +9,22 @@ use crate::schemas::{
     ApiErrorDto, ApprovalDecision, AttachmentInputDto, AuthExchangeRequest,
     AuthExchangeResponseDto, AuthHandoffRequest, AuthHandoffResponse, AuthSessionResponseDto,
     AuthUserDto, BootstrapResponseDto, BudgetStatusDto, ClientLimitsDto, CompactionStatus,
-    ComposioConnectRequestDto, ComposioConnectResponseDto, ComposioExecuteResponseDto,
-    ComposioMetaExecuteRequestDto, ComposioMetaToolsResponseDto, ComposioToolkitDto,
-    ComposioToolkitsResponseDto, CreateThreadRequestDto, DirEntryDto, FileContentResponseDto,
-    FileListResponseDto, FileSearchMatchDto, FileSearchResponseDto,
-    GatewayResponsesRequestDto, HealthResponseDto, HealthStatus, InteractionDto,
-    InteractionKind, InteractionStatus, ModelModalitiesDto, ModelOptionDto, OkResponseDto,
-    PushPlatform, PushRegisterRequestDto, PushSubscriptionKeys, RegisterWorkspaceRequestDto,
-    RespondInteractionRequestDto, RunInfoDto, RunStatus, SendPromptRequestDto,
-    StartRunResponseDto, SteerRunRequestDto, TaskStepDto, TaskStepStatus,
-    TerminalClientFrameDto, TerminalServerFrameDto, ThinkingLevel, ThreadSnapshotResponseDto,
-    ThreadStatusDto, ThreadSummaryDto, TimelineBlockBody, TimelineBlockDto, ToolDisplayDto,
-    ToolIcon, ToolPolicyDto, TranscribeTokenResponseDto, UpdateThreadRequestDto, UserEventDto,
-    UserEventPayload, ViewerKind, WarmWorkspaceRequest, WebPushSubscription, WebSearchArgsDto,
-    WebSearchResponseDto, WebSearchResultItemDto, WorkedItemDto,
-    WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, WorkspaceRefDto,
+    ComposioConnectRequestDto, ComposioConnectResponseDto, ComposioToolkitDto,
+    ComposioToolkitsResponseDto, CreateThreadRequestDto, DiffLineKind, DirEntryDto,
+    FileContentResponseDto, FileDiffLineDto, FileDiffResponseDto, FileListResponseDto,
+    FileSearchMatchDto, FileSearchResponseDto, GatewayResponsesRequestDto, HealthResponseDto,
+    HealthStatus, IntegrationExecuteRequestDto, IntegrationExecuteResponseDto, InteractionDto,
+    InteractionKind, InteractionStatus, ModelModalitiesDto,
+    ModelOptionDto, OkResponseDto, PushPlatform, PushRegisterRequestDto, PushSubscriptionKeys,
+    RegisterWorkspaceRequestDto, RespondInteractionRequestDto, RunInfoDto, RunStatus,
+    SendPromptRequestDto, StartRunResponseDto, SteerRunRequestDto, TaskStepDto, TaskStepStatus,
+    TerminalClientFrameDto, TerminalServerFrameDto, TerminalTicketResponseDto, ThinkingLevel,
+    ThreadSnapshotResponseDto, ThreadStatusDto, ThreadSummaryDto, TimelineBlockBody,
+    TimelineBlockDto, ToolDisplayDto, ToolIcon, ToolPolicyDto, TranscribeTokenResponseDto,
+    UpdateThreadRequestDto, UserEventDto, UserEventPayload, ViewerKind, WarmWorkspaceRequest,
+    WebPushSubscription, WebSearchArgsDto, WebSearchResponseDto, WebSearchResultItemDto,
+    WorkedItemDto, WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus,
+    WorkspaceRefDto,
 };
 
 #[utoipa::path(
@@ -263,6 +264,24 @@ fn doc_update_thread() {}
 fn doc_delete_thread() {}
 
 #[utoipa::path(
+    get,
+    path = "/v1/threads/{id}/diff",
+    operation_id = "getThreadFileDiff",
+    tag = "Threads",
+    params(
+        ("id" = String, Path, description = "Thread ID"),
+        ("path" = String, Query, description = "Workspace-relative file path")
+    ),
+    responses(
+        (status = 200, description = "Line-level inline diff for a file touched in this thread", body = FileDiffResponseDto),
+        (status = 400, description = "API error", body = ApiErrorDto),
+        (status = 401, description = "API error", body = ApiErrorDto),
+        (status = 404, description = "API error", body = ApiErrorDto),
+    )
+)]
+fn doc_get_thread_file_diff() {}
+
+#[utoipa::path(
     post,
     path = "/v1/threads/{id}/runs",
     operation_id = "startRun",
@@ -474,28 +493,16 @@ fn doc_composio_toolkits() {}
 
 #[utoipa::path(
     post,
-    path = "/v1/gateway/composio/meta-tools",
-    operation_id = "composioMetaTools",
+    path = "/v1/gateway/integrations/execute",
+    operation_id = "executeIntegrationTool",
     tag = "Gateway",
+    request_body = IntegrationExecuteRequestDto,
     responses(
-        (status = 200, description = "Composio Tool Router session and native meta-tools", body = ComposioMetaToolsResponseDto),
+        (status = 200, description = "Integration tool execution response", body = IntegrationExecuteResponseDto),
         (status = 401, description = "API error", body = ApiErrorDto),
     )
 )]
-fn doc_composio_meta_tools() {}
-
-#[utoipa::path(
-    post,
-    path = "/v1/gateway/composio/meta-execute",
-    operation_id = "composioMetaExecute",
-    tag = "Gateway",
-    request_body = ComposioMetaExecuteRequestDto,
-    responses(
-        (status = 200, description = "Composio meta-tool execution response", body = ComposioExecuteResponseDto),
-        (status = 401, description = "API error", body = ApiErrorDto),
-    )
-)]
-fn doc_composio_meta_execute() {}
+fn doc_integration_execute() {}
 
 #[utoipa::path(
     post,
@@ -540,6 +547,18 @@ fn doc_composio_disconnect() {}
 fn doc_gateway_responses() {}
 
 #[utoipa::path(
+    post,
+    path = "/v1/terminal/ticket",
+    operation_id = "createTerminalTicket",
+    tag = "Terminal",
+    responses(
+        (status = 200, description = "Short-lived single-use ticket for upgrading /v1/terminal/ws", body = TerminalTicketResponseDto),
+        (status = 401, description = "API error", body = ApiErrorDto),
+    )
+)]
+fn doc_create_terminal_ticket() {}
+
+#[utoipa::path(
     get,
     path = "/v1/terminal/ws",
     operation_id = "openTerminal",
@@ -548,7 +567,8 @@ fn doc_gateway_responses() {}
         ("workspaceUri" = Option<String>, Query, description = "Workspace URI (defaults to the default workspace)"),
         ("cols" = Option<u16>, Query, description = "Initial terminal columns"),
         ("rows" = Option<u16>, Query, description = "Initial terminal rows"),
-        ("token" = Option<String>, Query, description = "Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header")
+        ("token" = Option<String>, Query, description = "Desktop local server only: the local API token"),
+        ("ticket" = Option<String>, Query, description = "Cloud only: short-lived single-use ticket from POST /v1/terminal/ticket")
     ),
     responses(
         (status = 101, description = "WebSocket upgrade. Binary frames carry PTY bytes; text frames carry TerminalClientFrame / TerminalServerFrame JSON"),
@@ -595,6 +615,7 @@ fn doc_openapi() {}
         doc_get_thread,
         doc_update_thread,
         doc_delete_thread,
+        doc_get_thread_file_diff,
         doc_start_run,
         doc_steer_run,
         doc_cancel_run,
@@ -609,11 +630,11 @@ fn doc_openapi() {}
         doc_create_transcribe_token,
         doc_web_search,
         doc_composio_toolkits,
-        doc_composio_meta_tools,
-        doc_composio_meta_execute,
+        doc_integration_execute,
         doc_composio_connect,
         doc_composio_disconnect,
         doc_gateway_responses,
+        doc_create_terminal_ticket,
         doc_open_terminal,
     ),
     components(schemas(
@@ -671,10 +692,14 @@ fn doc_openapi() {}
         ViewerKind,
         TerminalClientFrameDto,
         TerminalServerFrameDto,
+        TerminalTicketResponseDto,
         TranscribeTokenResponseDto,
         DirEntryDto,
         FileListResponseDto,
         FileContentResponseDto,
+        DiffLineKind,
+        FileDiffLineDto,
+        FileDiffResponseDto,
         FileSearchMatchDto,
         FileSearchResponseDto,
         WebSearchArgsDto,
@@ -682,9 +707,8 @@ fn doc_openapi() {}
         WebSearchResponseDto,
         ComposioToolkitDto,
         ComposioToolkitsResponseDto,
-        ComposioMetaToolsResponseDto,
-        ComposioMetaExecuteRequestDto,
-        ComposioExecuteResponseDto,
+        IntegrationExecuteRequestDto,
+        IntegrationExecuteResponseDto,
         ComposioConnectRequestDto,
         ComposioConnectResponseDto,
         GatewayResponsesRequestDto,

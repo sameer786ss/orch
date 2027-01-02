@@ -306,6 +306,10 @@ pub struct ToolDisplayDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
     pub opens_artifact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_removed: Option<u32>,
 }
 
 impl ToolDisplayDto {
@@ -321,6 +325,8 @@ impl ToolDisplayDto {
             target_text: None,
             connector: None,
             opens_artifact: false,
+            lines_added: None,
+            lines_removed: None,
         }
     }
 }
@@ -880,6 +886,43 @@ pub struct FileContentResponseDto {
     pub size_bytes: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = FileDiffLine)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffLineDto {
+    pub kind: DiffLineKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<u32>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = FileDiffResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffResponseDto {
+    pub path: String,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+    pub lines: Vec<FileDiffLineDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = TerminalTicketResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalTicketResponseDto {
+    pub ticket: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = FileSearchMatch)]
 #[serde(rename_all = "camelCase")]
@@ -951,31 +994,19 @@ pub struct ComposioToolkitsResponseDto {
     pub toolkits: Vec<ComposioToolkitDto>,
 }
 
-/// Composio Tool Router session. `session_id` is an opaque, user-bound signed handle.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[schema(as = ComposioMetaToolsResponse)]
+#[schema(as = IntegrationExecuteRequest)]
 #[serde(rename_all = "camelCase")]
-pub struct ComposioMetaToolsResponseDto {
-    pub session_id: String,
-    pub tools: Vec<Map<String, Value>>,
-    /// Display names of the toolkits the user has connected.
-    pub connected_toolkits: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[schema(as = ComposioMetaExecuteRequest)]
-#[serde(rename_all = "camelCase")]
-pub struct ComposioMetaExecuteRequestDto {
-    pub session_id: String,
+pub struct IntegrationExecuteRequestDto {
     pub tool_name: String,
     #[serde(default)]
     pub arguments: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[schema(as = ComposioExecuteResponse)]
+#[schema(as = IntegrationExecuteResponse)]
 #[serde(rename_all = "camelCase")]
-pub struct ComposioExecuteResponseDto {
+pub struct IntegrationExecuteResponseDto {
     pub successful: bool,
     pub data: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]

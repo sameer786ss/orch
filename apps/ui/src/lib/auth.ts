@@ -6,8 +6,9 @@ import { registerWebPush } from "./push";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import * as Sentry from "@sentry/react";
-import { api, errorMessage } from "./transport";
+import { errorMessage } from "./transport";
 import { toUserDisplay, type UserDisplay } from "./utils";
+import { fetchMergedBootstrap } from "./workspaces";
 
 export { registerAuthResetHandler };
 
@@ -47,11 +48,8 @@ async function finalizeAuthenticatedUser(
   epoch: number,
   set: (fn: (state: AuthState) => void) => void,
 ): Promise<void> {
-  const { data, error } = await api.GET("/v1/bootstrap");
+  const data = await fetchMergedBootstrap();
   if (epoch !== authEpoch) return;
-  if (error || !data) {
-    throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
-  }
   queryClient.setQueryData(queryKeys.bootstrap, data);
   queryClient.setQueryData(queryKeys.threads, data.threads);
   queryClient.setQueryData(queryKeys.workspaces, data.workspaces);

@@ -5,10 +5,11 @@ import { useAuthStore } from "../../lib/auth";
 import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";
 import { useChatStore, useDeleteToolPolicyMutation, useToolPoliciesQuery } from "../../lib/store";
-import { errorMessage } from "../../lib/transport";
+import { errorMessage, isCloudWorkspaceUri } from "../../lib/transport";
 import { updaterSummary, useUpdaterStore } from "../../lib/updater";
 import { formatBudgetResetDate, formatUsd, titleCase } from "../../lib/utils";
 import {
+  defaultWorkspaceLabelFor,
   deleteWorkspace,
   isDefaultWorkspace,
   openLocalFolder,
@@ -96,23 +97,58 @@ function WorkspacesSection() {
   const [pendingDelete, setPendingDelete] = useState<WorkspaceRefDto | null>(null);
   const [deleting, startDelete] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const c = getClientConstants();
+  const supportsLocal = runtime.supportsLocal;
   const others = workspaces.filter((w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri));
-  const web = runtime.kind === "web";
+  const localOthers = others.filter((w) => !isCloudWorkspaceUri(w.workspaceUri));
+  const cloudOthers = others.filter((w) => isCloudWorkspaceUri(w.workspaceUri));
   const count = (uri: string) => threads.filter((t) => t.workspaceUri === uri).length;
+  const pendingIsCloud = isCloudWorkspaceUri(pendingDelete?.workspaceUri);
 
   return (
-    <Section title="Workspaces" desc={web ? "Each cloud workspace runs in its own sandbox." : "Local folders Orch can work in. Removing one keeps your files on disk."}>
+    <Section
+      title="Workspaces"
+      desc={
+        supportsLocal
+          ? "Local folders keep files on your machine. Cloud workspaces run in isolated sandboxes."
+          : "Each cloud workspace runs in its own sandbox."
+      }
+    >
       <div className="set-card">
+        {supportsLocal && (
+          <>
+            <div className="set-row">
+              <Icon name="folder" />
+              <span className="set-label">
+                <b>{defaultWorkspaceLabelFor(c.localDefaultWorkspace)}</b>
+                <span>Default local scratch space</span>
+              </span>
+            </div>
+            {localOthers.map((w) => (
+              <div key={w.workspaceUri} className="set-row">
+                <Icon name="folder" />
+                <span className="set-label">
+                  <b>{w.label}</b>
+                  <span className="truncate">{w.workspaceUri}</span>
+                </span>
+                <span className="set-value">{count(w.workspaceUri)} threads</span>
+                <IconButton size="xs" label={`Remove ${w.label}`} onClick={() => { setError(null); setPendingDelete(w); }}>
+                  <Icon name="trash" />
+                </IconButton>
+              </div>
+            ))}
+          </>
+        )}
         <div className="set-row">
-          <Icon name="folder" />
+          <Icon name="cloud" />
           <span className="set-label">
-            <b>{getClientConstants().defaultWorkspaceLabel}</b>
-            <span>Default scratch space</span>
+            <b>{defaultWorkspaceLabelFor(c.cloudDefaultWorkspace)}</b>
+            <span>Default cloud scratch space</span>
           </span>
         </div>
-        {others.map((w) => (
+        {cloudOthers.map((w) => (
           <div key={w.workspaceUri} className="set-row">
-            <Icon name={web ? "cloud" : "folder"} />
+            <Icon name="cloud" />
             <span className="set-label">
               <b>{w.label}</b>
               <span className="truncate">{w.repoUrl || w.workspaceUri}</span>
@@ -126,17 +162,16 @@ function WorkspacesSection() {
       </div>
       {error && !pendingDelete && <Alert message={error} />}
       <div className="set-actions">
-        {web ? (
-          <Button size="sm" variant="subtle" onClick={() => openCloud(true)}>
-            <Icon name="plus" />
-            <span>New cloud workspace</span>
-          </Button>
-        ) : (
+        {supportsLocal && (
           <Button size="sm" variant="subtle" onClick={() => void openLocalFolder(setError)}>
             <Icon name="folder-open" />
             <span>Open local folder…</span>
           </Button>
         )}
+        <Button size="sm" variant="subtle" onClick={() => openCloud(true)}>
+          <Icon name="plus" />
+          <span>New cloud workspace</span>
+        </Button>
       </div>
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -145,7 +180,7 @@ function WorkspacesSection() {
         }}
         title="Remove workspace?"
         description={
-          web
+          pendingIsCloud
             ? `This permanently deletes ${pendingDelete?.label ?? "this workspace"}, its threads, tool rules and cloud sandbox. This can't be undone.`
             : `This removes ${pendingDelete?.label ?? "this workspace"} from Orch and deletes its threads and tool rules. Files on disk stay where they are.`
         }
@@ -206,14 +241,19 @@ function RulesSection() {
         )}
         {policies.map((p) => (
           <div key={p.id} className="set-row">
-            <Icon name="terminal" />
+            <Icon name={isCloudWorkspaceUri(p.workspaceUri) ? "cloud" : "terminal"} />
             <span className="set-label">
               <code className="truncate" title={p.pattern}>{p.pattern === "*" ? "Any command" : p.pattern}</code>
             </span>
             <span className="scope truncate" title={p.workspaceUri}>
-              {isDefaultWorkspace(p.workspaceUri) ? "Default workspace" : workspaceDisplayName(p.workspaceUri)}
+              {workspaceDisplayName(p.workspaceUri)}
             </span>
-            <IconButton size="xs" label="Remove rule" disabled={deletePolicy.isPending} onClick={() => deletePolicy.mutate(p.id)}>
+            <IconButton
+              size="xs"
+              label="Remove rule"
+              disabled={deletePolicy.isPending}
+              onClick={() => deletePolicy.mutate({ id: p.id, workspaceUri: p.workspaceUri })}
+            >
               <Icon name="trash" />
             </IconButton>
           </div>

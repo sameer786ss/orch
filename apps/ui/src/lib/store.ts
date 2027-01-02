@@ -22,8 +22,22 @@ import { useAuthStore } from "./auth";
 import { registerAuthResetHandler } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
 import * as Sentry from "@sentry/react";
-import { api, errorMessage } from "./transport";
+import { runtime } from "./runtime";
+import { apiForWorkspace, cloudApi, errorMessage } from "./transport";
 import { getActiveWorkspace, useBootstrapQuery, useWorkspaceSelection } from "./workspaces";
+
+function workspaceUriForThread(
+  threadId: string,
+  activeThread?: ThreadSummaryDto | null,
+): string | undefined {
+  if (activeThread?.id === threadId) return activeThread.workspaceUri;
+  const cached = queryClient.getQueryData<ThreadSummaryDto[]>(queryKeys.threads);
+  return cached?.find((t) => t.id === threadId)?.workspaceUri;
+}
+
+function clientForThread(threadId: string, activeThread?: ThreadSummaryDto | null) {
+  return apiForWorkspace(workspaceUriForThread(threadId, activeThread));
+}
 
 export function isRunActive(run: RunInfoDto | null | undefined): boolean {
   return run?.status === "running" || run?.status === "waiting_interaction";
@@ -206,10 +220,21 @@ export const useChatStore = create(
       });
 
       try {
-        const { data, error } = await api.GET("/v1/threads/{id}", {
-          params: { path: { id: cleanId } },
-          signal: ac.signal,
-        });
+        const knownUri = workspaceUriForThread(cleanId, get().thread);
+        let res = await (knownUri ? apiForWorkspace(knownUri) : clientForThread(cleanId, get().thread)).GET(
+          "/v1/threads/{id}",
+          {
+            params: { path: { id: cleanId } },
+            signal: ac.signal,
+          },
+        );
+        if (!knownUri && runtime.localApi && res.response.status === 404) {
+          res = await cloudApi.GET("/v1/threads/{id}", {
+            params: { path: { id: cleanId } },
+            signal: ac.signal,
+          });
+        }
+        const { data, error } = res;
         if (error || !data) {
           throw new Error(errorMessage(error ?? "Failed to load thread"));
         }
@@ -285,7 +310,7 @@ export const useChatStore = create(
 
         if (!activeThreadId) {
           const ws = getActiveWorkspace();
-          const { data: created, error } = await api.POST("/v1/threads", {
+          const { data: created, error } = await apiForWorkspace(ws?.workspaceUri).POST("/v1/threads", {
             body: {
               workspaceUri: ws?.workspaceUri,
               modelId: selectedModelId ?? undefined,
@@ -312,9 +337,11 @@ export const useChatStore = create(
           });
         }
 
+        const threadClient = clientForThread(activeThreadId, get().thread);
+
         if (isRunActive(activeRun)) {
           Sentry.addBreadcrumb({ category: "chat", message: "steer active run", data: { threadId: activeThreadId } });
-          const { error, response } = await api.POST("/v1/threads/{id}/steer", {
+          const { error, response } = await threadClient.POST("/v1/threads/{id}/steer", {
             params: { path: { id: activeThreadId } },
             body: { text: trimmed, attachments },
           });
@@ -336,7 +363,7 @@ export const useChatStore = create(
 
         const seqBeforeRun = get().appliedSeq;
         Sentry.addBreadcrumb({ category: "chat", message: "start run", data: { threadId: activeThreadId } });
-        const { data, error } = await api.POST("/v1/threads/{id}/runs", {
+        const { data, error } = await threadClient.POST("/v1/threads/{id}/runs", {
           params: { path: { id: activeThreadId } },
           body: {
             text: trimmed,
@@ -377,9 +404,10 @@ export const useChatStore = create(
     cancel: async () => {
       const runId = get().activeRun?.id;
       if (!runId) return;
+      const client = apiForWorkspace(get().thread?.workspaceUri);
       try {
         Sentry.addBreadcrumb({ category: "chat", message: "cancel run", data: { runId } });
-        const { error } = await api.POST("/v1/runs/{id}/cancel", {
+        const { error } = await client.POST("/v1/runs/{id}/cancel", {
           params: { path: { id: runId } },
         });
         if (error) throw new Error(errorMessage(error));
@@ -391,7 +419,7 @@ export const useChatStore = create(
     },
 
     deleteThread: async (threadId: string) => {
-      const { error } = await api.DELETE("/v1/threads/{id}", {
+      const { error } = await clientForThread(threadId, get().thread).DELETE("/v1/threads/{id}", {
         params: { path: { id: threadId } },
       });
       if (error) throw new Error(errorMessage(error));
@@ -402,8 +430,9 @@ export const useChatStore = create(
     },
 
     respondInteraction: async (interactionId, body) => {
+      const client = apiForWorkspace(get().thread?.workspaceUri);
       try {
-        const { error } = await api.POST("/v1/interactions/{id}/respond", {
+        const { error } = await client.POST("/v1/interactions/{id}/respond", {
           params: { path: { id: interactionId } },
           body,
         });
@@ -414,7 +443,7 @@ export const useChatStore = create(
           );
         });
         if (body.decision === "always_allow_command" || body.decision === "always_allow_workspace") {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.policies() });
         }
       } catch (e) {
         set((s) => {
@@ -432,7 +461,7 @@ export const useChatStore = create(
       if (!threadId) return;
       const seq = ++modelPatchSeq;
       pendingModelPatches += 1;
-      void api
+      void clientForThread(threadId, get().thread)
         .PATCH("/v1/threads/{id}", {
           params: { path: { id: threadId } },
           body: { modelId },
@@ -469,7 +498,7 @@ export const useChatStore = create(
       if (!threadId) return;
       const seq = ++thinkingPatchSeq;
       pendingThinkingPatches += 1;
-      void api
+      void clientForThread(threadId, get().thread)
         .PATCH("/v1/threads/{id}", {
           params: { path: { id: threadId } },
           body: { thinkingLevel: level },
@@ -672,13 +701,26 @@ export function useSelectedModel(): {
 export function useToolPoliciesQuery(enabled = true) {
   const authStatus = useAuthStore((s) => s.status);
   return useQuery<ToolPolicyDto[]>({
-    queryKey: queryKeys.policies,
+    queryKey: queryKeys.policies(),
     queryFn: async () => {
-      const { data, error } = await api.GET("/v1/policies");
-      if (error || !data) {
-        throw new Error(errorMessage(error ?? "Failed to load command policies"));
+      if (!runtime.localApi) {
+        const { data, error } = await cloudApi.GET("/v1/policies");
+        if (error || !data) {
+          throw new Error(errorMessage(error ?? "Failed to load command policies"));
+        }
+        return data;
       }
-      return data;
+      const [localRes, cloudRes] = await Promise.allSettled([
+        runtime.localApi.GET("/v1/policies"),
+        cloudApi.GET("/v1/policies"),
+      ]);
+      const localList =
+        localRes.status === "fulfilled" && !localRes.value.error ? localRes.value.data : [];
+      const cloudList =
+        cloudRes.status === "fulfilled" && !cloudRes.value.error ? cloudRes.value.data : [];
+      return [...(localList ?? []), ...(cloudList ?? [])].sort(
+        (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+      );
     },
     enabled: authStatus === "signedIn" && enabled,
     staleTime: 30_000,
@@ -687,14 +729,14 @@ export function useToolPoliciesQuery(enabled = true) {
 
 export function useDeleteToolPolicyMutation() {
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await api.DELETE("/v1/policies/{id}", {
-        params: { path: { id } },
+    mutationFn: async (policy: { id: string; workspaceUri: string }) => {
+      const { error } = await apiForWorkspace(policy.workspaceUri).DELETE("/v1/policies/{id}", {
+        params: { path: { id: policy.id } },
       });
       if (error) throw new Error(errorMessage(error));
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.policies() });
     },
   });
 }

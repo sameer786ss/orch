@@ -46,7 +46,7 @@ pub fn infer_tool_display(
             };
             display
         }
-        "replace_file_content" | "multi_replace_file_content" => {
+        "replace_file_content" => {
             with_file(ToolDisplayDto::new("Edited", "Editing", ToolIcon::File))
         }
         "write_file" => with_file(ToolDisplayDto::new("Wrote", "Writing", ToolIcon::File)),
@@ -102,15 +102,85 @@ pub fn infer_tool_display(
                 .map(ToOwned::to_owned);
             display
         }
-        _ if tool_name.starts_with("COMPOSIO_") => {
-            let label = if tool_name == "COMPOSIO_SEARCH_TOOLS" {
-                "Integration lookup"
-            } else {
-                "Integration action"
-            };
-            let mut display = ToolDisplayDto::new(label, "Calling integration", ToolIcon::Book);
-            display.target_text = Some(tool_name.to_string());
-            display.connector = str_arg(args, "toolkit").map(str::to_ascii_lowercase);
+        "integration_search" => {
+            let mut display = ToolDisplayDto::new(
+                "Searched integrations",
+                "Searching integrations",
+                ToolIcon::Search,
+            );
+            let first_use_case = args
+                .get("queries")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(Value::as_object)
+                .and_then(|obj| str_arg(obj, "use_case").or_else(|| str_arg(obj, "useCase")));
+            display.target_text = first_use_case.map(|q| truncated(q, 120));
+            display
+        }
+        "integration_schemas" => {
+            let mut display = ToolDisplayDto::new(
+                "Loaded integration schemas",
+                "Loading integration schemas",
+                ToolIcon::Book,
+            );
+            let slugs: Vec<&str> = args
+                .get("toolSlugs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !slugs.is_empty() {
+                display.target_text = Some(truncated(&slugs.join(", "), 120));
+                if let Some((prefix, _)) = slugs[0].split_once('_')
+                    && !prefix.is_empty()
+                {
+                    display.connector = Some(prefix.to_ascii_lowercase());
+                }
+            }
+            display
+        }
+        "integration_connect" => {
+            let mut display = ToolDisplayDto::new(
+                "Managed app connection",
+                "Managing app connection",
+                ToolIcon::Book,
+            );
+            let toolkits: Vec<&str> = args
+                .get("toolkits")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !toolkits.is_empty() {
+                display.target_text = Some(truncated(&toolkits.join(", "), 120));
+                display.connector = Some(toolkits[0].to_ascii_lowercase());
+            }
+            display
+        }
+        "integration_execute" => {
+            let mut display =
+                ToolDisplayDto::new("Ran integration", "Running integration", ToolIcon::Book);
+            let slugs: Vec<&str> = args
+                .get("tools")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    item.as_object().and_then(|obj| {
+                        str_arg(obj, "toolSlug").or_else(|| str_arg(obj, "tool_slug"))
+                    })
+                })
+                .collect();
+            if !slugs.is_empty() {
+                display.target_text = Some(truncated(&slugs.join(", "), 120));
+                if let Some((prefix, _)) = slugs[0].split_once('_')
+                    && !prefix.is_empty()
+                {
+                    display.connector = Some(prefix.to_ascii_lowercase());
+                }
+            }
             display
         }
         _ => {

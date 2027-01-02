@@ -99,6 +99,8 @@ class WorkspaceController(
     private var createWorkspaceJob: Job? = null
     private var selectionEpoch = 0L
     private var openArtifactWorkspace: String? = null
+    private var openArtifactThreadId: String? = null
+    private var openArtifactPreferDiff: Boolean = false
     private val pendingChangedPaths = LinkedHashMap<String, MutableSet<String>>()
 
     suspend fun applyWorkspaces(remote: List<WorkspaceRefDto>) {
@@ -385,7 +387,12 @@ class WorkspaceController(
                     !openSourceKey.startsWith("content://") &&
                     wsPaths.any { p -> p == "." || clientNormalizeWorkspacePath(null, p) == clientNormalizeWorkspacePath(null, openSourceKey) }
                 ) {
-                    openFile(artifactWorkspace, openSourceKey)
+                    openFile(
+                        artifactWorkspace,
+                        openSourceKey,
+                        threadId = openArtifactThreadId,
+                        preferDiff = openArtifactPreferDiff,
+                    )
                 }
             }
 
@@ -404,9 +411,16 @@ class WorkspaceController(
         }
     }
 
-    fun openFile(workspaceUri: String, path: String) {
+    fun openFile(
+        workspaceUri: String,
+        path: String,
+        threadId: String? = null,
+        preferDiff: Boolean = false,
+    ) {
         val workspace = normalizeWorkspaceUri(workspaceUri)
         openArtifactWorkspace = workspaceUri
+        openArtifactThreadId = threadId
+        openArtifactPreferDiff = preferDiff
         val isLocalUri = path.startsWith("content://")
         val name = artifactDisplayName(path)
         val subtitle = if (isLocalUri) name else path
@@ -418,7 +432,7 @@ class WorkspaceController(
         }
         artifactJob = scope.launch {
             val state = try {
-                artifactLoader.load(workspace, path)
+                artifactLoader.load(workspace, path, threadId = threadId, preferDiff = preferDiff)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
@@ -437,6 +451,8 @@ class WorkspaceController(
     fun closeArtifact() {
         artifactJob?.cancel()
         openArtifactWorkspace = null
+        openArtifactThreadId = null
+        openArtifactPreferDiff = false
         artifactUi.update { it.copy(state = ArtifactState.Hidden) }
     }
 

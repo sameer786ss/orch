@@ -260,38 +260,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/gateway/composio/meta-execute": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["composioMetaExecute"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/gateway/composio/meta-tools": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["composioMetaTools"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/gateway/composio/toolkits": {
         parameters: {
             query?: never;
@@ -302,6 +270,22 @@ export interface paths {
         get: operations["composioToolkits"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gateway/integrations/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["executeIntegrationTool"];
         delete?: never;
         options?: never;
         head?: never;
@@ -436,6 +420,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/terminal/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createTerminalTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/terminal/ws": {
         parameters: {
             query?: never;
@@ -482,6 +482,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateThread"];
+        trace?: never;
+    };
+    "/v1/threads/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getThreadFileDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/threads/{id}/runs": {
@@ -631,27 +647,6 @@ export interface components {
             redirectUrl?: string | null;
             status: string;
         };
-        ComposioExecuteResponse: {
-            data: unknown;
-            error?: string | null;
-            successful: boolean;
-        };
-        ComposioMetaExecuteRequest: {
-            arguments?: {
-                [key: string]: unknown;
-            };
-            sessionId: string;
-            toolName: string;
-        };
-        /** @description Composio Tool Router session. `session_id` is an opaque, user-bound signed handle. */
-        ComposioMetaToolsResponse: {
-            /** @description Display names of the toolkits the user has connected. */
-            connectedToolkits: string[];
-            sessionId: string;
-            tools: {
-                [key: string]: unknown;
-            }[];
-        };
         ComposioToolkit: {
             categories?: string[];
             connected: boolean;
@@ -670,6 +665,8 @@ export interface components {
             title?: string | null;
             workspaceUri?: string | null;
         };
+        /** @enum {string} */
+        DiffLineKind: "context" | "added" | "removed";
         DirEntry: {
             isDir: boolean;
             modifiedAt?: string | null;
@@ -687,6 +684,22 @@ export interface components {
             sizeBytes: number;
             truncated: boolean;
             viewerKind: components["schemas"]["ViewerKind"];
+        };
+        FileDiffLine: {
+            content: string;
+            kind: components["schemas"]["DiffLineKind"];
+            /** Format: int32 */
+            newLine?: number | null;
+            /** Format: int32 */
+            oldLine?: number | null;
+        };
+        FileDiffResponse: {
+            lines: components["schemas"]["FileDiffLine"][];
+            /** Format: int32 */
+            linesAdded: number;
+            /** Format: int32 */
+            linesRemoved: number;
+            path: string;
         };
         FileListResponse: {
             entries: components["schemas"]["DirEntry"][];
@@ -719,6 +732,17 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok" | "draining";
+        IntegrationExecuteRequest: {
+            arguments?: {
+                [key: string]: unknown;
+            };
+            toolName: string;
+        };
+        IntegrationExecuteResponse: {
+            data: unknown;
+            error?: string | null;
+            successful: boolean;
+        };
         Interaction: components["schemas"]["InteractionKind"] & {
             createdAt: string;
             id: string;
@@ -837,6 +861,9 @@ export interface components {
             /** @enum {string} */
             type: "error";
         };
+        TerminalTicketResponse: {
+            ticket: string;
+        };
         /** @enum {string} */
         ThinkingLevel: "low" | "medium" | "high";
         ThreadSnapshotResponse: {
@@ -924,6 +951,10 @@ export interface components {
             icon: components["schemas"]["ToolIcon"];
             label: string;
             lineRange?: string | null;
+            /** Format: int32 */
+            linesAdded?: number | null;
+            /** Format: int32 */
+            linesRemoved?: number | null;
             opensArtifact: boolean;
             targetText?: string | null;
         };
@@ -1733,68 +1764,6 @@ export interface operations {
             };
         };
     };
-    composioMetaExecute: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ComposioMetaExecuteRequest"];
-            };
-        };
-        responses: {
-            /** @description Composio meta-tool execution response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComposioExecuteResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    composioMetaTools: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Composio Tool Router session and native meta-tools */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComposioMetaToolsResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     composioToolkits: {
         parameters: {
             query?: never;
@@ -1811,6 +1780,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposioToolkitsResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    executeIntegrationTool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Integration tool execution response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationExecuteResponse"];
                 };
             };
             /** @description API error */
@@ -2171,6 +2173,35 @@ export interface operations {
             };
         };
     };
+    createTerminalTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short-lived single-use ticket for upgrading /v1/terminal/ws */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalTicketResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     openTerminal: {
         parameters: {
             query?: {
@@ -2180,8 +2211,10 @@ export interface operations {
                 cols?: number;
                 /** @description Initial terminal rows */
                 rows?: number;
-                /** @description Desktop only: the local API token, since WebSocket handshakes cannot carry an Authorization header */
+                /** @description Desktop local server only: the local API token */
                 token?: string;
+                /** @description Cloud only: short-lived single-use ticket from POST /v1/terminal/ticket */
+                ticket?: string;
             };
             header?: never;
             path?: never;
@@ -2392,6 +2425,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getThreadFileDiff: {
+        parameters: {
+            query: {
+                /** @description Workspace-relative file path */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Thread ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Line-level inline diff for a file touched in this thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDiffResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description API error */

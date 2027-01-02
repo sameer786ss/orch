@@ -28,11 +28,12 @@ use orch_harness::{
 use orch_http::{OrchHttpHost, create_orch_http_router};
 use orch_protocol::{
     ApiErrorDto, AuthUserDto, BudgetStatusDto, ComposioConnectRequestDto, ComposioConnectResponseDto,
-    ComposioExecuteResponseDto, ComposioMetaExecuteRequestDto, ComposioMetaToolsResponseDto,
-    ComposioToolkitsResponseDto, DESKTOP_WEBVIEW_ORIGINS, InteractionDto, InteractionKind, LOCAL_DEFAULT_WORKSPACE,
-    OkResponseDto, OrchError, OrchResult, RegisterWorkspaceRequestDto, RunInfoDto, RunStatus, TERMINAL_MAX_COLS,
-    TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalClientFrameDto, TerminalServerFrameDto,
-    TranscribeTokenResponseDto, UserEventPayload, WebSearchArgsDto, WebSearchResponseDto,
+    ComposioToolkitsResponseDto, DESKTOP_WEBVIEW_ORIGINS, IntegrationExecuteRequestDto,
+    IntegrationExecuteResponseDto, InteractionDto, InteractionKind, LOCAL_DEFAULT_WORKSPACE,
+    OkResponseDto, OrchError, OrchResult, RegisterWorkspaceRequestDto, RunInfoDto, RunStatus,
+    TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
+    TerminalClientFrameDto, TerminalServerFrameDto, TranscribeTokenResponseDto, UserEventPayload,
+    WebSearchArgsDto, WebSearchResponseDto,
 };
 use orch_storage::{Storage, StoredThreadRecord, UpsertWorkspaceInput, is_default_workspace};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -164,23 +165,17 @@ impl HarnessGatewayClient for LocalGateway {
         self.core.cloud_post("/v1/gateway/web-search", &args).await
     }
 
-    async fn get_composio_meta_tools(&self, _user_id: &str) -> OrchResult<ComposioMetaToolsResponseDto> {
-        self.core.cloud_post("/v1/gateway/composio/meta-tools", &json!({})).await
-    }
-
-    async fn execute_composio_meta_tool(
+    async fn execute_integration_tool(
         &self,
         _user_id: &str,
-        session_id: &str,
         tool_name: &str,
         arguments: Map<String, Value>,
-    ) -> OrchResult<ComposioExecuteResponseDto> {
-        let body = ComposioMetaExecuteRequestDto {
-            session_id: session_id.to_string(),
+    ) -> OrchResult<IntegrationExecuteResponseDto> {
+        let body = IntegrationExecuteRequestDto {
             tool_name: tool_name.to_string(),
             arguments,
         };
-        self.core.cloud_post("/v1/gateway/composio/meta-execute", &body).await
+        self.core.cloud_post("/v1/gateway/integrations/execute", &body).await
     }
 }
 

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { createOrchClient, type DesktopAuthTokens } from "@orch/api-client";
+import { createOrchClient, DEFAULT_CLOUD_API_URL, type DesktopAuthTokens } from "@orch/api-client";
 import { getClientConstants } from "@orch/api-client/core";
 import * as Sentry from "@sentry/react";
 import type { TauriUpdaterPayload, TauriWindowStatePayload } from "../../vite-env";
@@ -117,16 +117,25 @@ export function createDesktopRuntime(): AppRuntime {
     });
   };
 
+  const localLoopbackApi = createOrchClient({
+    baseUrl: LOOPBACK_ORIGIN_PLACEHOLDER,
+    getToken: () => null,
+    fetch: localLoopbackFetch,
+  });
+
+  const desktopCloudApi = createOrchClient({
+    baseUrl: DEFAULT_CLOUD_API_URL,
+    getToken: () => invokeTauri<string | null>("get_cloud_token"),
+  });
+
   return {
     kind: "desktop",
-    target: "local",
+    supportsLocal: true,
     apiBaseUrl: LOOPBACK_ORIGIN_PLACEHOLDER,
     fetch: localLoopbackFetch,
-    api: createOrchClient({
-      baseUrl: LOOPBACK_ORIGIN_PLACEHOLDER,
-      getToken: () => null,
-      fetch: localLoopbackFetch,
-    }),
+    api: localLoopbackApi,
+    localApi: localLoopbackApi,
+    cloudApi: desktopCloudApi,
     isMac,
     isWin,
     supportsUpdater: true,
@@ -197,6 +206,22 @@ export function createDesktopRuntime(): AppRuntime {
     },
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
+      const c = getClientConstants();
+      if (
+        workspaceUri === c.cloudDefaultWorkspace ||
+        workspaceUri.startsWith(c.cloudWorkspacePrefix)
+      ) {
+        const { data, error } = await desktopCloudApi.POST("/v1/terminal/ticket");
+        if (error || !data?.ticket) {
+          throw new Error(errorMessage(error ?? "Failed to start cloud terminal session"));
+        }
+        await terminal.open(
+          termId,
+          { baseUrl: DEFAULT_CLOUD_API_URL, workspaceUri, cols, rows, ticket: data.ticket },
+          onEvent,
+        );
+        return;
+      }
       const { baseUrl, token } = await getLocalApi();
       await terminal.open(termId, { baseUrl, workspaceUri, cols, rows, token }, onEvent);
     },

@@ -2,10 +2,14 @@ import { useState } from "react";
 import type { ThreadSummaryDto } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsQuery } from "../../lib/connectors";
-import { runtime } from "../../lib/runtime";
+import { isCloudWorkspaceUri } from "../../lib/transport";
 import { threadTone, useChatStore, type ThreadTone } from "../../lib/store";
 import { formatRelativeTime, formatUsd, useClockNow } from "../../lib/utils";
-import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
+import {
+  useBudgetQuery,
+  useThreadsQuery,
+  workspaceDisplayName,
+} from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
@@ -112,18 +116,21 @@ function ThreadList() {
 
   const needs: ThreadSummaryDto[] = [];
   const running: ThreadSummaryDto[] = [];
-  const byWorkspace = new Map<string, ThreadSummaryDto[]>();
+  const byWorkspace = new Map<string, { label: string; items: ThreadSummaryDto[] }>();
   for (const t of threads) {
     const tone = threadTone(t);
     if (tone === "needs") needs.push(t);
     else if (tone === "run") running.push(t);
     else {
-      let arr = byWorkspace.get(t.workspaceLabel);
-      if (!arr) {
-        arr = [];
-        byWorkspace.set(t.workspaceLabel, arr);
+      let group = byWorkspace.get(t.workspaceUri);
+      if (!group) {
+        group = {
+          label: workspaceDisplayName(t.workspaceUri, t.workspaceLabel),
+          items: [],
+        };
+        byWorkspace.set(t.workspaceUri, group);
       }
-      arr.push(t);
+      group.items.push(t);
     }
   }
   const groups = { needs, running, byWorkspace: [...byWorkspace] };
@@ -136,15 +143,24 @@ function ThreadList() {
     });
 
   const activeId = view === "chat" ? currentThreadId : null;
-  const workspaceIcon: IconName = runtime.target === "cloud" ? "cloud" : "folder";
 
   return (
     <div className="side-scroll">
       {threads.length === 0 && <p className="side-empty">No threads yet. Start one above.</p>}
       <Group id="needs" title="Needs you" tone="needs" items={groups.needs} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
       <Group id="run" title="Running" tone="run" items={groups.running} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
-      {groups.byWorkspace.map(([label, items]) => (
-        <Group key={label} id={`ws:${label}`} title={label} icon={workspaceIcon} items={items} collapsed={collapsed} onToggle={toggle} activeId={activeId} onDelete={requestDelete} />
+      {groups.byWorkspace.map(([uri, group]) => (
+        <Group
+          key={uri}
+          id={`ws:${uri}`}
+          title={group.label}
+          icon={isCloudWorkspaceUri(uri) ? "cloud" : "folder"}
+          items={group.items}
+          collapsed={collapsed}
+          onToggle={toggle}
+          activeId={activeId}
+          onDelete={requestDelete}
+        />
       ))}
     </div>
   );

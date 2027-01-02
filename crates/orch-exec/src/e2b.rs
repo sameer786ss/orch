@@ -25,14 +25,14 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::FileWrittenCallback;
 use crate::shared::{
-    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_exact_replacement, apply_multi_replacements,
-    build_grep_args, build_view_file_result, detect_mime_type, is_binary_file,
+    BgCommandRegistry, MAX_VIEW_MEDIA_BYTES, apply_file_edits, build_grep_args,
+    build_view_file_result, compute_line_stats, detect_mime_type, is_binary_file,
     merge_file_and_content_search, parse_grep_output, resolve_command_status, sort_dir_entries,
     validate_git_repo_url,
 };
 use crate::types::{
-    CommandStatusResult, FileEditSpec, ListDirResult, ReadFileBytesResult, RunCommandResult,
-    SearchFilesResult, ViewFileResult, WriteFileResult,
+    CommandStatusResult, EditFileResult, FileEditSpec, ListDirResult, ReadFileBytesResult,
+    RunCommandResult, SearchFilesResult, ViewFileResult, WriteFileResult,
 };
 
 pub const SANDBOX_USER: &str = "user";
@@ -1206,12 +1206,31 @@ impl E2bExecDriver {
         Ok(rel)
     }
 
+    async fn read_optional_text(&self, target: &str) -> Option<String> {
+        let sb = self.sandbox().await.ok()?;
+        let (bytes, size) = sb
+            .read_file_bounded(target, MAX_TEXT_FILE_BYTES + 1)
+            .await
+            .ok()?;
+        if size > MAX_TEXT_FILE_BYTES {
+            return None;
+        }
+        String::from_utf8(bytes).ok()
+    }
+
     pub async fn write_file(&self, file_path: &str, content: &str) -> OrchResult<WriteFileResult> {
         let target = confine_path(file_path)?;
+        let previous_text = self.read_optional_text(&target).await;
         let path = self.write_confined(&target, content).await?;
+        let (lines_added, lines_removed) =
+            compute_line_stats(previous_text.as_deref().unwrap_or(""), content);
         Ok(WriteFileResult {
             path,
             bytes: content.len(),
+            lines_added,
+            lines_removed,
+            previous_text,
+            new_text: content.to_string(),
         })
     }
 
@@ -1231,24 +1250,20 @@ impl E2bExecDriver {
     pub async fn replace_file_content(
         &self,
         file_path: &str,
-        target_text: &str,
-        replacement: &str,
-    ) -> OrchResult<String> {
-        let target = confine_path(file_path)?;
-        let current = self.read_text(&target, file_path).await?;
-        let next = apply_exact_replacement(&current, target_text, replacement, &to_rel_path(&target))?;
-        self.write_confined(&target, &next).await
-    }
-
-    pub async fn multi_replace_file_content(
-        &self,
-        file_path: &str,
         edits: &[FileEditSpec],
-    ) -> OrchResult<String> {
+    ) -> OrchResult<EditFileResult> {
         let target = confine_path(file_path)?;
         let current = self.read_text(&target, file_path).await?;
-        let next = apply_multi_replacements(&current, edits, &to_rel_path(&target))?;
-        self.write_confined(&target, &next).await
+        let next = apply_file_edits(&current, edits, &to_rel_path(&target))?;
+        let path = self.write_confined(&target, &next).await?;
+        let (lines_added, lines_removed) = compute_line_stats(&current, &next);
+        Ok(EditFileResult {
+            path,
+            lines_added,
+            lines_removed,
+            previous_text: current,
+            new_text: next,
+        })
     }
 
     pub async fn list_dir(

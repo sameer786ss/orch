@@ -5,7 +5,7 @@ import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import * as Sentry from "@sentry/react";
-import { api, errorMessage } from "./transport";
+import { cloudApi, errorMessage } from "./transport";
 
 export function connectorCategories(connector: ComposioToolkitDto): string[] {
   const categories = (connector.categories ?? [])
@@ -15,7 +15,7 @@ export function connectorCategories(connector: ComposioToolkitDto): string[] {
 }
 
 export async function fetchConnectors(): Promise<ComposioToolkitDto[]> {
-  const res = await api.GET("/v1/gateway/composio/toolkits");
+  const res = await cloudApi.GET("/v1/gateway/composio/toolkits");
   if (res.error || !res.data) {
     const err = Object.assign(
       new Error(errorMessage(res.error ?? "Failed to load connectors"), { cause: res.error }),
@@ -79,7 +79,7 @@ export function useConnectToolkitMutation() {
     mutationFn: async (toolkitSlug: string) => {
       Sentry.addBreadcrumb({ category: "connectors", message: `connect ${toolkitSlug}` });
       const callbackUrl = await runtime.prepareConnectorCallbackUrl();
-      const res = await api.POST("/v1/gateway/composio/connect", {
+      const res = await cloudApi.POST("/v1/gateway/composio/connect", {
         body: { toolkit: toolkitSlug, callbackUrl },
       });
       if (res.error || !res.data) {
@@ -113,7 +113,7 @@ export function useDisconnectToolkitMutation() {
   return useMutation({
     mutationFn: async (input: { slug: string; connectionId: string }) => {
       Sentry.addBreadcrumb({ category: "connectors", message: `disconnect ${input.slug}` });
-      const res = await api.DELETE("/v1/gateway/composio/connections/{id}", {
+      const res = await cloudApi.DELETE("/v1/gateway/composio/connections/{id}", {
         params: { path: { id: input.connectionId } },
       });
       if (res.error) {

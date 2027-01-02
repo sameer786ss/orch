@@ -1,5 +1,5 @@
 {
-  "orchVersion": "2.0.0",
+  "orchVersion": "2.0.2",
   "compactionThresholdPct": 80,
   "attachmentLimits": {
     "maxAttachmentTotalBytes": 15728640,

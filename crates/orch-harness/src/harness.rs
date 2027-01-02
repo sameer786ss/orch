@@ -9,11 +9,11 @@ use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
-use orch_exec::ExecBackend;
+use orch_exec::{ExecBackend, compute_inline_diff};
 use orch_protocol::{
     ApprovalDecision, AttachmentInputDto, AttachmentModality, BudgetStatusDto,
     COMPACTION_THRESHOLD_PCT, CompactionStatus, CreateThreadRequestDto, DEFAULT_MODEL_ID,
-    DEFAULT_THINKING_LEVEL, DEFAULT_THREAD_TITLE, InteractionDto, InteractionKind,
+    DEFAULT_THINKING_LEVEL, DEFAULT_THREAD_TITLE, FileDiffResponseDto, InteractionDto, InteractionKind,
     InteractionStatus, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_DATA_URL_CHARS,
     MAX_ATTACHMENT_SOURCE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_TEXT_FILE_BYTES,
     ModelModalitiesDto, OrchError, OrchResult, RunInfoDto, RunStatus, SendPromptRequestDto,
@@ -22,7 +22,7 @@ use orch_protocol::{
     UpdateThreadRequestDto, UserEventPayload, WebSearchArgsDto, WorkedItemDto,
     WorkedThoughtItemDto, WorkedToolCallItemDto, WorkedToolCallStatus, basename_of_path,
     canonical_mime_essence, check_attachment_modality_for_model, find_model_definition,
-    infer_tool_display, is_valid_model_id, new_id, resolve_file_mime,
+    infer_tool_display, is_valid_model_id, new_id, normalize_workspace_path, resolve_file_mime,
 };
 use orch_storage::{
     CreateThreadInput, Storage, StoredLlmMessage, StoredThreadRecord, ThreadPatch, ThreadUsageDelta,
@@ -39,7 +39,7 @@ use crate::openrouter::{
 use crate::tools::{
     AskUserArgs, HarnessGatewayClient, MediaAttachment, RunCommandArgs, UpdateStatusArgs,
     apply_status_update, build_core_tool_definitions, execute_workspace_tool,
-    normalize_composio_tools, parse_args, parse_tool_call_arguments, serialize,
+    is_integration_tool_name, parse_args, parse_tool_call_arguments, serialize,
 };
 use crate::utility_ai::{LlmEndpointConfig, UtilityUsage, compact_messages, generate_thread_title};
 
@@ -171,11 +171,16 @@ A task is NOT complete simply because an edit was written to disk. Before conclu
 - **Actionable next steps**: When blocked on external credentials, platform-specific manual builds, or user decisions, state the exact single next action needed cleanly and concisely.
 
 ================================================================================
-10. ECOSYSTEM & RUNTIME CONTEXT RULES
+10. ECOSYSTEM, INTEGRATIONS & RUNTIME CONTEXT RULES
 ================================================================================
-- Runtime details appended below this static instruction block describe the active host environment, workspace root, available external integrations, and any compacted conversation summary.
-- Always treat those runtime parameters as authoritative for the current execution turn (relative path resolution, host shell dialect, connected third-party accounts, and prior compacted state).
-- If external integrations are connected, rely strictly on the current runtime toolset and connected accounts rather than assuming offline or unauthenticated access.
+- Runtime details appended below this static instruction block describe the active host environment, workspace root, and any compacted conversation summary.
+- Always treat those runtime parameters as authoritative for the current execution turn (relative path resolution and host shell dialect).
+- Use workspace tools (`view_file`, `write_file`, `replace_file_content`, `list_dir`, `search`, `run_command`) for workspace files and local commands.
+- Use integration tools for external apps, SaaS APIs, and OAuth integrations (never invent action slugs or parameters):
+  1. Start with `integration_search` to find action slugs, input schemas, and live connection statuses.
+  2. Call `integration_schemas` if any returned action omits its full input schema.
+  3. Call `integration_connect` if a required toolkit is not yet connected, and share the auth link cleanly with the user before executing actions.
+  4. Call `integration_execute` once the connection is active using exact slugs and schema-compliant arguments.
 - Keep responses and edits strictly aligned with the user's explicit priorities and constraints across the entire session."#;
 
 /// Token and OpenRouter telemetry usage of one model call; billing uses `prompt_tokens`
@@ -622,6 +627,41 @@ where
             pending_interactions,
             snapshot_seq,
         })
+    }
+
+    pub async fn get_thread_file_diff(
+        &self,
+        user_id: &str,
+        thread_id: &str,
+        raw_path: &str,
+    ) -> OrchResult<FileDiffResponseDto> {
+        let thread = self
+            .storage
+            .get_thread(user_id, thread_id)
+            .await?
+            .ok_or_else(|| OrchError::not_found(format!("Thread not found: {thread_id}")))?;
+        let rel_path = normalize_workspace_path(Some(&thread.workspace_uri), raw_path);
+        if rel_path.is_empty() || rel_path == "." {
+            return Err(OrchError::bad_request("path must not be empty"));
+        }
+        let baseline = self
+            .storage
+            .get_file_baseline(thread_id, &rel_path)
+            .await?
+            .ok_or_else(|| OrchError::not_found(format!("No diff recorded for {rel_path}")))?;
+        let live_text = match self
+            .hooks
+            .resolve_execution_driver(user_id, &thread.workspace_uri)
+            .await
+        {
+            Ok(driver) => match driver.read_file_content(&rel_path).await {
+                Ok(file) if !file.is_binary && !file.truncated => file.content,
+                _ => None,
+            },
+            Err(_) => None,
+        };
+        let current = live_text.as_deref().unwrap_or(&baseline.latest_content);
+        Ok(compute_inline_diff(&rel_path, &baseline.base_content, current))
     }
 
     pub async fn create_thread(
@@ -1261,11 +1301,6 @@ where
     }
 }
 
-struct ComposioSession {
-    session_id: String,
-    tool_names: HashSet<String>,
-}
-
 struct ToolCallAcc {
     call_id: String,
     name: String,
@@ -1321,8 +1356,6 @@ struct RunContext<H, G> {
     workspace_root: String,
     environment: String,
     tools: Vec<Value>,
-    composio: Option<ComposioSession>,
-    integration_note: String,
     transcript: Vec<StoredLlmMessage>,
     compaction_attempted_at: Option<usize>,
     worked: Option<usize>,
@@ -1342,59 +1375,17 @@ where
         thread: StoredThreadRecord,
         model: &'static StaticModelDefinition,
     ) -> OrchResult<Self> {
-        let (exec, composio, transcript) = tokio::join!(
+        let (exec, transcript) = tokio::join!(
             harness
                 .hooks
                 .resolve_execution_driver(&run.user_id, &thread.workspace_uri),
-            harness.gateway.get_composio_meta_tools(&run.user_id),
             harness
                 .storage
                 .list_llm_messages(&thread.id, thread.summary_up_to_seq)
         );
         let exec = exec?;
         let transcript = transcript?;
-
-        let mut tools = build_core_tool_definitions();
-        let (composio, integration_note) = match composio {
-            Ok(meta) => {
-                let normalized = normalize_composio_tools(&meta.tools);
-                let ordered_tool_names: Vec<String> =
-                    normalized.iter().map(|(name, _)| name.clone()).collect();
-                tools.extend(normalized.into_iter().map(|(_, def)| def));
-
-                let mut toolkits = meta.connected_toolkits;
-                toolkits.sort();
-                toolkits.dedup();
-
-                let composio_tools_list = if ordered_tool_names.is_empty() {
-                    "none".to_string()
-                } else {
-                    ordered_tool_names.join(", ")
-                };
-                let toolkits_list = if toolkits.is_empty() {
-                    "none currently linked (discover and connect integrations on demand via Composio connection/search meta-tools)".to_string()
-                } else {
-                    toolkits.join(", ")
-                };
-
-                let note = format!(
-                    "\n<composio-integrations>\nSession active: true\nConnected toolkits: {toolkits_list}\nAvailable Composio meta-tools: {composio_tools_list}\nUsage: Use Composio meta-tools only for external apps, SaaS APIs, or OAuth integrations; use workspace tools for local files and workspace shell commands. Search for action slugs and inspect their schemas before executing them, and use the connection manager if a required toolkit is not yet authorized.\n</composio-integrations>"
-                );
-                (
-                    Some(ComposioSession {
-                        session_id: meta.session_id,
-                        tool_names: ordered_tool_names.into_iter().collect(),
-                    }),
-                    note,
-                )
-            }
-            Err(err) => {
-                harness
-                    .hooks
-                    .on_error(&err.to_string(), &format!("composioMetaTools:{}", run.user_id));
-                (None, String::new())
-            }
-        };
+        let tools = build_core_tool_definitions();
 
         Ok(Self {
             workspace_root: exec.cwd(),
@@ -1405,8 +1396,6 @@ where
             model,
             exec,
             tools,
-            composio,
-            integration_note,
             transcript,
             compaction_attempted_at: None,
             worked: None,
@@ -1684,33 +1673,6 @@ where
             "{BASE_SYSTEM_PROMPT}\n\n<runtime-context>\nEnvironment: {}\nWorkspace root: {} (paths are relative to this root unless absolute)\n</runtime-context>{summary}",
             self.environment, self.workspace_root
         )
-    }
-
-    async fn ensure_integration_context(&mut self) -> OrchResult<()> {
-        let note = self.integration_note.trim();
-        if note.is_empty() {
-            return Ok(());
-        }
-        let already_current = self
-            .transcript
-            .iter()
-            .rev()
-            .filter(|m| m.role == "developer")
-            .filter_map(|m| m.message.get("content").and_then(Value::as_str))
-            .find(|text| text.contains("<composio-integrations>"))
-            .is_some_and(|text| text == note);
-        if already_current {
-            return Ok(());
-        }
-        self.append_message(
-            "developer",
-            json!({
-                "type": "message",
-                "role": "developer",
-                "content": note,
-            }),
-        )
-        .await
     }
 
     fn request_body(&self) -> Value {
@@ -2119,7 +2081,6 @@ where
             self.harness.hooks.check_budget(&self.run.user_id).await?;
             self.drain_steer().await?;
             self.maybe_compact().await?;
-            self.ensure_integration_context().await?;
 
             let outcome = self.stream_completion().await?;
             self.record_usage(&outcome).await?;
@@ -2277,16 +2238,11 @@ where
         item: &mut WorkedToolCallItemDto,
     ) -> OrchResult<ToolOutcome> {
         let args = parsed?;
-        let composio_session = self
-            .composio
-            .as_ref()
-            .filter(|c| c.tool_names.contains(call.name.as_str()))
-            .map(|c| c.session_id.clone());
-        if let Some(session_id) = composio_session {
+        if is_integration_tool_name(&call.name) {
             let res = self
                 .harness
                 .gateway
-                .execute_composio_meta_tool(&self.run.user_id, &session_id, &call.name, args)
+                .execute_integration_tool(&self.run.user_id, &call.name, args)
                 .await?;
             return Ok(ToolOutcome::ok(serialize(&res)?));
         }
@@ -2300,11 +2256,29 @@ where
                 Ok(ToolOutcome::ok(serialize(&res)?))
             }
             name => {
-                let (content, media) =
+                let out =
                     execute_workspace_tool(&self.exec, name, &args, self.model.modalities).await?;
+                if let Some(change) = out.file_change {
+                    item.display.filename = Some(basename_of_path(&change.path));
+                    item.display.full_path = Some(change.path.clone());
+                    item.display.opens_artifact = true;
+                    item.display.lines_added =
+                        (change.lines_added > 0).then_some(change.lines_added);
+                    item.display.lines_removed =
+                        (change.lines_removed > 0).then_some(change.lines_removed);
+                    self.harness
+                        .storage
+                        .record_file_baseline(
+                            &self.run.thread_id,
+                            &change.path,
+                            &change.base_content,
+                            &change.new_content,
+                        )
+                        .await?;
+                }
                 Ok(ToolOutcome {
-                    content,
-                    media,
+                    content: out.content,
+                    media: out.media,
                     denied: false,
                 })
             }

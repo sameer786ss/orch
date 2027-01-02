@@ -444,6 +444,24 @@ input.toolbar-value{width:44px;background:var(--sunk);border:1px solid var(--lin
 .source-ln{position:sticky;left:0;flex:none;min-width:calc(var(--gutter,3)*1ch + 28px);padding:0 12px;background:var(--code-bg);color:oklch(1 0 0/.28);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;user-select:none}
 .source-line:hover .source-ln{color:oklch(1 0 0/.55)}
 .source-code{flex:1;min-width:0;padding-right:24px;white-space:pre-wrap;overflow-wrap:anywhere}
+.toolbar-seg{display:inline-flex;align-items:center;gap:2px;flex:none;padding:2px;border-radius:var(--r-sm);background:var(--sunk);border:1px solid var(--line)}
+.toolbar-seg-btn{height:20px;padding:0 8px;border-radius:var(--r-xs);color:var(--fg-3);font-size:var(--fs-xs);font-weight:560;transition:background-color .12s,color .12s}
+.toolbar-seg-btn:hover{color:var(--fg-2)}
+.toolbar-seg-btn[data-active]{background:var(--raise);color:var(--fg);box-shadow:0 1px 2px oklch(0 0 0/.14)}
+.diff-stats{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+.diff-gutter{position:sticky;left:0;display:inline-flex;align-items:center;flex:none;background:inherit;user-select:none}
+.diff-ln{min-width:calc(var(--gutter,3)*1ch + 16px);padding:0 6px 0 10px;color:oklch(1 0 0/.28);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.diff-sigil{width:16px;text-align:center;color:oklch(1 0 0/.25);font-weight:600}
+.diff-line[data-kind="context"] .diff-gutter{background:var(--code-bg)}
+.diff-line[data-kind="added"]{background:oklch(.62 .17 152/.13);box-shadow:inset 2.5px 0 0 oklch(.74 .16 152)}
+.diff-line[data-kind="added"] .diff-gutter{background:color-mix(in oklab,var(--code-bg) 87%,oklch(.62 .17 152))}
+.diff-line[data-kind="added"] .diff-ln,.diff-line[data-kind="added"] .diff-sigil{color:oklch(.79 .15 152)}
+.diff-line[data-kind="added"]:hover{background:oklch(.62 .17 152/.19)}
+.diff-line[data-kind="removed"]{background:oklch(.62 .19 25/.13);box-shadow:inset 2.5px 0 0 oklch(.72 .17 22)}
+.diff-line[data-kind="removed"] .diff-gutter{background:color-mix(in oklab,var(--code-bg) 87%,oklch(.62 .19 25))}
+.diff-line[data-kind="removed"] .diff-ln,.diff-line[data-kind="removed"] .diff-sigil{color:oklch(.73 .16 22)}
+.diff-line[data-kind="removed"]:hover{background:oklch(.62 .19 25/.19)}
+.diff-line[data-kind="context"]:hover .diff-ln{color:oklch(1 0 0/.55)}
 .doc{flex:1;min-width:0;min-height:0;overflow:hidden auto;overscroll-behavior:none;contain:strict}
 .doc>.prose{max-width:var(--chat-w);margin:0 auto;padding:24px 24px 48px}
 .media-view{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;min-height:0;padding:24px;overflow:hidden auto;overscroll-behavior:none;background:repeating-conic-gradient(var(--sunk) 0% 25%,var(--stage) 0% 50%) 50%/16px 16px;contain:strict}

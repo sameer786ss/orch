@@ -2,8 +2,15 @@ import { useState, useTransition, type FormEvent } from "react";
 import { getClientConstants } from "@orch/api-client/core";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
-import { errorMessage } from "../../lib/transport";
-import { createCloudWorkspace, isDefaultWorkspace, openLocalFolder, selectWorkspace, useCurrentWorkspace } from "../../lib/workspaces";
+import { errorMessage, isCloudWorkspaceUri } from "../../lib/transport";
+import {
+  createCloudWorkspace,
+  defaultWorkspaceLabelFor,
+  isDefaultWorkspace,
+  openLocalFolder,
+  selectWorkspace,
+  useCurrentWorkspace,
+} from "../../lib/workspaces";
 import { useCloudDialog } from "../shell/shellStore";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
@@ -82,47 +89,78 @@ export function CloudWorkspaceDialog() {
 }
 
 export function WorkspacePicker() {
-  const { workspaces, workspacePath, label, isDefault } = useCurrentWorkspace();
+  const { workspaces, workspacePath, label } = useCurrentWorkspace();
   const openCloud = useCloudDialog((s) => s.setOpen);
   const [err, setErr] = useState<string | null>(null);
+  const c = getClientConstants();
+  const supportsLocal = runtime.supportsLocal;
   const others = workspaces.filter((w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri));
-  const web = runtime.kind === "web";
-  const icon = web ? "cloud" : "folder";
+  const localOthers = others.filter((w) => !isCloudWorkspaceUri(w.workspaceUri));
+  const cloudOthers = others.filter((w) => isCloudWorkspaceUri(w.workspaceUri));
+  const activeIsCloud = isCloudWorkspaceUri(workspacePath);
 
   return (
     <>
       <Menu>
         <MenuTrigger asChild>
           <Button size="sm" className="composer-control ws-picker-btn">
-            <Icon name={icon} />
-            <span className="truncate">{isDefault ? getClientConstants().defaultWorkspaceLabel : label}</span>
+            <Icon name={activeIsCloud ? "cloud" : "folder"} />
+            <span className="truncate">{label}</span>
             <Icon name="chev-d" className="chevron" />
           </Button>
         </MenuTrigger>
         <MenuContent align="start" side="bottom">
-          <div className="menu-label">{web ? "Cloud workspaces" : "Workspaces"}</div>
-          <MenuItem selected={isDefault} onSelect={() => void selectWorkspace(null)}>
-            <Icon name="folder" />
-            <span className="row-label">{getClientConstants().defaultWorkspaceLabel}</span>
+          {supportsLocal && (
+            <>
+              <div className="menu-label">Local workspaces</div>
+              <MenuItem
+                selected={workspacePath === c.localDefaultWorkspace}
+                onSelect={() => void selectWorkspace({ workspaceUri: c.localDefaultWorkspace })}
+              >
+                <Icon name="folder" />
+                <span className="row-label">{defaultWorkspaceLabelFor(c.localDefaultWorkspace)}</span>
+              </MenuItem>
+              {localOthers.map((ws) => (
+                <MenuItem
+                  key={ws.workspaceUri}
+                  title={ws.workspaceUri}
+                  selected={ws.workspaceUri === workspacePath}
+                  onSelect={() => void selectWorkspace(ws)}
+                >
+                  <Icon name="folder" />
+                  <span className="row-label">{ws.label}</span>
+                </MenuItem>
+              ))}
+              <MenuItem onSelect={() => void openLocalFolder(setErr)}>
+                <Icon name="folder-open" />
+                <span className="row-label">Open local folder…</span>
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          )}
+          <div className="menu-label">Cloud workspaces</div>
+          <MenuItem
+            selected={workspacePath === c.cloudDefaultWorkspace}
+            onSelect={() => void selectWorkspace({ workspaceUri: c.cloudDefaultWorkspace })}
+          >
+            <Icon name="cloud" />
+            <span className="row-label">{defaultWorkspaceLabelFor(c.cloudDefaultWorkspace)}</span>
           </MenuItem>
-          {others.map((ws) => (
-            <MenuItem key={ws.workspaceUri} title={ws.repoUrl || ws.workspaceUri} selected={ws.workspaceUri === workspacePath} onSelect={() => void selectWorkspace(ws)}>
-              <Icon name={icon} />
+          {cloudOthers.map((ws) => (
+            <MenuItem
+              key={ws.workspaceUri}
+              title={ws.repoUrl || ws.workspaceUri}
+              selected={ws.workspaceUri === workspacePath}
+              onSelect={() => void selectWorkspace(ws)}
+            >
+              <Icon name="cloud" />
               <span className="row-label">{ws.label}</span>
             </MenuItem>
           ))}
-          <MenuSeparator />
-          {web ? (
-            <MenuItem onSelect={() => openCloud(true)}>
-              <Icon name="plus" />
-              <span className="row-label">New cloud workspace…</span>
-            </MenuItem>
-          ) : (
-            <MenuItem onSelect={() => void openLocalFolder(setErr)}>
-              <Icon name="folder-open" />
-              <span className="row-label">Open local folder…</span>
-            </MenuItem>
-          )}
+          <MenuItem onSelect={() => openCloud(true)}>
+            <Icon name="plus" />
+            <span className="row-label">New cloud workspace…</span>
+          </MenuItem>
         </MenuContent>
       </Menu>
       {err && <Alert message={err} onDismiss={() => setErr(null)} />}

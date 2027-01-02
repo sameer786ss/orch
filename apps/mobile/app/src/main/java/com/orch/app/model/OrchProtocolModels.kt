@@ -147,6 +147,13 @@ data class CreateThreadRequestDto(
 )
 
 @Serializable
+enum class DiffLineKind {
+    @SerialName("context") CONTEXT,
+    @SerialName("added") ADDED,
+    @SerialName("removed") REMOVED,
+}
+
+@Serializable
 data class DirEntryDto(
     val isDir: Boolean,
     val modifiedAt: String? = null,
@@ -164,6 +171,22 @@ data class FileContentResponseDto(
     val sizeBytes: Long,
     val truncated: Boolean,
     val viewerKind: ViewerKind,
+)
+
+@Serializable
+data class FileDiffLineDto(
+    val content: String,
+    val kind: DiffLineKind,
+    val newLine: Int? = null,
+    val oldLine: Int? = null,
+)
+
+@Serializable
+data class FileDiffResponseDto(
+    val lines: List<FileDiffLineDto> = emptyList(),
+    val linesAdded: Int,
+    val linesRemoved: Int,
+    val path: String,
 )
 
 @Serializable
@@ -543,6 +566,8 @@ data class ToolDisplayDto(
     val icon: ToolIcon,
     val label: String,
     val lineRange: String? = null,
+    val linesAdded: Int? = null,
+    val linesRemoved: Int? = null,
     val opensArtifact: Boolean,
     val targetText: String? = null,
 )

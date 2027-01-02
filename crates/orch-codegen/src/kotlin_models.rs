@@ -12,6 +12,7 @@ const MOBILE_PATHS: &[&str] = &[
     "/v1/workspaces/warm",
     "/v1/threads",
     "/v1/threads/{id}",
+    "/v1/threads/{id}/diff",
     "/v1/threads/{id}/runs",
     "/v1/threads/{id}/steer",
     "/v1/runs/{id}/cancel",

@@ -274,7 +274,14 @@ internal fun ChatPaneHost(
             onBack = onBack,
             onPickWorkspace = onPickWorkspace,
             onOpenWork = onOpenWork,
-            onOpenFile = { path -> vm.workspaceController.openFile(vm.chat.value.workspaceUri, path) },
+            onOpenFile = { path ->
+                vm.workspaceController.openFile(
+                    vm.chat.value.workspaceUri,
+                    path,
+                    threadId = vm.chat.value.threadId,
+                    preferDiff = true,
+                )
+            },
             onRetryLoad = { vm.chat.value.threadId?.let { vm.chatController.openThread(it, force = true) } },
             composer = ComposerActions(
                 onSend = vm.chatController::send,
@@ -440,8 +447,15 @@ internal fun InspectorHost(
                         connectorIcons = rememberConnectorIcons(vm),
                         docked = docked,
                         onOpenFile = { path ->
-                            val uri = vm.chat.value.workspaceUri
-                            finish { vm.workspaceController.openFile(uri, path) }
+                            val chatState = vm.chat.value
+                            finish {
+                                vm.workspaceController.openFile(
+                                    chatState.workspaceUri,
+                                    path,
+                                    threadId = chatState.threadId,
+                                    preferDiff = true,
+                                )
+                            }
                         },
                         onDismiss = close
                     )
@@ -458,7 +472,17 @@ internal fun InspectorHost(
                         changedPaths = if (target.isChat) rememberChangedPaths(vm) else emptySet(),
                         docked = docked,
                         onBrowse = { path, query -> vm.workspaceController.browseFiles(target.uri, path, query) },
-                        onOpen = { path -> finish { vm.workspaceController.openFile(target.uri, path) } },
+                        onOpen = { path ->
+                            val threadId = if (target.isChat) vm.chat.value.threadId else null
+                            finish {
+                                vm.workspaceController.openFile(
+                                    target.uri,
+                                    path,
+                                    threadId = threadId,
+                                    preferDiff = false,
+                                )
+                            }
+                        },
                         onDismiss = close
                     )
                 } else if (target != null && tool == Tool.Terminal) {
