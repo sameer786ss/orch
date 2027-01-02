@@ -243,16 +243,5 @@ val clientConstants = ClientConstants(
             maxTokens = 32768L,
             thinkingLevels = listOf(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH),
         ),
-        ModelOptionDto(
-            id = "z-ai/glm-4.7-flash",
-            provider = "z-ai",
-            name = "GLM 4.7 Flash",
-            reasoning = true,
-            modalities = ModelModalitiesDto(image = false, file = false),
-            structuredOutputs = true,
-            contextWindow = 131072L,
-            maxTokens = 117964L,
-            thinkingLevels = listOf(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH),
-        ),
     ),
 )
