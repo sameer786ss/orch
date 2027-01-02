@@ -22,7 +22,7 @@ import com.orch.app.model.clientConstants
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchWavyProgress
-import com.orch.app.ui.components.formatTokenCount
+import com.orch.app.data.formatTokens
 import kotlin.math.roundToInt
 
 @Composable
@@ -58,13 +58,13 @@ fun UsageSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = formatTokenCount(promptTokens),
+                    text = formatTokens(promptTokens),
                     style = MaterialTheme.typography.headlineLarge,
                     color = if (ratio >= threshold) scheme.error else scheme.onSurface
                 )
                 if (contextWindow > 0L) {
                     Text(
-                        text = "of ${formatTokenCount(contextWindow, compactWhole = true)} tokens",
+                        text = "of ${formatTokens(contextWindow)} tokens",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -110,9 +110,9 @@ fun UsageSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                UsageMetricRow("Input", formatTokenCount(totalInputTokens))
-                UsageMetricRow("Output", formatTokenCount(totalOutputTokens))
-                UsageMetricRow("Reasoning", formatTokenCount(totalReasoningTokens))
+                UsageMetricRow("Input", formatTokens(totalInputTokens))
+                UsageMetricRow("Output", formatTokens(totalOutputTokens))
+                UsageMetricRow("Reasoning", formatTokens(totalReasoningTokens))
             }
         }
     }

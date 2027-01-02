@@ -3,7 +3,7 @@ package com.orch.app.chat
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
 import com.orch.app.data.isWriteToolName
-import com.orch.app.data.normalizeFilePath
+import com.orch.app.data.clientNormalizeWorkspacePath
 import com.orch.app.data.pathBasename
 import com.orch.app.model.AttachmentInputDto
 import com.orch.app.model.RunStatus
@@ -305,7 +305,7 @@ internal class TimelineProjector {
     fun project(key: String, snapshot: TimelineSnapshot, status: RunStatus?, error: String?): TimelineRows {
         if (files !== snapshot.files) {
             files = snapshot.files
-            paths = files.values.asSequence().flatten().mapTo(HashSet()) { normalizeFilePath(it.path) }
+            paths = files.values.asSequence().flatten().mapTo(HashSet()) { clientNormalizeWorkspacePath(null, it.path) }
         }
         val blocks = snapshot.blocks
         val start = snapshot.turnStart

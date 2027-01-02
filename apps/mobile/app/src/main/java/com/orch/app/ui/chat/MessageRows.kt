@@ -52,7 +52,7 @@ import com.orch.app.chat.WorkRow
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.OrchNotice
-import com.orch.app.ui.components.formatTokenCount
+import com.orch.app.data.formatTokens
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
@@ -389,7 +389,7 @@ private fun CompactionLine(row: CompactionRow) {
         return
     }
     val label = buildString {
-        append("Context compacted · ${formatTokenCount(body.tokensBefore)} → ${formatTokenCount(body.tokensAfter ?: 0L)}")
+        append("Context compacted · ${formatTokens(body.tokensBefore)} → ${formatTokens(body.tokensAfter ?: 0L)}")
         if (duration != null) append(" · $duration")
     }
     val summary = body.summary?.trim()?.takeIf { it.isNotEmpty() }

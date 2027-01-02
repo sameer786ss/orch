@@ -23,7 +23,7 @@ android {
 
   defaultConfig {
     applicationId = "com.orch.app"
-    minSdk = 31
+    minSdk = 33
     targetSdk = 37
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
@@ -122,6 +122,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
   implementation(libs.coil.compose)
+  implementation(libs.coil.gif)
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)
   implementation(libs.telephoto.zoomable.image.coil3)

@@ -1,16 +1,10 @@
-import type { ModelModalitiesDto, ThinkingLevel } from "@orch/api-client";
+import type { ThinkingLevel } from "@orch/api-client";
 import { useChatStore, useSelectedModel } from "../../lib/store";
 import { formatTokens, titleCase } from "../../lib/utils";
+import { ModelLogo } from "../common/ModelLogo";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
-
-function formatModalities(m: ModelModalitiesDto): string {
-  const parts: string[] = [];
-  if (m.image) parts.push("images");
-  if (m.file) parts.push("files");
-  return parts.length > 0 ? ` · ${parts.join(", ")}` : "";
-}
 
 export function ModelMenu() {
   const { models, selectedModel: selected } = useSelectedModel();
@@ -24,7 +18,7 @@ export function ModelMenu() {
     <Menu>
       <MenuTrigger asChild>
         <Button size="sm" className="composer-control model-btn" aria-label="Model and thinking effort">
-          <Icon name="spark" className="spark" />
+          <ModelLogo modelId={selected?.id} provider={selected?.provider} />
           <span className="truncate">{selected?.name ?? "Select model"}</span>
           {current && <span className="model-effort">{titleCase(current)}</span>}
           <Icon name="chev-d" className="chevron" />
@@ -35,12 +29,11 @@ export function ModelMenu() {
         {models.length === 0 && <MenuItem disabled>No models available</MenuItem>}
         {models.map((model) => (
           <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
-            <Icon name="spark" />
+            <ModelLogo modelId={model.id} provider={model.provider} />
             <span className="row-label">{model.name}</span>
-            <span className="row-meta">
-              {model.contextWindow ? formatTokens(model.contextWindow) : ""}
-              {formatModalities(model.modalities)}
-            </span>
+            {model.contextWindow > 0 && (
+              <span className="row-meta">{formatTokens(model.contextWindow)}</span>
+            )}
           </MenuItem>
         ))}
         {current && (

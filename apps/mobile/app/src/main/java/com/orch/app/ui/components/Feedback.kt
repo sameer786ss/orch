@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -112,12 +110,4 @@ fun OrchEmptyState(
             OrchButton(text = actionLabel, onClick = onAction, style = OrchButtonStyle.Tonal)
         }
     }
-}
-
-@Composable
-fun OrchSnackbarHost(
-    hostState: SnackbarHostState,
-    modifier: Modifier = Modifier
-) {
-    SnackbarHost(hostState = hostState, modifier = modifier)
 }

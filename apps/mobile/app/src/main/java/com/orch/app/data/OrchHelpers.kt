@@ -25,7 +25,14 @@ import com.orch.app.model.UserEventPayload
 import com.orch.app.model.ViewerKind
 import com.orch.app.model.WorkedItemDto
 import com.orch.app.model.clientConstants
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.EOFException
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.YearMonth
@@ -131,8 +138,13 @@ fun clientNormalizeWorkspacePath(workspaceRoot: String?, raw: String): String {
     return out
 }
 
-fun clientResolveFileMime(filePath: String, overrideMime: String? = null): String {
-    val ext = pathExt(filePath)
+fun resolveFileMime(filePath: String, overrideMime: String? = null): String {
+    val normalizedInput = if ('.' in filePath || '/' in filePath || '\\' in filePath || filePath.isEmpty()) {
+        filePath
+    } else {
+        "file.$filePath"
+    }
+    val ext = pathExt(normalizedInput)
     clientConstants.codeMimeTypes[ext]?.let { return it }
 
     val ov = overrideMime?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
@@ -145,7 +157,6 @@ fun clientResolveFileMime(filePath: String, overrideMime: String? = null): Strin
 
     STATIC_EXT_MIMES[ext]?.let { return it }
     if (ext in MARKDOWN_EXT_SET) return "text/markdown"
-    if (ext in clientConstants.codeMimeTypes) return "text/plain"
     return "application/octet-stream"
 }
 
@@ -153,22 +164,19 @@ fun clientClassifyViewerKind(filePath: String, mime: String? = null, isBinary: B
     val ext = pathExt(filePath)
     val lowerMime = mime.orEmpty().lowercase(Locale.ROOT)
 
-    if (isBinary) {
-        if (ext in PDF_EXT_SET || lowerMime == "application/pdf") return ViewerKind.PDF
-        if (ext in IMAGE_VIEWER_EXT_SET || lowerMime.startsWith("image/")) return ViewerKind.IMAGE
-        if (ext in VIDEO_EXT_SET || lowerMime.startsWith("video/")) return ViewerKind.VIDEO
-        if (ext in AUDIO_EXT_SET || lowerMime.startsWith("audio/")) return ViewerKind.AUDIO
-        return ViewerKind.BINARY
+    if (!isBinary) {
+        if (ext in MARKDOWN_EXT_SET || lowerMime.startsWith("text/markdown")) return ViewerKind.MARKDOWN
+        if (ext in clientConstants.codeMimeTypes) return ViewerKind.TEXT
     }
 
-    if (ext in MARKDOWN_EXT_SET || lowerMime.startsWith("text/markdown")) return ViewerKind.MARKDOWN
-    if (ext in clientConstants.codeMimeTypes) return ViewerKind.TEXT
-    if (ext in PDF_EXT_SET || lowerMime == "application/pdf") return ViewerKind.PDF
-    if (ext in IMAGE_VIEWER_EXT_SET || lowerMime.startsWith("image/")) return ViewerKind.IMAGE
-    if (ext in VIDEO_EXT_SET || lowerMime.startsWith("video/")) return ViewerKind.VIDEO
-    if (ext in AUDIO_EXT_SET || lowerMime.startsWith("audio/")) return ViewerKind.AUDIO
-    if (ext in BINARY_EXT_SET) return ViewerKind.BINARY
-    return ViewerKind.TEXT
+    return when {
+        ext in PDF_EXT_SET || lowerMime == "application/pdf" -> ViewerKind.PDF
+        ext in IMAGE_VIEWER_EXT_SET || lowerMime.startsWith("image/") -> ViewerKind.IMAGE
+        ext in VIDEO_EXT_SET || lowerMime.startsWith("video/") -> ViewerKind.VIDEO
+        ext in AUDIO_EXT_SET || lowerMime.startsWith("audio/") -> ViewerKind.AUDIO
+        isBinary || ext in BINARY_EXT_SET -> ViewerKind.BINARY
+        else -> ViewerKind.TEXT
+    }
 }
 
 fun formatRelativeTimeMs(epochMs: Long, nowMs: Long): String {
@@ -250,7 +258,7 @@ private fun canonicalMimeEssence(mimeType: String): String {
 }
 
 fun clientClassifyAttachmentModality(name: String, mime: String? = null): AttachmentModality? {
-    val resolved = clientResolveFileMime(name, mime?.takeIf { it.isNotBlank() })
+    val resolved = resolveFileMime(name, mime?.takeIf { it.isNotBlank() })
     val essence = canonicalMimeEssence(resolved)
     if (essence in VISION_MIME_TYPES) return AttachmentModality.IMAGE
     if (essence == "application/pdf") return AttachmentModality.FILE
@@ -636,4 +644,102 @@ class TimelineEngine {
         is WorkedItemDto.Thought -> v1.id
         is WorkedItemDto.ToolCall -> v1.id
     }
+}
+
+fun Throwable.isCancellation(): Boolean =
+    this is CancellationException || this is ClientException.Cancelled
+
+fun Throwable.httpStatus(): Int? = when (val root = generateSequence(this) { it.cause }.firstOrNull { it is ClientException }) {
+    is ClientException.Api -> root.status
+    is ClientException.Unauthorized -> 401
+    else -> null
+}
+
+fun Throwable.errorCode(): String? = when (val root = generateSequence(this) { it.cause }.firstOrNull { it is ClientException }) {
+    is ClientException.Api -> root.code ?: "HTTP_${root.status}"
+    is ClientException.Unauthorized -> "UNAUTHENTICATED"
+    is ClientException.Network -> "NETWORK"
+    is ClientException.InvalidInput -> "INVALID_INPUT"
+    is ClientException.Serialization -> "SERIALIZATION"
+    else -> null
+}
+
+fun Throwable.isAuthFailure(): Boolean {
+    val status = httpStatus()
+    return status == 401 || status == 403
+}
+
+fun Throwable.toUiMessage(): String {
+    if (isCancellation()) throw this as? CancellationException ?: CancellationException(message)
+    for (cause in generateSequence(this) { it.cause }) {
+        when (cause) {
+            is ClientException.Api -> return cause.detail
+            is ClientException.Unauthorized -> return cause.detail
+            is ClientException.Network -> return cause.detail
+            is ClientException.InvalidInput -> return cause.detail
+            is ClientException.Serialization -> return cause.detail
+            is UnknownHostException -> return "No internet connection."
+            is SocketTimeoutException -> return "Request timed out."
+            is ConnectException,
+            is SocketException,
+            is EOFException -> return "Connection lost. Please check your network."
+        }
+    }
+    return when (this) {
+        is IOException -> message ?: "Connection lost."
+        else -> message ?: "Something went wrong."
+    }
+}
+
+suspend inline fun <T> runCoreCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (ce: CancellationException) {
+    throw ce
+} catch (ce: ClientException.Cancelled) {
+    throw CancellationException(ce.message)
+} catch (t: Throwable) {
+    Result.failure(t)
+}
+
+fun normalizeWorkspaceUri(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty().trimEnd('/')
+    if (trimmed.isEmpty()) return ""
+    if (trimmed == clientConstants.localDefaultWorkspace) {
+        return clientConstants.cloudDefaultWorkspace
+    }
+    return trimmed
+}
+
+fun artifactDisplayName(path: String): String {
+    if (path.startsWith("content://")) {
+        val fragment = path.substringAfter("#name=", "")
+        if (fragment.isNotEmpty()) return fragment
+    }
+    val base = pathBasename(path)
+    return base.ifEmpty { "File" }
+}
+
+fun UserEventDto.threadIdOrNull(): String? = when (val p = payload) {
+    is UserEventPayload.ThreadCreated -> p.thread.id
+    is UserEventPayload.ThreadUpdated -> p.thread.id
+    is UserEventPayload.ThreadDeleted -> p.threadId
+    is UserEventPayload.RunStarted -> p.threadId
+    is UserEventPayload.RunFinished -> p.threadId
+    is UserEventPayload.BlockStarted -> p.threadId
+    is UserEventPayload.BlockDelta -> p.threadId
+    is UserEventPayload.BlockFinished -> p.threadId
+    is UserEventPayload.WorkedItemStarted -> p.threadId
+    is UserEventPayload.WorkedItemDelta -> p.threadId
+    is UserEventPayload.WorkedItemFinished -> p.threadId
+    is UserEventPayload.InteractionRequired -> p.threadId
+    is UserEventPayload.InteractionResolved -> p.threadId
+    is UserEventPayload.UsageUpdated -> p.threadId
+    is UserEventPayload.CompactionStarted -> p.threadId
+    is UserEventPayload.CompactionFinished -> p.threadId
+    is UserEventPayload.StatusUpdated -> p.threadId
+    is UserEventPayload.BudgetUpdated,
+    is UserEventPayload.WorkspaceFilesChanged,
+    is UserEventPayload.WorkspaceDeleted,
+    UserEventPayload.ResyncRequired,
+    UserEventPayload.Heartbeat -> null
 }

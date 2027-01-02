@@ -22,7 +22,7 @@ import com.orch.app.ui.components.OrchMeta
 import com.orch.app.ui.components.OrchRunStatusIndicator
 import com.orch.app.ui.components.OrchSectionLabel
 import com.orch.app.ui.components.OrchSwipeToDelete
-import com.orch.app.ui.components.formatRelativeTime
+import com.orch.app.data.formatRelativeTimeMs
 import com.orch.app.ui.components.highlightMatches
 import com.orch.app.ui.sessionUpdatedMillis
 import com.orch.app.ui.theme.OrchTextStyles
@@ -75,7 +75,7 @@ fun RunRow(
     val scheme = MaterialTheme.colorScheme
     val group = session.runGroup()
     val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
-    val time = if (updatedMs > 0L) formatRelativeTime(updatedMs, nowMillis) else null
+    val time = if (updatedMs > 0L) formatRelativeTimeMs(updatedMs, nowMillis) else null
     val subtitle = runSubtitle(session, group, showWorkspace)
     val highlight = SpanStyle(color = scheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
     val title = remember(session.title, query, highlight) { highlightMatches(session.displayTitle(), query.trim(), highlight) }

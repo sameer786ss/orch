@@ -11,7 +11,6 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.TimelineEngine
 import com.orch.app.data.TranscriptionListener
 import com.orch.app.data.runCoreCatching
-import com.orch.app.data.seqLong
 import com.orch.app.data.threadIdOrNull
 import com.orch.app.data.toUiMessage
 import com.orch.app.data.validateAttachments
@@ -588,7 +587,7 @@ class ChatStreamController(
                 return
             }
         }
-        val seq = event.seqLong()
+        val seq = event.seq
         when (val ev = event.payload) {
             is UserEventPayload.ThreadCreated -> {
                 sessionsController.upsertThread(ev.thread)

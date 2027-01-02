@@ -17,7 +17,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.sentry.Sentry
 import com.orch.app.data.OrchJson
-import com.orch.app.data.extractFileExtension
+import com.orch.app.data.pathBasename
+import com.orch.app.data.pathExt
 import com.orch.app.ui.theme.OfficeExcel
 import com.orch.app.ui.theme.OfficePowerPoint
 import com.orch.app.ui.theme.OfficeWord
@@ -66,7 +67,7 @@ private object SymbolIconRegistry {
     }
 
     fun resolveSlug(index: SymbolIconIndex, rawName: String, isDir: Boolean, opened: Boolean): String {
-        val base = extractBaseName(rawName)
+        val base = pathBasename(rawName.trim())
         val lower = base.lowercase(Locale.ROOT)
         if (isDir) {
             return index.folderNames[lower]
@@ -110,13 +111,6 @@ private val OfficeExtensions = mapOf(
     "pptx" to OfficeGlyph(Symbols.Slideshow, OfficePowerPoint),
 )
 
-private fun extractBaseName(rawName: String): String =
-    rawName
-        .trim()
-        .trimEnd('/', '\\')
-        .substringAfterLast('/')
-        .substringAfterLast('\\')
-
 @Composable
 fun FileIcon(
     name: String,
@@ -127,7 +121,7 @@ fun FileIcon(
     contentDescription: String? = null
 ) {
     if (!isDir) {
-        val office = OfficeExtensions[extractFileExtension(extractBaseName(name))]
+        val office = OfficeExtensions[pathExt(name.trim())]
         if (office != null) {
             Symbol(
                 glyph = office.glyph,

@@ -5,7 +5,6 @@ import io.sentry.HttpStatusCodeRange
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.okhttp.SentryOkHttpInterceptor
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,25 +18,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
-import com.orch.app.model.ClientException
 import com.orch.app.model.DirEntryDto
 import com.orch.app.model.FileSearchMatchDto
-import com.orch.app.model.ThinkingLevel
 import com.orch.app.model.UserEventDto
-import com.orch.app.model.UserEventPayload
 import com.orch.app.model.clientConstants
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import java.io.EOFException
 import java.io.File
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -88,132 +79,6 @@ val unauthedMobileClient: OrchApiClient by lazy {
         baseUrl = clientConstants.defaultCloudApiUrl,
         tokenProvider = AuthTokenProvider { null },
     )
-}
-
-fun ThinkingLevel.wireValue(): String = when (this) {
-    ThinkingLevel.LOW -> "low"
-    ThinkingLevel.MEDIUM -> "medium"
-    ThinkingLevel.HIGH -> "high"
-}
-
-fun clientThinkingFromWire(raw: String?): ThinkingLevel? = when (raw?.trim()?.lowercase()) {
-    "low" -> ThinkingLevel.LOW
-    "medium" -> ThinkingLevel.MEDIUM
-    "high" -> ThinkingLevel.HIGH
-    else -> null
-}
-
-fun Throwable.isCancellation(): Boolean =
-    this is CancellationException || this is ClientException.Cancelled
-
-fun Throwable.httpStatus(): Int? = when (val root = generateSequence(this) { it.cause }.firstOrNull { it is ClientException }) {
-    is ClientException.Api -> root.status
-    is ClientException.Unauthorized -> 401
-    else -> null
-}
-
-fun Throwable.errorCode(): String? = when (val root = generateSequence(this) { it.cause }.firstOrNull { it is ClientException }) {
-    is ClientException.Api -> root.code ?: "HTTP_${root.status}"
-    is ClientException.Unauthorized -> "UNAUTHENTICATED"
-    is ClientException.Network -> "NETWORK"
-    is ClientException.InvalidInput -> "INVALID_INPUT"
-    is ClientException.Serialization -> "SERIALIZATION"
-    else -> null
-}
-
-fun Throwable.isAuthFailure(): Boolean {
-    val status = httpStatus()
-    return status == 401 || status == 403
-}
-
-fun Throwable.toUiMessage(): String {
-    if (isCancellation()) throw this as? CancellationException ?: CancellationException(message)
-    for (cause in generateSequence(this) { it.cause }) {
-        when (cause) {
-            is ClientException.Api -> return cause.detail
-            is ClientException.Unauthorized -> return cause.detail
-            is ClientException.Network -> return cause.detail
-            is ClientException.InvalidInput -> return cause.detail
-            is ClientException.Serialization -> return cause.detail
-            is UnknownHostException -> return "No internet connection."
-            is SocketTimeoutException -> return "Request timed out."
-            is ConnectException,
-            is SocketException,
-            is EOFException -> return "Connection lost. Please check your network."
-        }
-    }
-    return when (this) {
-        is IOException -> message ?: "Connection lost."
-        else -> message ?: "Something went wrong."
-    }
-}
-
-suspend inline fun <T> runCoreCatching(block: () -> T): Result<T> = try {
-    Result.success(block())
-} catch (ce: CancellationException) {
-    throw ce
-} catch (ce: ClientException.Cancelled) {
-    throw CancellationException(ce.message)
-} catch (t: Throwable) {
-    Result.failure(t)
-}
-
-fun normalizeWorkspaceUri(raw: String?): String {
-    val trimmed = raw?.trim().orEmpty().trimEnd('/')
-    if (trimmed.isEmpty()) return ""
-    if (trimmed == clientConstants.localDefaultWorkspace) {
-        return clientConstants.cloudDefaultWorkspace
-    }
-    return trimmed
-}
-
-fun extractFileExtension(name: String): String = pathExt(name)
-
-fun normalizeFilePath(path: String): String = clientNormalizeWorkspacePath(null, path)
-
-fun resolveFileMime(filePath: String, overrideMime: String? = null): String {
-    val normalizedInput = if ('.' in filePath || '/' in filePath || '\\' in filePath || filePath.isEmpty()) {
-        filePath
-    } else {
-        "file.$filePath"
-    }
-    return clientResolveFileMime(normalizedInput, overrideMime)
-}
-
-fun artifactDisplayName(path: String): String {
-    if (path.startsWith("content://")) {
-        val fragment = path.substringAfter("#name=", "")
-        if (fragment.isNotEmpty()) return fragment
-    }
-    val base = pathBasename(path)
-    return base.ifEmpty { "File" }
-}
-
-fun UserEventDto.seqLong(): Long = seq
-
-fun UserEventDto.threadIdOrNull(): String? = when (val p = payload) {
-    is UserEventPayload.ThreadCreated -> p.thread.id
-    is UserEventPayload.ThreadUpdated -> p.thread.id
-    is UserEventPayload.ThreadDeleted -> p.threadId
-    is UserEventPayload.RunStarted -> p.threadId
-    is UserEventPayload.RunFinished -> p.threadId
-    is UserEventPayload.BlockStarted -> p.threadId
-    is UserEventPayload.BlockDelta -> p.threadId
-    is UserEventPayload.BlockFinished -> p.threadId
-    is UserEventPayload.WorkedItemStarted -> p.threadId
-    is UserEventPayload.WorkedItemDelta -> p.threadId
-    is UserEventPayload.WorkedItemFinished -> p.threadId
-    is UserEventPayload.InteractionRequired -> p.threadId
-    is UserEventPayload.InteractionResolved -> p.threadId
-    is UserEventPayload.UsageUpdated -> p.threadId
-    is UserEventPayload.CompactionStarted -> p.threadId
-    is UserEventPayload.CompactionFinished -> p.threadId
-    is UserEventPayload.StatusUpdated -> p.threadId
-    is UserEventPayload.BudgetUpdated,
-    is UserEventPayload.WorkspaceFilesChanged,
-    is UserEventPayload.WorkspaceDeleted,
-    UserEventPayload.ResyncRequired,
-    UserEventPayload.Heartbeat -> null
 }
 
 class OrchClientBridge(val authManager: AuthManager) {
@@ -332,10 +197,9 @@ class OrchClientBridge(val authManager: AuthManager) {
         val key = workspaceKey(workspace)
         val trimmed = query.trim()
         val cached = getWorkspaceFileIndex(key)
-        val nameHits = cached.index.searchNames(trimmed, limit.coerceAtLeast(0))
-            .map { FileSearchMatchDto(path = it, line = null, text = null) }
         if (trimmed.isEmpty()) {
-            return nameHits
+            return cached.index.searchNames("", limit.coerceAtLeast(0))
+                .map { FileSearchMatchDto(path = it, line = null, text = null) }
         }
         val contentMatches = api.searchFiles(key, trimmed).matches
         return cached.index.mergeSearch(trimmed, contentMatches, false).matches.take(limit)

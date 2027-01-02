@@ -274,6 +274,8 @@ fun ChatScreen(
                         pendingInteractions = chat.pendingInteractions,
                         submittingInteractions = submittingInteractions,
                         workspaceName = chat.workspaceName,
+                        modelId = model?.id.orEmpty(),
+                        modelProvider = model?.provider.orEmpty(),
                         modelLabel = model?.name.orEmpty(),
                         effort = thinkingEffort.takeIf { model?.thinkingLevels?.isNotEmpty() == true },
                         effortOptions = model?.thinkingLevels.orEmpty(),

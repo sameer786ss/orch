@@ -6,7 +6,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import com.orch.app.data.extractFileExtension
+import com.orch.app.data.pathExt
 import com.orch.app.ui.theme.SyntaxPalette
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.BoldHighlight
@@ -139,7 +139,7 @@ private fun resolveLanguageFromFileName(fileName: String): SyntaxLanguage {
         base == "makefile" || base == "gnumakefile" || base == "makefile.am" || base == "makefile.in" || base == "cmakelists.txt" -> SyntaxLanguage.SHELL
         base == "gradlew" || base.startsWith(".env") -> SyntaxLanguage.SHELL
         base.startsWith(".") && base.indexOf('.', 1) < 0 -> SyntaxLanguage.DEFAULT
-        else -> extractFileExtension(base).ifEmpty { null }?.let(::resolveLanguage) ?: SyntaxLanguage.DEFAULT
+        else -> pathExt(base).ifEmpty { null }?.let(::resolveLanguage) ?: SyntaxLanguage.DEFAULT
     }
 }
 

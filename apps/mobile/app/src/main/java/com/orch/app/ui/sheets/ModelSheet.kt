@@ -23,7 +23,8 @@ import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchSegmentedControl
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.formatTokenCount
+import com.orch.app.data.formatTokens
+import com.orch.app.ui.icons.ModelLogo
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.model.ModelOptionDto
@@ -63,14 +64,26 @@ fun ModelSheet(
                         selected = isSelected,
                         onClick = { onSelectModel(model.id) },
                         shapes = ListItemDefaults.segmentedShapes(index, models.size),
-                        supportingContent = {
-                            Text(
-                                text = modelDetails(model),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        leadingContent = {
+                            ModelLogo(
+                                modelId = model.id,
+                                provider = model.provider,
+                                size = 22.dp,
+                                tint = if (isSelected) scheme.primary else scheme.onSurfaceVariant
                             )
+                        },
+                        supportingContent = if (model.contextWindow > 0L) {
+                            {
+                                Text(
+                                    text = "${formatTokens(model.contextWindow)} context",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            null
                         },
                         trailingContent = {
                             RadioButton(selected = isSelected, onClick = null)
@@ -100,10 +113,3 @@ fun ModelSheet(
         }
     }
 }
-
-private fun modelDetails(model: ModelOptionDto): String = buildList {
-    if (model.contextWindow > 0L) add("${formatTokenCount(model.contextWindow, compactWhole = true)} context")
-    if (model.modalities.image) add("Images")
-    if (model.modalities.file) add("Files")
-    if (model.reasoning) add("Reasoning")
-}.joinToString(" · ")

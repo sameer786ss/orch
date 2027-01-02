@@ -8,7 +8,7 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.OrchClientBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.artifactDisplayName
-import com.orch.app.data.normalizeFilePath
+import com.orch.app.data.clientNormalizeWorkspacePath
 import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.data.runCoreCatching
 import com.orch.app.data.toUiMessage
@@ -383,7 +383,7 @@ class WorkspaceController(
                     artifactWorkspace != null &&
                     normalizeWorkspaceUri(artifactWorkspace) == wsUri &&
                     !openSourceKey.startsWith("content://") &&
-                    wsPaths.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
+                    wsPaths.any { p -> p == "." || clientNormalizeWorkspacePath(null, p) == clientNormalizeWorkspacePath(null, openSourceKey) }
                 ) {
                     openFile(artifactWorkspace, openSourceKey)
                 }

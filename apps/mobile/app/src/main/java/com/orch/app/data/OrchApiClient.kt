@@ -54,6 +54,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -237,7 +238,7 @@ class OrchApiClient(
     suspend fun getThread(threadId: String): ThreadSnapshotResponseDto =
         requestJson(
             method = "GET",
-            path = "/v1/threads/${encodePathSegment(threadId)}",
+            pathSegments = listOf("v1", "threads", threadId),
             serializer = ThreadSnapshotResponseDto.serializer(),
         )
 
@@ -253,7 +254,7 @@ class OrchApiClient(
         )
         return requestJson(
             method = "PATCH",
-            path = "/v1/threads/${encodePathSegment(threadId)}",
+            pathSegments = listOf("v1", "threads", threadId),
             bodyJson = body,
             serializer = ThreadSummaryDto.serializer(),
         )
@@ -262,7 +263,7 @@ class OrchApiClient(
     suspend fun deleteThread(threadId: String) {
         requestJson(
             method = "DELETE",
-            path = "/v1/threads/${encodePathSegment(threadId)}",
+            pathSegments = listOf("v1", "threads", threadId),
             serializer = OkResponseDto.serializer(),
         )
     }
@@ -285,7 +286,7 @@ class OrchApiClient(
         )
         return requestJson(
             method = "POST",
-            path = "/v1/threads/${encodePathSegment(threadId)}/runs",
+            pathSegments = listOf("v1", "threads", threadId, "runs"),
             bodyJson = body,
             serializer = StartRunResponseDto.serializer(),
         )
@@ -302,7 +303,7 @@ class OrchApiClient(
         )
         requestJson(
             method = "POST",
-            path = "/v1/threads/${encodePathSegment(threadId)}/steer",
+            pathSegments = listOf("v1", "threads", threadId, "steer"),
             bodyJson = body,
             serializer = OkResponseDto.serializer(),
         )
@@ -311,7 +312,7 @@ class OrchApiClient(
     suspend fun cancelRun(runId: String) {
         requestJson(
             method = "POST",
-            path = "/v1/runs/${encodePathSegment(runId)}/cancel",
+            pathSegments = listOf("v1", "runs", runId, "cancel"),
             bodyJson = "",
             serializer = OkResponseDto.serializer(),
         )
@@ -333,7 +334,7 @@ class OrchApiClient(
         )
         return requestJson(
             method = "POST",
-            path = "/v1/interactions/${encodePathSegment(interactionId)}/respond",
+            pathSegments = listOf("v1", "interactions", interactionId, "respond"),
             bodyJson = body,
             serializer = InteractionDto.serializer(),
         )
@@ -345,7 +346,7 @@ class OrchApiClient(
     suspend fun deleteToolPolicy(policyId: String) {
         requestJson(
             method = "DELETE",
-            path = "/v1/policies/${encodePathSegment(policyId)}",
+            pathSegments = listOf("v1", "policies", policyId),
             serializer = OkResponseDto.serializer(),
         )
     }
@@ -414,7 +415,7 @@ class OrchApiClient(
     suspend fun disconnectComposio(connectionId: String) {
         requestJson(
             method = "DELETE",
-            path = "/v1/gateway/composio/connections/${encodePathSegment(connectionId)}",
+            pathSegments = listOf("v1", "gateway", "composio", "connections", connectionId),
             serializer = OkResponseDto.serializer(),
         )
     }
@@ -563,12 +564,9 @@ class OrchApiClient(
             .addQueryParameter("cols", cols.toString())
             .addQueryParameter("rows", rows.toString())
             .build()
-        val wsUrl = fullUrl.toString()
-            .replaceFirst("https://", "wss://")
-            .replaceFirst("http://", "ws://")
 
         val request = Request.Builder()
-            .url(wsUrl)
+            .url(fullUrl)
             .header("Authorization", "Bearer $token")
             .build()
 
@@ -643,8 +641,6 @@ class OrchApiClient(
             .addQueryParameter("sample_rate", sampleRate.toString())
             .addQueryParameter("format_turns", "true")
             .build()
-            .toString()
-            .replaceFirst("https://", "wss://")
 
         val request = Request.Builder().url(fullUrl).build()
         val ready = CompletableDeferred<ClientTranscriptionHandle>()
@@ -737,12 +733,13 @@ class OrchApiClient(
 
     private suspend fun <R> requestJson(
         method: String,
-        path: String,
+        path: String = "",
         query: List<Pair<String, String>> = emptyList(),
         bodyJson: String? = null,
+        pathSegments: List<String> = emptyList(),
         serializer: KSerializer<R>,
     ): R = withContext(Dispatchers.IO) {
-        val resp = sendAuthed(method, path, query, bodyJson)
+        val resp = sendAuthed(method, path, query, bodyJson, pathSegments)
         resp.use { r ->
             if (!r.isSuccessful) throw parseHttpError(r)
             decodeResponse(r, serializer)
@@ -751,11 +748,12 @@ class OrchApiClient(
 
     private suspend fun requestEmpty(
         method: String,
-        path: String,
+        path: String = "",
         query: List<Pair<String, String>> = emptyList(),
         bodyJson: String? = null,
+        pathSegments: List<String> = emptyList(),
     ) = withContext(Dispatchers.IO) {
-        val resp = sendAuthed(method, path, query, bodyJson)
+        val resp = sendAuthed(method, path, query, bodyJson, pathSegments)
         resp.use { r ->
             if (!r.isSuccessful) throw parseHttpError(r)
         }
@@ -763,11 +761,12 @@ class OrchApiClient(
 
     private suspend fun sendAuthed(
         method: String,
-        path: String,
+        path: String = "",
         query: List<Pair<String, String>>,
         bodyJson: String?,
+        pathSegments: List<String> = emptyList(),
     ): Response {
-        val url = buildUrl(path, query)
+        val url = buildUrl(path, query, pathSegments)
         val token = fetchToken(force = false)
         val first = executeRequest(method, url, bodyJson, token)
         if (first.code == 401) {
@@ -780,21 +779,29 @@ class OrchApiClient(
         return first
     }
 
-    private fun buildUrl(path: String, query: List<Pair<String, String>>): String {
-        val raw = "$currentBaseUrl$path"
-        if (query.isEmpty()) return raw
-        val parsed = raw.toHttpUrlOrNull()
-            ?: throw ClientException.InvalidInput("Invalid request URL: $raw")
+    private fun buildUrl(
+        path: String,
+        query: List<Pair<String, String>>,
+        pathSegments: List<String> = emptyList(),
+    ): HttpUrl {
+        val parsed = currentBaseUrl.toHttpUrlOrNull()
+            ?: throw ClientException.InvalidInput("Invalid request URL: $currentBaseUrl")
         val builder = parsed.newBuilder()
+        if (path.isNotEmpty()) {
+            builder.addPathSegments(path.trimStart('/'))
+        }
+        for (segment in pathSegments) {
+            builder.addPathSegment(segment)
+        }
         for ((k, v) in query) {
             builder.addQueryParameter(k, v)
         }
-        return builder.build().toString()
+        return builder.build()
     }
 
     private fun executeRequest(
         method: String,
-        url: String,
+        url: HttpUrl,
         bodyJson: String?,
         token: String?,
     ): Response {
@@ -846,9 +853,6 @@ class OrchApiClient(
         val fallback = text.trim().ifEmpty { "Request failed ($status)" }
         return ClientException.Api(status, null, fallback)
     }
-
-    private fun encodePathSegment(segment: String): String =
-        java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

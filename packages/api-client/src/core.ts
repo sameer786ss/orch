@@ -447,3 +447,17 @@ export function searchFileNames(paths: string[], query: string, limit: number): 
   }
   return prefixOrBasename.concat(substring).slice(0, cap);
 }
+
+const MODELS_DEV_LAB_ALIASES: Record<string, string> = {
+  "x-ai": "xai",
+  mistralai: "mistral",
+};
+
+export function modelLogoUrl(modelId: string | null | undefined, provider?: string | null): string | null {
+  const id = (modelId ?? "").trim();
+  const slash = id.indexOf("/");
+  const raw = (slash > 0 ? id.slice(0, slash) : (provider ?? "")).trim().toLowerCase();
+  if (!raw) return null;
+  const lab = MODELS_DEV_LAB_ALIASES[raw] ?? raw;
+  return `https://models.dev/logos/labs/${encodeURIComponent(lab)}.svg`;
+}

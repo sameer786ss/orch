@@ -228,17 +228,7 @@ class ArtifactLoader(
             ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
                 val totalLen = file.length()
                 val truncated = totalLen > MAX_LOCAL_TEXT_FILE_BYTES
-                val rawBytes = file.inputStream().use { input ->
-                    val limit = totalLen.coerceAtMost(MAX_LOCAL_TEXT_FILE_BYTES.toLong()).toInt()
-                    val buf = ByteArray(limit)
-                    var read = 0
-                    while (read < limit) {
-                        val n = input.read(buf, read, limit - read)
-                        if (n <= 0) break
-                        read += n
-                    }
-                    if (read == limit) buf else buf.copyOf(read)
-                }
+                val rawBytes = file.inputStream().use { it.readNBytes(MAX_LOCAL_TEXT_FILE_BYTES) }
                 val scanLimit = minOf(rawBytes.size, 8192)
                 var isBin = false
                 for (i in 0 until scanLimit) {
@@ -324,7 +314,7 @@ class ArtifactLoader(
         UUID.nameUUIDFromBytes(workspace.toByteArray(Charsets.UTF_8)).toString()
 
     private fun fileDirName(path: String): String {
-        val key = if (path.startsWith("content://")) "local-uri|$path" else normalizeFilePath(path)
+        val key = if (path.startsWith("content://")) "local-uri|$path" else clientNormalizeWorkspacePath(null, path)
         return UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
     }
 

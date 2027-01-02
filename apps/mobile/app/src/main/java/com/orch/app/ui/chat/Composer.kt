@@ -92,7 +92,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.orch.app.data.runCoreCatching
-import com.orch.app.data.wireValue
 import com.orch.app.ui.DictationCommand
 import com.orch.app.ui.DictationUi
 import com.orch.app.ui.PendingAttachment
@@ -102,6 +101,7 @@ import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.components.stackPosition
 import com.orch.app.ui.components.stackShape
 import com.orch.app.ui.icons.FileIcon
+import com.orch.app.ui.icons.ModelLogo
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchDimens
@@ -116,6 +116,7 @@ import com.orch.app.model.FileSearchMatchDto
 import com.orch.app.model.InteractionDto
 import com.orch.app.model.ThinkingLevel
 import com.orch.app.model.ThreadStatusDto
+import android.text.format.DateUtils
 import java.util.Locale
 
 sealed interface ComposerRequest {
@@ -167,7 +168,7 @@ private fun extractActiveMention(text: CharSequence, selectionEnd: Int): Mention
     return null
 }
 
-fun ThinkingLevel.label(): String = wireValue().replaceFirstChar { it.titlecase(Locale.ROOT) }
+fun ThinkingLevel.label(): String = name.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) }
 
 @Composable
 fun Composer(
@@ -182,6 +183,8 @@ fun Composer(
     pendingInteractions: List<InteractionDto>,
     submittingInteractions: Set<String>,
     workspaceName: String,
+    modelId: String,
+    modelProvider: String,
     modelLabel: String,
     effort: ThinkingLevel?,
     effortOptions: List<ThinkingLevel>,
@@ -519,7 +522,7 @@ fun Composer(
                                 )
                                 if (dictation.recording) {
                                     Text(
-                                        text = String.format(Locale.US, "%d:%02d", dictation.elapsedSeconds / 60, dictation.elapsedSeconds % 60),
+                                        text = DateUtils.formatElapsedTime(dictation.elapsedSeconds.toLong()),
                                         style = OrchTextStyles.CodeTabular,
                                         color = scheme.onPrimaryContainer
                                     )
@@ -545,6 +548,8 @@ fun Composer(
                                 addButton()
                                 if (modelLabel.isNotBlank()) {
                                     ModelGroup(
+                                        modelId = modelId,
+                                        modelProvider = modelProvider,
                                         modelLabel = modelLabel,
                                         effort = effort,
                                         effortOptions = effortOptions,
@@ -585,6 +590,8 @@ fun Composer(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ModelGroup(
+    modelId: String,
+    modelProvider: String,
     modelLabel: String,
     effort: ThinkingLevel?,
     effortOptions: List<ThinkingLevel>,
@@ -607,12 +614,22 @@ private fun ModelGroup(
             contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.weight(1f, fill = false)
         ) {
-            Text(
-                text = modelLabel,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ModelLogo(
+                    modelId = modelId,
+                    provider = modelProvider,
+                    size = 16.dp
+                )
+                Text(
+                    text = modelLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (showEffort) {
             Box {

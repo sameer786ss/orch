@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -80,7 +81,7 @@ fun OrchScaffold(
     Scaffold(
         containerColor = surface,
         topBar = topBar,
-        snackbarHost = { snackbarHostState?.let { OrchSnackbarHost(it) } },
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         bottomBar = {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
                 Box(Modifier.widthIn(max = OrchDimens.DockMaxWidth)) { bottomBar() }

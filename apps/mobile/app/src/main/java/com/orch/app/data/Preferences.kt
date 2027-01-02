@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import com.orch.app.model.ThinkingLevel
 import java.io.IOException
+import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("orch_preferences")
 
@@ -25,7 +26,10 @@ class OrchPreferences(context: Context) {
 
     fun thinkingEffort(userId: String): Flow<ThinkingLevel?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { prefs -> clientThinkingFromWire(prefs[userThinkingEffortKey(userId)]) }
+        .map { prefs ->
+            val raw = prefs[userThinkingEffortKey(userId)]?.trim()
+            ThinkingLevel.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        }
 
     fun activeWorkspaceUri(userId: String): Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -44,7 +48,7 @@ class OrchPreferences(context: Context) {
     }
 
     suspend fun setThinkingEffort(userId: String, effort: ThinkingLevel) {
-        store.edit { it[userThinkingEffortKey(userId)] = effort.wireValue() }
+        store.edit { it[userThinkingEffortKey(userId)] = effort.name.lowercase(Locale.ROOT) }
     }
 
     suspend fun setActiveWorkspaceUri(userId: String, workspaceUri: String?) {

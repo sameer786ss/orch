@@ -25,6 +25,9 @@ svg{pointer-events:none}
 .icon{width:var(--i,16px);height:var(--i,16px);flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .file-icon,.brand-svg,.img-icon{display:inline-flex;flex:none;width:var(--i,16px);height:var(--i,16px);vertical-align:middle}
 .img-icon{display:inline-block;object-fit:contain}
+.model-logo{opacity:.84}
+:root[data-theme="dark"] .model-logo{filter:invert(1);opacity:.9}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .model-logo{filter:invert(1);opacity:.9}}
 .truncate{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .grow{flex:1;min-width:0}
 .center{display:flex;align-items:center;justify-content:center;flex:1;width:100%;height:100%;min-height:0}

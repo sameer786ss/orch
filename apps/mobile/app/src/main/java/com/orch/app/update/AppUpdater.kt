@@ -42,18 +42,10 @@ class AppUpdater(private val context: Context) {
     private val dirMutex = Mutex()
 
     val installedVersion: Long
-        get() {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.PackageInfoFlags.of(0)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }
-            return info.longVersionCode
-        }
+        get() = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(0)
+        ).longVersionCode
 
     fun isMeteredNetwork(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -253,19 +245,9 @@ class AppUpdater(private val context: Context) {
 
     private fun hasMatchingSignature(archive: File): Boolean {
         val pm = context.packageManager
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
-        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        }
-        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageArchiveInfo(archive.path, PackageManager.PackageInfoFlags.of(flags))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(archive.path, PackageManager.GET_SIGNING_CERTIFICATES)
-        } ?: return false
+        val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+        val installedInfo = pm.getPackageInfo(context.packageName, flags)
+        val archiveInfo = pm.getPackageArchiveInfo(archive.path, flags) ?: return false
         val installedSigs = installedInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet().orEmpty()
         val archiveSigs = archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet().orEmpty()
         return installedSigs.isNotEmpty() && archiveSigs.isNotEmpty() && installedSigs == archiveSigs
@@ -273,12 +255,10 @@ class AppUpdater(private val context: Context) {
 
     private fun archiveVersion(file: File): Long? {
         if (!file.isFile || file.extension != "apk") return null
-        val archive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.packageManager.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageArchiveInfo(file.path, 0)
-        } ?: return null
+        val archive = context.packageManager.getPackageArchiveInfo(
+            file.path,
+            PackageManager.PackageInfoFlags.of(0)
+        ) ?: return null
         if (archive.packageName != context.packageName) return null
         return archive.longVersionCode
     }

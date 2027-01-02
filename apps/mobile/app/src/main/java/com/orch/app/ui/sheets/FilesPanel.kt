@@ -32,7 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.normalizeFilePath
+import com.orch.app.data.clientNormalizeWorkspacePath
 import com.orch.app.data.normalizeWorkspaceUri
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.chat.label
@@ -160,7 +160,7 @@ fun FilesPanelContent(
                             name = name,
                             detail = entry.path,
                             isDir = false,
-                            changed = normalizeFilePath(entry.path) in changedPaths,
+                            changed = clientNormalizeWorkspacePath(null, entry.path) in changedPaths,
                             onClick = { onOpen(entry.path) }
                         )
                     }
@@ -171,7 +171,7 @@ fun FilesPanelContent(
                             name = entry.name,
                             detail = null,
                             isDir = entry.isDir,
-                            changed = !entry.isDir && normalizeFilePath(entry.path) in changedPaths,
+                            changed = !entry.isDir && clientNormalizeWorkspacePath(null, entry.path) in changedPaths,
                             onClick = {
                                 if (entry.isDir) {
                                     navigate(entry.path)
