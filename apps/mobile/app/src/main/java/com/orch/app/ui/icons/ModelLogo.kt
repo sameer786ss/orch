@@ -22,6 +22,8 @@ import java.util.Locale
 private val ModelsDevLabAliases = mapOf(
     "x-ai" to "xai",
     "mistralai" to "mistral",
+    "z-ai" to "zhipuai",
+    "zai" to "zhipuai",
 )
 
 fun modelLogoUrl(modelId: String?, provider: String? = null): String? {

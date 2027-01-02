@@ -451,6 +451,8 @@ export function searchFileNames(paths: string[], query: string, limit: number): 
 const MODELS_DEV_LAB_ALIASES: Record<string, string> = {
   "x-ai": "xai",
   mistralai: "mistral",
+  "z-ai": "zhipuai",
+  zai: "zhipuai",
 };
 
 export function modelLogoUrl(modelId: string | null | undefined, provider?: string | null): string | null {
