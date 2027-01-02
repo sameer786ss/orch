@@ -2199,7 +2199,7 @@ where
         if call.incomplete {
             let payload = json!({ "error": "Not executed: incomplete tool call arguments" });
             item.status = WorkedToolCallStatus::Error;
-            item.result = orch_protocol::format_tool_result_value(Some(&payload));
+            item.result = orch_protocol::visible_tool_result(&item.tool_name, Some(&payload));
             self.update_tool(&item, true).await?;
             self.append_message(
                 "function_call_output",
@@ -2232,7 +2232,7 @@ where
             ),
         };
         item.status = status;
-        item.result = orch_protocol::format_tool_result_value(Some(&payload));
+        item.result = orch_protocol::visible_tool_result(&item.tool_name, Some(&payload));
         self.update_tool(&item, true).await?;
 
         let output = match media {

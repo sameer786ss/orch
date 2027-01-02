@@ -377,6 +377,13 @@ pub fn format_tool_result_value(result: Option<&Value>) -> Option<String> {
     }
 }
 
+#[must_use]
+pub fn visible_tool_result(tool_name: &str, result: Option<&Value>) -> Option<String> {
+    (tool_name == "run_command")
+        .then(|| format_tool_result_value(result))
+        .flatten()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = WorkedItem)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -406,7 +413,10 @@ impl WorkedItemDto {
             Self::ToolCall(tc) => {
                 if tc.status.is_open() {
                     tc.status = WorkedToolCallStatus::Error;
-                    tc.result = format_tool_result_value(Some(&serde_json::json!({ "error": reason })));
+                    tc.result = visible_tool_result(
+                        &tc.tool_name,
+                        Some(&serde_json::json!({ "error": reason })),
+                    );
                 }
             }
         }
